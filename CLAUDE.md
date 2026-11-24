@@ -345,6 +345,42 @@ an event nothing yields. Delete it with its record
 (`scripts/folds/drop-dead-states.py`, which refuses if anything else names
 it), or if an event for it exists, make that event's fold morph into it.
 
+**A clause lives in the handler of the state(s) that accept its message**
+(Reid, 2026-11-24). An entity-level handler is active in EVERY state (CM
+§13.7), so a clause there accepts messages the domain forbids (shipping an
+unpaid order, cancelling a delivered one), and it cannot read the state it
+is leaving, because a value may read only the state record in scope
+(§13.5). The entity-level handler is for what is valid in every state:
+`on init`, `on term`, `on other`, schedules, and reads such as `GetOrder`.
+
+```riddl
+state AwaitingFulfillment of record Order.AwaitingFulfillmentData is {
+  initial handler AwaitingFulfillmentHandler is {
+    on shipOrder: command ShipOrder is { yield event OrderShipped(…) }
+    on orderShipped: event OrderShipped is {
+      morph entity Order to state Order.InTransit
+        with record Order.InTransitData(
+        customerId = AwaitingFulfillmentData.customerId,
+        shippedAt = orderShipped.shippedAt, …)
+    }
+  }
+} with { … }
+```
+
+- A clause in a state carries values forward from that state's record
+  (`<State>Data.f`), and riddlc rejects a read of another state's record
+  (`state-record-out-of-scope`, Error) -- except a path two fields deep,
+  which it misses (filed with riddl, 2026-11-24).
+- A clause valid in several states is written in each, each reading its own
+  data. In an event-sourced entity the command and the fold of the event it
+  yields go together.
+- Re-entering the current state is not a `morph`
+  (`stmt-morph-to-current-state`); write `set` statements.
+- WHICH states accept a message is a domain judgement no rule checks.
+  Name heuristics are proposals: "every non-terminal state" was wrong for 78
+  of 117 terminal transitions. `scripts/folds/f3-placement.tsv` records the
+  decision for each of the 388 clauses moved; `f3-apply.py` applies a row.
+
 **Who may handle a command that declares `yields`**: only the thing
 that fulfils it. `yields` is optional and belongs to a *domain*
 command. A processor that stores, forwards or translates must not
