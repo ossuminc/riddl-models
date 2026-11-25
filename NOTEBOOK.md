@@ -119,6 +119,10 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   would have refused forever. Lesson: before guarding, find the setter.
   riddlc forbids `error` in a fold, so event-sourced guards sit on the
   command. Supply receiving stopped at a language gap (no list value).
+- **riddl task: projector sets and prose values** (2026-11-25). 27 sites
+  in 4 models fixed; each projector already told its repository, so the
+  sets were leftovers. Zero on 2.8.6; the measurement on riddl's new build
+  waits for a restage (task stays in `task/`).
 
 ## 2026-11-20 — 2.8.0 pinned, #43 closed at zero, the 2.8.0 survey
 
