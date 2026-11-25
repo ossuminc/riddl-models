@@ -537,7 +537,7 @@ entity PrecisionPart as router is {
         |Inspection plan.
       }
     }
-    measurements: Measurement+ with {
+    measurements: Measurement* with {
       briefly "Measurements"
       described as {
         |Final measurements.
@@ -565,16 +565,30 @@ entity PrecisionPart as router is {
   state InspectionState of record PrecisionPart.InspectionStateData is {
     initial handler InspectionStateHandler is {
       on initiateRework: command InitiateRework is {
-        morph entity PrecisionContext.PrecisionPart to state PrecisionContext.PrecisionPart.ReworkState with record PrecisionPart.ReworkStateData(partId = initiateRework.partId, rework = initiateRework.rework, inspectionPlan = InspectionStateData.inspectionPlan, measurements = prompt("the measurements of this rework state data"), reworkedAt = prompt("the reworked at of this rework state data"))
-        tell event ReworkInitiated(partId = initiateRework.partId, rework = initiateRework.rework, initiatedAt = system.now) to entity PrecisionContext.PrecisionPart
+        when InspectionStateData.recordedMeasurements == empty then
+          error "a part cannot go to rework before it is measured"
+        else
+          morph entity PrecisionContext.PrecisionPart to state PrecisionContext.PrecisionPart.ReworkState with record PrecisionPart.ReworkStateData(partId = initiateRework.partId, rework = initiateRework.rework, inspectionPlan = InspectionStateData.inspectionPlan, measurements = InspectionStateData.recordedMeasurements, reworkedAt = prompt("the reworked at of this rework state data"))
+          tell event ReworkInitiated(partId = initiateRework.partId, rework = initiateRework.rework, initiatedAt = system.now) to entity PrecisionContext.PrecisionPart
+        end
       }
       on scrapPart: command ScrapPart is {
-        morph entity PrecisionContext.PrecisionPart to state PrecisionContext.PrecisionPart.ScrappedState with record PrecisionPart.ScrappedStateData(partId = scrapPart.partId, scrap = scrapPart.scrap, inspectionPlan = InspectionStateData.inspectionPlan, measurements = prompt("the measurements of this scrapped state data"), scrappedAt = prompt("the scrapped at of this scrapped state data"))
+        morph entity PrecisionContext.PrecisionPart to state PrecisionContext.PrecisionPart.ScrappedState with record PrecisionPart.ScrappedStateData(partId = scrapPart.partId, scrap = scrapPart.scrap, inspectionPlan = InspectionStateData.inspectionPlan, measurements = InspectionStateData.recordedMeasurements, scrappedAt = prompt("the scrapped at of this scrapped state data"))
         tell event PartScrapped(partId = scrapPart.partId, scrap = scrapPart.scrap, scrappedAt = system.now) to entity PrecisionContext.PrecisionPart
       }
       on certifyPart: command CertifyPart is {
-        morph entity PrecisionContext.PrecisionPart to state PrecisionContext.PrecisionPart.CertifiedState with record PrecisionPart.CertifiedStateData(partId = certifyPart.partId, certification = certifyPart.certification, inspectionPlan = InspectionStateData.inspectionPlan, measurements = prompt("the measurements of this certified state data"), certifiedAt = prompt("the certified at of this certified state data"))
-        tell event PartCertified(partId = certifyPart.partId, certification = certifyPart.certification, certifiedAt = system.now) to entity PrecisionContext.PrecisionPart
+        when InspectionStateData.recordedMeasurements == empty then
+          error "a part cannot be certified before it is measured"
+        else
+          morph entity PrecisionContext.PrecisionPart to state PrecisionContext.PrecisionPart.CertifiedState with record PrecisionPart.CertifiedStateData(partId = certifyPart.partId, certification = certifyPart.certification, inspectionPlan = InspectionStateData.inspectionPlan, measurements = InspectionStateData.recordedMeasurements, certifiedAt = prompt("the certified at of this certified state data"))
+          tell event PartCertified(partId = certifyPart.partId, certification = certifyPart.certification, certifiedAt = system.now) to entity PrecisionContext.PrecisionPart
+        end
+      }
+      on measurementRecorded: event MeasurementRecorded is {
+        append measurementRecorded.measurement to field PrecisionPart.InspectionState.recordedMeasurements
+      }
+      on recordMeasurement: command RecordMeasurement is {
+        tell event MeasurementRecorded(partId = recordMeasurement.partId, measurement = recordMeasurement.measurement, recordedAt = system.now) to entity PrecisionContext.PrecisionPart
       }
     } with {
       briefly "While InspectionState"
@@ -669,9 +683,6 @@ entity PrecisionPart as router is {
     on getPrecisionPart: query GetPrecisionPart is {
       reply result PrecisionPartResult(partId = getPrecisionPart.partId)
     }
-    on recordMeasurement: command RecordMeasurement is {
-      tell event MeasurementRecorded(partId = recordMeasurement.partId, measurement = recordMeasurement.measurement, recordedAt = system.now) to entity PrecisionContext.PrecisionPart
-    }
     on evaluateTolerance: command EvaluateTolerance is {
       tell event ToleranceEvaluated(partId = evaluateTolerance.partId, featureId = evaluateTolerance.featureId, evaluatedBy = evaluateTolerance.evaluatedBy, evaluationStatus = prompt("the evaluation status of this tolerance evaluated"), deviation = prompt("the deviation of this tolerance evaluated"), evaluatedAt = system.now) to entity PrecisionContext.PrecisionPart
     }
@@ -689,9 +700,6 @@ entity PrecisionPart as router is {
     }
     on inspectionPlanUpdated: event InspectionPlanUpdated is {
       do "apply InspectionPlanUpdated to the precisionPart so it can be persisted and replayed"
-    }
-    on measurementRecorded: event MeasurementRecorded is {
-      do "apply MeasurementRecorded to the precisionPart so it can be persisted and replayed"
     }
     on partCertified: event PartCertified is {
       do "apply PartCertified to the precisionPart so it can be persisted and replayed"

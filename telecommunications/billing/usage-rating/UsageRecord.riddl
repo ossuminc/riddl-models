@@ -397,8 +397,19 @@ entity UsageRecord as router is {
         reply usageRecordResult
       }
       on submitToBilling: command SubmitToBilling is {
-        morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.CompletedState with record UsageRecord.CompletedStateData(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt, accountId = ActiveStateData.accountId, totalAmount = prompt("the total amount of this completed state data"))
-        tell event UsageRecordBilled(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt) to entity RatingContext.UsageRecord
+        when ActiveStateData.updatedTotalAmount == empty then
+          error "a usage record cannot be billed before its charges are calculated"
+        else
+          morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.CompletedState with record UsageRecord.CompletedStateData(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt, accountId = ActiveStateData.accountId, totalAmount = ActiveStateData.updatedTotalAmount)
+          tell event UsageRecordBilled(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt) to entity RatingContext.UsageRecord
+        end
+      }
+      on chargesCalculated: event ChargesCalculated is {
+        set field UsageRecord.ActiveState.updatedTotalAmount to chargesCalculated.totalAmount
+      }
+      on applyRatePlan: command ApplyRatePlan is {
+        tell event RatePlanApplied(usageRecordId = applyRatePlan.usageRecordId, ratePlanId = prompt("the rate plan id of this rate plan applied"), appliedAt = system.now) to entity RatingContext.UsageRecord
+        tell event ChargesCalculated(usageRecordId = applyRatePlan.usageRecordId, totalAmount = prompt("the charges the applied rate plan gives this record"), chargeCount = prompt("the charge count of this charges calculated"), calculatedAt = system.now) to entity RatingContext.UsageRecord
       }
     } with {
       briefly "ActiveState initialization"
@@ -427,18 +438,11 @@ entity UsageRecord as router is {
         tell event UsageRecordValidated(usageRecordId = self.id, validatedAt = prompt("the validated at of this usage record validated")) to entity RatingContext.UsageRecord
       end
     }
-    on applyRatePlan: command ApplyRatePlan is {
-      tell event RatePlanApplied(usageRecordId = applyRatePlan.usageRecordId, ratePlanId = prompt("the rate plan id of this rate plan applied"), appliedAt = system.now) to entity RatingContext.UsageRecord
-      tell event ChargesCalculated(usageRecordId = applyRatePlan.usageRecordId, totalAmount = prompt("the charges the applied rate plan gives this record"), chargeCount = prompt("the charge count of this charges calculated"), calculatedAt = system.now) to entity RatingContext.UsageRecord
-    }
     on disputeUsageRecord: command DisputeUsageRecord is {
       tell event UsageRecordDisputed(usageRecordId = disputeUsageRecord.usageRecordId, reason = disputeUsageRecord.reason, disputedAt = system.now) to entity RatingContext.UsageRecord
     }
     on rejectUsageRecord: command RejectUsageRecord is {
       tell event UsageRecordRejected(usageRecordId = rejectUsageRecord.usageRecordId, rejection = rejectUsageRecord.rejection, rejectedAt = system.now) to entity RatingContext.UsageRecord
-    }
-    on chargesCalculated: event ChargesCalculated is {
-      do "apply ChargesCalculated to the usageRecord so it can be persisted and replayed"
     }
     on ratePlanApplied: event RatePlanApplied is {
       do "apply RatePlanApplied to the usageRecord so it can be persisted and replayed"

@@ -371,6 +371,13 @@ entity SurgicalCase as router is {
         |Surgical team.
       }
     }
+    preferenceCard: PreferenceCard with {
+      briefly "Preference card"
+      described as {
+        |The surgeon's preference card the case was confirmed with, so pre-op
+        |can pull the instruments and supplies it lists.
+      }
+    }
     confirmedAt: TimeStamp with {
       briefly "Confirmed"
       described as {
@@ -1015,8 +1022,19 @@ entity SurgicalCase as router is {
   state ScheduledState of record SurgicalCase.ScheduledStateData is {
     initial handler ScheduledStateHandler is {
       on startPreOp: command StartPreOp is {
-        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.PreOpState with record SurgicalCase.PreOpStateData(caseId = startPreOp.caseId, preOpBayNumber = startPreOp.preOpBayNumber, patientId = ScheduledStateData.patientId, primarySurgeonId = ScheduledStateData.primarySurgeonId, procedureName = ScheduledStateData.procedureName, priority = ScheduledStateData.priority, anesthesiaType = ScheduledStateData.anesthesiaType, roomAssignment = ScheduledStateData.roomAssignment, surgicalTeam = prompt("the surgical team of this pre op state data"), preferenceCard = prompt("the preference card of this pre op state data"), caseTiming = prompt("the case timing of this pre op state data"), status = ScheduledStateData.status)
-        tell event PreOpStarted(caseId = startPreOp.caseId, preOpArrivalTime = startPreOp.preOpArrivalTime, preOpBayNumber = startPreOp.preOpBayNumber, patientId = prompt("the patient id of this pre op started")) to entity ORContext.SurgicalCase
+        when ScheduledStateData.surgicalTeam == empty or ScheduledStateData.preferenceCard == empty then
+          error "pre-op cannot start before the case is confirmed with its team and preference card"
+        else
+          morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.PreOpState with record SurgicalCase.PreOpStateData(caseId = startPreOp.caseId, preOpBayNumber = startPreOp.preOpBayNumber, patientId = ScheduledStateData.patientId, primarySurgeonId = ScheduledStateData.primarySurgeonId, procedureName = ScheduledStateData.procedureName, priority = ScheduledStateData.priority, anesthesiaType = ScheduledStateData.anesthesiaType, roomAssignment = ScheduledStateData.roomAssignment, surgicalTeam = ScheduledStateData.surgicalTeam, preferenceCard = ScheduledStateData.preferenceCard, caseTiming = prompt("the case timing of this pre op state data"), status = ScheduledStateData.status)
+          tell event PreOpStarted(caseId = startPreOp.caseId, preOpArrivalTime = startPreOp.preOpArrivalTime, preOpBayNumber = startPreOp.preOpBayNumber, patientId = prompt("the patient id of this pre op started")) to entity ORContext.SurgicalCase
+        end
+      }
+      on caseConfirmed: event CaseConfirmed is {
+        set field SurgicalCase.ScheduledState.surgicalTeam to caseConfirmed.surgicalTeam
+        set field SurgicalCase.ScheduledState.preferenceCard to caseConfirmed.preferenceCard
+      }
+      on confirmCase: command ConfirmCase is {
+        tell event CaseConfirmed(caseId = confirmCase.caseId, anesthesiologistId = confirmCase.anesthesiologistId, surgicalTeam = confirmCase.surgicalTeam, preferenceCard = confirmCase.preferenceCard, confirmedAt = system.now) to entity ORContext.SurgicalCase
       }
     } with {
       briefly "While ScheduledState"
@@ -1096,9 +1114,6 @@ entity SurgicalCase as router is {
       morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.ScheduledState with record SurgicalCase.ScheduledStateData(caseId = self.id, patientId = patientId, primarySurgeonId = primarySurgeonId, procedureId = procedureId, procedureName = procedureName, diagnosis = diagnosis, priority = priority, scheduledDate = scheduledDate, scheduledStartTime = scheduledStartTime, estimatedDuration = estimatedDuration, anesthesiaType = anesthesiaType, roomAssignment = prompt("the room assignment of this scheduled state data"), surgicalTeam = empty, preferenceCard = empty, status = prompt("the status of this scheduled state data"), scheduledAt = prompt("the scheduled at of this scheduled state data"))
       tell event CaseScheduled(caseId = self.id, patientId = patientId, primarySurgeonId = primarySurgeonId, procedureName = procedureName, scheduledDate = scheduledDate, scheduledStartTime = scheduledStartTime, roomId = roomId, priority = priority, scheduledAt = prompt("the scheduled at of this case scheduled")) to entity ORContext.SurgicalCase
     }
-    on confirmCase: command ConfirmCase is {
-      tell event CaseConfirmed(caseId = confirmCase.caseId, anesthesiologistId = confirmCase.anesthesiologistId, surgicalTeam = confirmCase.surgicalTeam, confirmedAt = system.now) to entity ORContext.SurgicalCase
-    }
     on startSurgery: command StartSurgery is {
       tell event SurgeryStarted(caseId = startSurgery.caseId, procedureStartTime = startSurgery.procedureStartTime, anesthesiaStartTime = startSurgery.anesthesiaStartTime) to entity ORContext.SurgicalCase
     }
@@ -1113,9 +1128,6 @@ entity SurgicalCase as router is {
     }
     on caseCancelled: event CaseCancelled is {
       do "apply CaseCancelled to the surgicalCase so it can be persisted and replayed"
-    }
-    on caseConfirmed: event CaseConfirmed is {
-      do "apply CaseConfirmed to the surgicalCase so it can be persisted and replayed"
     }
     on caseScheduled: event CaseScheduled is {
       do "apply CaseScheduled to the surgicalCase so it can be persisted and replayed"

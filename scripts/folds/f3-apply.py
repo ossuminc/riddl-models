@@ -6,7 +6,7 @@ morph's prompted record arguments from what that state can read.
   f3-apply.py [model-dir ...]        (default: every model in the TSV)
 
 For each row (one clause, its target, its source states):
-  * an event-sourced entity's fold carries the command that yields its
+  * a fold carries the command that yields (or self-tells) its
     event with it, so the command is accepted where the fold applies;
   * in each source state's copy, a `f = prompt("...")` argument of a morph
     becomes `<binding>.f` when the handled message carries f, else
@@ -23,7 +23,7 @@ every severity. Set RIDDLC to choose the binary (default: riddlc on PATH).
 import csv, collections, json, os, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-TSV = ROOT / "scripts/folds/f3-placement.tsv"
+TSV = pathlib.Path(os.environ.get("F3_TSV", ROOT / "scripts/folds/f3-placement.tsv"))
 RIDDLC = os.environ.get("RIDDLC", "riddlc")
 IF = re.compile(r'^\s*input-file\s*=\s*"?([^"\s]+)"?', re.M)
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -159,7 +159,7 @@ def apply_model(model, rows, log):
             if sp not in by:
                 log.append(f"  SKIP {model}: state {s} unknown"); return False
             if sp not in moves[r["clause"]][1]: moves[r["clause"]][1].append(sp)
-    # event-sourced: the yielding command travels with its fold
+    # the command that yields (or self-tells) a fold's event travels with it
     for cp, (ent, srcs) in list(moves.items()):
         c = by[cp]
         if c["kind"] != "on-event": continue
@@ -168,7 +168,7 @@ def apply_model(model, rows, log):
         for k in kids[h]:
             if k.get("kind") != "onmessageclause" or k["path"] in moves and k["path"] != cp: continue
             body = src(k["file"])[k["span"]["start"]["offset"]:k["span"]["end"]["offset"]]
-            if re.search(r"\byield\s+event\s+(?:[\w.]+\.)?" + ev + r"\b", body):
+            if re.search(r"\b(?:yield|tell)\s+event\s+(?:[\w.]+\.)?" + ev + r"\b", body):
                 moves.setdefault(k["path"], [ent, []])
                 for s in srcs:
                     if s not in moves[k["path"]][1]: moves[k["path"]][1].append(s)

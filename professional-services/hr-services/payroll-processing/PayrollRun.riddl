@@ -585,8 +585,18 @@ entity PayrollRun as router is {
         reply payrollRunResult
       }
       on completePayroll: command CompletePayroll is {
-        morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.CompletedState with record PayrollRun.CompletedStateData(runId = completePayroll.runId, completedAt = completePayroll.completedAt, payPeriod = ActiveStateData.payPeriod, totals = prompt("the totals of this completed state data"))
-        tell event PayrollCompleted(runId = completePayroll.runId, completedAt = completePayroll.completedAt, totals = prompt("the totals of this payroll completed")) to entity PayrollContext.PayrollRun
+        when ActiveStateData.updatedTotals == empty then
+          error "payroll cannot complete before it is calculated"
+        else
+          morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.CompletedState with record PayrollRun.CompletedStateData(runId = completePayroll.runId, completedAt = completePayroll.completedAt, payPeriod = ActiveStateData.payPeriod, totals = ActiveStateData.updatedTotals)
+          tell event PayrollCompleted(runId = completePayroll.runId, completedAt = completePayroll.completedAt, totals = prompt("the totals of this payroll completed")) to entity PayrollContext.PayrollRun
+        end
+      }
+      on payrollCalculated: event PayrollCalculated is {
+        set field PayrollRun.ActiveState.updatedTotals to payrollCalculated.totals
+      }
+      on calculatePayroll: command CalculatePayroll is {
+        tell event PayrollCalculated(runId = calculatePayroll.runId, totals = prompt("the totals of this payroll calculated"), calculatedAt = system.now) to entity PayrollContext.PayrollRun
       }
     } with {
       briefly "ActiveState initialization"
@@ -611,9 +621,6 @@ entity PayrollRun as router is {
     on init(payPeriod: type PayPeriod) is {
       morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.ActiveState with record PayrollRun.ActiveStateData(runId = self.id, payPeriod = payPeriod, status = prompt("the status of this active state data"), payStubs = empty, updatedTotals = empty, initiatedAt = prompt("the initiated at of this active state data"))
       tell event PayrollInitiated(runId = self.id, payPeriod = payPeriod, employeeCount = prompt("the employee count of this payroll initiated"), initiatedAt = prompt("the initiated at of this payroll initiated")) to entity PayrollContext.PayrollRun
-    }
-    on calculatePayroll: command CalculatePayroll is {
-      tell event PayrollCalculated(runId = calculatePayroll.runId, totals = prompt("the totals of this payroll calculated"), calculatedAt = system.now) to entity PayrollContext.PayrollRun
     }
     on addTimeEntry: command AddTimeEntry is {
       tell event TimeEntryAdded(runId = addTimeEntry.runId, employeeId = addTimeEntry.employeeId, earningsEntry = addTimeEntry.earningsEntry, addedAt = system.now) to entity PayrollContext.PayrollRun
@@ -644,9 +651,6 @@ entity PayrollRun as router is {
     }
     on payrollApproved: event PayrollApproved is {
       do "apply PayrollApproved to the payrollRun so it can be persisted and replayed"
-    }
-    on payrollCalculated: event PayrollCalculated is {
-      do "apply PayrollCalculated to the payrollRun so it can be persisted and replayed"
     }
     on payrollCompleted: event PayrollCompleted is {
       do "apply PayrollCompleted to the payrollRun so it can be persisted and replayed"

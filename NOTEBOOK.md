@@ -114,6 +114,11 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   proposal, never a decision; and a state listed as its own source draws
   `stmt-morph-to-current-state`. riddlc misses nested out-of-state reads
   (filed with riddl).
+- **F3 narrowings.** 34 sites, six rulings. Almost every optional had no
+  setter: its event's fold was `do "apply …"` prose, so a guard alone
+  would have refused forever. Lesson: before guarding, find the setter.
+  riddlc forbids `error` in a fold, so event-sourced guards sit on the
+  command. Supply receiving stopped at a language gap (no list value).
 
 ## 2026-11-20 — 2.8.0 pinned, #43 closed at zero, the 2.8.0 survey
 

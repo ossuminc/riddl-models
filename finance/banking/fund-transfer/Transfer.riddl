@@ -576,8 +576,18 @@ entity Transfer as router is {
   state PendingState of record Transfer.PendingStateData is {
     initial handler PendingStateHandler is {
       on routeTransfer: command RouteTransfer is {
-        morph entity TransferContext.Transfer to state TransferContext.Transfer.ProcessingState with record Transfer.ProcessingStateData(transferId = routeTransfer.transferId, info = PendingStateData.info, status = PendingStateData.status, tracking = prompt("the tracking of this processing state data"), fees = prompt("the fees of this processing state data"), submittedAt = PendingStateData.submittedAt, routedAt = prompt("the routed at of this processing state data"))
-        tell event TransferRouted(transferId = routeTransfer.transferId, networkReference = routeTransfer.networkReference, routedAt = system.now) to entity TransferContext.Transfer
+        when PendingStateData.appliedFees == empty then
+          error "a transfer cannot be routed before its fees are applied"
+        else
+          morph entity TransferContext.Transfer to state TransferContext.Transfer.ProcessingState with record Transfer.ProcessingStateData(transferId = routeTransfer.transferId, info = PendingStateData.info, status = PendingStateData.status, tracking = prompt("the tracking of this processing state data"), fees = PendingStateData.appliedFees, submittedAt = PendingStateData.submittedAt, routedAt = prompt("the routed at of this processing state data"))
+          tell event TransferRouted(transferId = routeTransfer.transferId, networkReference = routeTransfer.networkReference, routedAt = system.now) to entity TransferContext.Transfer
+        end
+      }
+      on feesApplied: event FeesApplied is {
+        set field Transfer.PendingState.appliedFees to feesApplied.fees
+      }
+      on applyFees: command ApplyFees is {
+        tell event FeesApplied(transferId = applyFees.transferId, fees = applyFees.fees, appliedAt = system.now) to entity TransferContext.Transfer
       }
     } with {
       briefly "While PendingState"
@@ -624,9 +634,6 @@ entity Transfer as router is {
     on validateTransfer: command ValidateTransfer is {
       tell event TransferValidated(transferId = validateTransfer.transferId, validatedAt = system.now) to entity TransferContext.Transfer
     }
-    on applyFees: command ApplyFees is {
-      tell event FeesApplied(transferId = applyFees.transferId, fees = applyFees.fees, appliedAt = system.now) to entity TransferContext.Transfer
-    }
     on applyExchangeRate: command ApplyExchangeRate is {
       tell event ExchangeRateApplied(transferId = applyExchangeRate.transferId, exchangeRate = applyExchangeRate.exchangeRate, convertedAmount = prompt("the converted amount of this exchange rate applied"), appliedAt = system.now) to entity TransferContext.Transfer
     }
@@ -644,9 +651,6 @@ entity Transfer as router is {
     }
     on exchangeRateApplied: event ExchangeRateApplied is {
       do "apply ExchangeRateApplied to the transfer so it can be persisted and replayed"
-    }
-    on feesApplied: event FeesApplied is {
-      do "apply FeesApplied to the transfer so it can be persisted and replayed"
     }
     on transferCancelled: event TransferCancelled is {
       do "apply TransferCancelled to the transfer so it can be persisted and replayed"

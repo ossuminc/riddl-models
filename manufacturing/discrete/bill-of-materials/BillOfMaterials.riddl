@@ -775,7 +775,7 @@ entity BillOfMaterials as router is {
         |BOM line items.
       }
     }
-    revisionHistory: RevisionInfo+ with {
+    revisionHistory: RevisionInfo* with {
       briefly "Revisions"
       described as {
         |Revision history.
@@ -830,7 +830,7 @@ entity BillOfMaterials as router is {
         |BOM line items.
       }
     }
-    revisionHistory: RevisionInfo+ with {
+    revisionHistory: RevisionInfo* with {
       briefly "Revisions"
       described as {
         |Revision history.
@@ -876,8 +876,18 @@ entity BillOfMaterials as router is {
   state DraftState of record BillOfMaterials.DraftStateData is {
     initial handler DraftStateHandler is {
       on releaseBOM: command ReleaseBOM is {
-        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.ReleasedState with record BillOfMaterials.ReleasedStateData(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, header = DraftStateData.header, items = prompt("the items of this released state data"), revisionHistory = prompt("the revision history of this released state data"), releasedAt = prompt("the released at of this released state data"), lastCostRollup = empty)
-        tell event BOMReleased(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, releasedAt = system.now) to entity BOMContext.BillOfMaterials
+        when DraftStateData.draftItems == empty then
+          error "a BOM with no items cannot be released"
+        else
+          morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.ReleasedState with record BillOfMaterials.ReleasedStateData(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, header = DraftStateData.header, items = DraftStateData.draftItems, revisionHistory = DraftStateData.draftRevisionHistory, releasedAt = prompt("the released at of this released state data"), lastCostRollup = empty)
+          tell event BOMReleased(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, releasedAt = system.now) to entity BOMContext.BillOfMaterials
+        end
+      }
+      on itemAdded: event ItemAdded is {
+        append itemAdded.item to field BillOfMaterials.DraftState.draftItems
+      }
+      on addItem: command AddItem is {
+        tell event ItemAdded(bomId = addItem.bomId, item = addItem.item, addedAt = system.now) to entity BOMContext.BillOfMaterials
       }
     } with {
       briefly "While DraftState"
@@ -894,7 +904,7 @@ entity BillOfMaterials as router is {
   state ReleasedState of record BillOfMaterials.ReleasedStateData is {
     initial handler ReleasedStateHandler is {
       on reviseBOM: command ReviseBOM is {
-        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.DraftState with record BillOfMaterials.DraftStateData(bomId = reviseBOM.bomId, header = ReleasedStateData.header, draftItems = empty, draftRevisionHistory = empty, lastCostRollup = empty, createdAt = prompt("the created at of this draft state data"), modifiedAt = prompt("the modified at of this draft state data"))
+        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.DraftState with record BillOfMaterials.DraftStateData(bomId = reviseBOM.bomId, header = ReleasedStateData.header, draftItems = empty, draftRevisionHistory = ReleasedStateData.revisionHistory, lastCostRollup = empty, createdAt = prompt("the created at of this draft state data"), modifiedAt = prompt("the modified at of this draft state data"))
         tell event BOMRevised(bomId = reviseBOM.bomId, newRevision = reviseBOM.newRevision, changeNumber = reviseBOM.changeNumber, changeDescription = reviseBOM.changeDescription, revisedBy = reviseBOM.revisedBy, replacedRevision = prompt("the replaced revision of this b o m revised"), revisedAt = system.now) to entity BOMContext.BillOfMaterials
       }
       on obsoleteBOM: command ObsoleteBOM is {
@@ -954,9 +964,6 @@ entity BillOfMaterials as router is {
     on getBillOfMaterials: query GetBillOfMaterials is {
       reply result BillOfMaterialsResult(billOfMaterialsId = getBillOfMaterials.billOfMaterialsId)
     }
-    on addItem: command AddItem is {
-      tell event ItemAdded(bomId = addItem.bomId, item = addItem.item, addedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
     on removeItem: command RemoveItem is {
       tell event ItemRemoved(bomId = removeItem.bomId, itemId = removeItem.itemId, reason = removeItem.reason, removedAt = system.now) to entity BOMContext.BillOfMaterials
     }
@@ -989,9 +996,6 @@ entity BillOfMaterials as router is {
     }
     on costCalculated: event CostCalculated is {
       do "apply CostCalculated to the billOfMaterials so it can be persisted and replayed"
-    }
-    on itemAdded: event ItemAdded is {
-      do "apply ItemAdded to the billOfMaterials so it can be persisted and replayed"
     }
     on itemRemoved: event ItemRemoved is {
       do "apply ItemRemoved to the billOfMaterials so it can be persisted and replayed"

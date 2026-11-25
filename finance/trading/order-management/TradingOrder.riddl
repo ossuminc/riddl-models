@@ -721,8 +721,12 @@ entity TradingOrder as router is {
   state OpenState of record TradingOrder.OpenStateData is {
     initial handler OpenStateHandler is {
       on fillOrder: command FillOrder is {
-        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.FilledState with record TradingOrder.FilledStateData(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, details = OpenStateData.details, executions = prompt("the executions of this filled state data"), totalCommission = prompt("the total commission of this filled state data"), totalFees = prompt("the total fees of this filled state data"), filledAt = prompt("the filled at of this filled state data"))
-        tell event OrderFilled(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, totalCommission = prompt("the total commission of this order filled"), totalFees = prompt("the total fees of this order filled"), filledAt = system.now) to entity OrderContext.TradingOrder
+        when OpenStateData.partialExecutions == empty then
+          error "an order cannot be filled before an execution is reported"
+        else
+          morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.FilledState with record TradingOrder.FilledStateData(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, details = OpenStateData.details, executions = OpenStateData.partialExecutions, totalCommission = prompt("the total commission of this filled state data"), totalFees = prompt("the total fees of this filled state data"), filledAt = prompt("the filled at of this filled state data"))
+          tell event OrderFilled(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, totalCommission = prompt("the total commission of this order filled"), totalFees = prompt("the total fees of this order filled"), filledAt = system.now) to entity OrderContext.TradingOrder
+        end
       }
       on cancelOrder: command CancelOrder is {
         morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = cancelOrder.orderId, details = OpenStateData.details, finalStatus = prompt("the final status of this closed state data"), priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = prompt("the closed reason of this closed state data"), closedAt = prompt("the closed at of this closed state data"))
@@ -735,6 +739,12 @@ entity TradingOrder as router is {
       on expireOrder: command ExpireOrder is {
         morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = expireOrder.orderId, details = OpenStateData.details, finalStatus = prompt("the final status of this closed state data"), priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = prompt("the closed reason of this closed state data"), closedAt = prompt("the closed at of this closed state data"))
         tell event OrderExpired(orderId = expireOrder.orderId, expiredAt = expireOrder.expiredAt, filledQuantity = prompt("the filled quantity of this order expired")) to entity OrderContext.TradingOrder
+      }
+      on executionReported: event ExecutionReported is {
+        append executionReported.execution to field TradingOrder.OpenState.partialExecutions
+      }
+      on reportExecution: command ReportExecution is {
+        tell event ExecutionReported(orderId = reportExecution.orderId, execution = reportExecution.execution, cumulativeQuantity = prompt("the cumulative quantity of this execution reported"), remainingQuantity = prompt("the remaining quantity of this execution reported"), avgPrice = prompt("the avg price of this execution reported")) to entity OrderContext.TradingOrder
       }
     } with {
       briefly "While OpenState"
@@ -769,9 +779,6 @@ entity TradingOrder as router is {
     on acknowledgeOrder: command AcknowledgeOrder is {
       tell event OrderAcknowledged(orderId = acknowledgeOrder.orderId, brokerOrderId = acknowledgeOrder.brokerOrderId, acknowledgedAt = system.now) to entity OrderContext.TradingOrder
     }
-    on reportExecution: command ReportExecution is {
-      tell event ExecutionReported(orderId = reportExecution.orderId, execution = reportExecution.execution, cumulativeQuantity = prompt("the cumulative quantity of this execution reported"), remainingQuantity = prompt("the remaining quantity of this execution reported"), avgPrice = prompt("the avg price of this execution reported")) to entity OrderContext.TradingOrder
-    }
     on amendOrder: command AmendOrder is {
       tell event OrderAmended(orderId = amendOrder.orderId, amendment = amendOrder.amendment, amendedBy = amendOrder.amendedBy, amendedAt = system.now) to entity OrderContext.TradingOrder
     }
@@ -783,9 +790,6 @@ entity TradingOrder as router is {
     }
     on getTradingOrder: query GetTradingOrder is {
       reply result TradingOrderResult(orderId = getTradingOrder.orderId, details = prompt("the details of this trading order result"), status = prompt("the status of this trading order result"))
-    }
-    on executionReported: event ExecutionReported is {
-      do "apply ExecutionReported to the tradingOrder so it can be persisted and replayed"
     }
     on orderAcknowledged: event OrderAcknowledged is {
       do "apply OrderAcknowledged to the tradingOrder so it can be persisted and replayed"

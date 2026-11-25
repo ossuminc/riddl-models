@@ -920,14 +920,24 @@ entity LabOrder as router is {
   state TestingState of record LabOrder.TestingStateData is {
     initial handler TestingStateHandler is {
       on verifyResult: command VerifyResult is {
-        morph entity LabContext.LabOrder to state LabContext.LabOrder.ResultedState with record LabOrder.ResultedStateData(orderId = verifyResult.orderId, patient = TestingStateData.patient, orderingProvider = TestingStateData.orderingProvider, facilityId = TestingStateData.facilityId, orderDetails = TestingStateData.orderDetails, specimen = TestingStateData.specimen, results = prompt("the results of this resulted state data"), criticalValues = empty, status = TestingStateData.status, orderedAt = TestingStateData.orderedAt, completedAt = prompt("the completed at of this resulted state data"))
-        tell event ResultVerified(orderId = verifyResult.orderId, resultId = verifyResult.resultId, verifiedBy = verifyResult.verifiedBy, verifiedAt = verifyResult.verifiedAt, comments = verifyResult.comments) to entity LabContext.LabOrder
-        let sendResultNotification: type PhysicianNotificationService.SendResultNotification = prompt("a SendResultNotification telling the ordering provider their patient's result is verified and available, naming the test and summarising what it showed")
-        send sendResultNotification to outlet LabOrderToPhysicianNotification
+        when TestingStateData.pendingResults == empty then
+          error "a result cannot be verified before one is recorded"
+        else
+          morph entity LabContext.LabOrder to state LabContext.LabOrder.ResultedState with record LabOrder.ResultedStateData(orderId = verifyResult.orderId, patient = TestingStateData.patient, orderingProvider = TestingStateData.orderingProvider, facilityId = TestingStateData.facilityId, orderDetails = TestingStateData.orderDetails, specimen = TestingStateData.specimen, results = TestingStateData.pendingResults, criticalValues = empty, status = TestingStateData.status, orderedAt = TestingStateData.orderedAt, completedAt = prompt("the completed at of this resulted state data"))
+          tell event ResultVerified(orderId = verifyResult.orderId, resultId = verifyResult.resultId, verifiedBy = verifyResult.verifiedBy, verifiedAt = verifyResult.verifiedAt, comments = verifyResult.comments) to entity LabContext.LabOrder
+          let sendResultNotification: type PhysicianNotificationService.SendResultNotification = prompt("a SendResultNotification telling the ordering provider their patient's result is verified and available, naming the test and summarising what it showed")
+          send sendResultNotification to outlet LabOrderToPhysicianNotification
+        end
       }
       on cancelOrder: command CancelOrder is {
         morph entity LabContext.LabOrder to state LabContext.LabOrder.CancelledState with record LabOrder.CancelledStateData(orderId = cancelOrder.orderId, cancelledBy = cancelOrder.cancelledBy, cancelledAt = cancelOrder.cancelledAt, reason = cancelOrder.reason, patient = TestingStateData.patient, orderingProvider = TestingStateData.orderingProvider, orderDetails = TestingStateData.orderDetails, status = TestingStateData.status)
         tell event OrderCancelled(orderId = cancelOrder.orderId, cancelledBy = cancelOrder.cancelledBy, cancelledAt = cancelOrder.cancelledAt, reason = cancelOrder.reason) to entity LabContext.LabOrder
+      }
+      on resultRecorded: event ResultRecorded is {
+        append resultRecorded.result to field LabOrder.TestingState.pendingResults
+      }
+      on recordResult: command RecordResult is {
+        tell event ResultRecorded(orderId = recordResult.orderId, result = recordResult.result) to entity LabContext.LabOrder
       }
     } with {
       briefly "While TestingState"
@@ -962,9 +972,6 @@ entity LabOrder as router is {
     on startTesting: command StartTesting is {
       tell event TestingStarted(orderId = startTesting.orderId, testId = startTesting.testId, startedBy = startTesting.startedBy, startedAt = startTesting.startedAt, analyzerId = startTesting.analyzerId) to entity LabContext.LabOrder
     }
-    on recordResult: command RecordResult is {
-      tell event ResultRecorded(orderId = recordResult.orderId, result = recordResult.result) to entity LabContext.LabOrder
-    }
     on reportCriticalValue: command ReportCriticalValue is {
       tell event CriticalValueReported(orderId = reportCriticalValue.orderId, criticalValue = reportCriticalValue.criticalValue) to entity LabContext.LabOrder
       let sendCriticalAlert: type PhysicianNotificationService.SendCriticalAlert = prompt("the send critical alert that results from report critical value")
@@ -989,9 +996,6 @@ entity LabOrder as router is {
     }
     on orderCancelled: event OrderCancelled is {
       do "apply OrderCancelled to the labOrder so it can be persisted and replayed"
-    }
-    on resultRecorded: event ResultRecorded is {
-      do "apply ResultRecorded to the labOrder so it can be persisted and replayed"
     }
     on resultVerified: event ResultVerified is {
       do "apply ResultVerified to the labOrder so it can be persisted and replayed"

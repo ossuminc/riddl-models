@@ -340,6 +340,13 @@ the event that supplies the optional must have a fold that sets it, or the
 guard refuses forever: `set field TimberLog.ActiveLog.updatedMeasurement to
 logScaled.measurement` (`natural-resources/forestry/log-tracking`).
 
+**In an event-sourced entity the COMMAND refuses and the fold narrows.**
+riddlc rejects `error`/`require` in an `on event` clause ("events must always
+be accepted"), so the guard above goes on the command that yields the event,
+and the fold carries the value under `when R.f != empty then morph … end`
+with no else (`technology/devops/incident-management`, `IncidentClosed`). The
+guard narrows `T*` into `T+` exactly as it narrows `T?` into `T`.
+
 **A state nothing enters and nothing handles is dead** — the same class as
 an event nothing yields. Delete it with its record
 (`scripts/folds/drop-dead-states.py`, which refuses if anything else names

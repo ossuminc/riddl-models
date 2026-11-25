@@ -751,7 +751,7 @@ entity Batch as router is {
         |Ingredients used.
       }
     }
-    parameters: ProcessParameter+ with {
+    parameters: ProcessParameter* with {
       briefly "Parameters"
       described as {
         |Parameters recorded.
@@ -797,12 +797,22 @@ entity Batch as router is {
   state ProcessingState of record Batch.ProcessingStateData is {
     initial handler ProcessingStateHandler is {
       on completeBatch: command CompleteBatch is {
-        morph entity BatchContext.Batch to state BatchContext.Batch.CompletedState with record Batch.CompletedStateData(batchId = completeBatch.batchId, completion = completeBatch.completion, genealogy = completeBatch.genealogy, recipe = ProcessingStateData.recipe, vessel = ProcessingStateData.vessel, ingredients = ProcessingStateData.ingredients, parameters = prompt("the parameters of this completed state data"), discharges = prompt("the discharges of this completed state data"), batchStatus = ProcessingStateData.batchStatus, batchCompletedAt = prompt("the batch completed at of this completed state data"))
-        tell event BatchCompleted(batchId = completeBatch.batchId, completion = completeBatch.completion, genealogy = completeBatch.genealogy, completedAt = system.now) to entity BatchContext.Batch
+        when ProcessingStateData.recordedParameters == empty then
+          error "a batch cannot complete before its process parameters are recorded"
+        else
+          morph entity BatchContext.Batch to state BatchContext.Batch.CompletedState with record Batch.CompletedStateData(batchId = completeBatch.batchId, completion = completeBatch.completion, genealogy = completeBatch.genealogy, recipe = ProcessingStateData.recipe, vessel = ProcessingStateData.vessel, ingredients = ProcessingStateData.ingredients, parameters = ProcessingStateData.recordedParameters, discharges = prompt("the discharges of this completed state data"), batchStatus = ProcessingStateData.batchStatus, batchCompletedAt = prompt("the batch completed at of this completed state data"))
+          tell event BatchCompleted(batchId = completeBatch.batchId, completion = completeBatch.completion, genealogy = completeBatch.genealogy, completedAt = system.now) to entity BatchContext.Batch
+        end
       }
       on rejectBatch: command RejectBatch is {
-        morph entity BatchContext.Batch to state BatchContext.Batch.RejectedState with record Batch.RejectedStateData(batchId = rejectBatch.batchId, rejection = rejectBatch.rejection, recipe = ProcessingStateData.recipe, vessel = ProcessingStateData.vessel, ingredients = ProcessingStateData.ingredients, parameters = prompt("the parameters of this rejected state data"), batchStatus = ProcessingStateData.batchStatus, rejectedAt = prompt("the rejected at of this rejected state data"))
+        morph entity BatchContext.Batch to state BatchContext.Batch.RejectedState with record Batch.RejectedStateData(batchId = rejectBatch.batchId, rejection = rejectBatch.rejection, recipe = ProcessingStateData.recipe, vessel = ProcessingStateData.vessel, ingredients = ProcessingStateData.ingredients, parameters = ProcessingStateData.recordedParameters, batchStatus = ProcessingStateData.batchStatus, rejectedAt = prompt("the rejected at of this rejected state data"))
         tell event BatchRejected(batchId = rejectBatch.batchId, rejection = rejectBatch.rejection, rejectedAt = system.now) to entity BatchContext.Batch
+      }
+      on parameterRecorded: event ParameterRecorded is {
+        append parameterRecorded.parameter to field Batch.ProcessingState.recordedParameters
+      }
+      on recordParameter: command RecordParameter is {
+        tell event ParameterRecorded(batchId = recordParameter.batchId, parameter = recordParameter.parameter) to entity BatchContext.Batch
       }
     } with {
       briefly "While ProcessingState"
@@ -866,9 +876,6 @@ entity Batch as router is {
     on chargeIngredient: command ChargeIngredient is {
       tell event IngredientCharged(batchId = chargeIngredient.batchId, ingredient = chargeIngredient.ingredient, chargedAt = system.now) to entity BatchContext.Batch
     }
-    on recordParameter: command RecordParameter is {
-      tell event ParameterRecorded(batchId = recordParameter.batchId, parameter = recordParameter.parameter) to entity BatchContext.Batch
-    }
     on advancePhase: command AdvancePhase is {
       tell event PhaseAdvanced(batchId = advancePhase.batchId, completedPhase = advancePhase.completedPhase, nextPhase = advancePhase.nextPhase, advancedAt = system.now) to entity BatchContext.Batch
     }
@@ -901,9 +908,6 @@ entity Batch as router is {
     }
     on ingredientCharged: event IngredientCharged is {
       do "apply IngredientCharged to the batch so it can be persisted and replayed"
-    }
-    on parameterRecorded: event ParameterRecorded is {
-      do "apply ParameterRecorded to the batch so it can be persisted and replayed"
     }
     on phaseAdvanced: event PhaseAdvanced is {
       do "apply PhaseAdvanced to the batch so it can be persisted and replayed"
