@@ -307,8 +307,8 @@ context FrontOfHouse as router is {
     on presentBill: command TableOrder.PresentBill is {
       forward presentBill to outlet FrontOfHouse.TableOrderCommandStreamOut
     }
-    on processPayment: command TableOrder.ProcessPayment is {
-      forward processPayment to outlet FrontOfHouse.TableOrderCommandStreamOut
+    on requestPayment: command TableOrder.RequestPayment is {
+      forward requestPayment to outlet FrontOfHouse.TableOrderCommandStreamOut
     }
     on closeOrder: command TableOrder.CloseOrder is {
       forward closeOrder to outlet FrontOfHouse.TableOrderCommandStreamOut
@@ -1499,6 +1499,9 @@ context FrontOfHouse as router is {
         send orderSubmitted to outlet TableOrderEvents
         send orderSubmitted to outlet TableOrderEventSourceToRouting
       }
+      on paymentRequested: event TableOrder.PaymentRequested is {
+        send paymentRequested to outlet TableOrderEventSourceToToPaymentGateway
+      }
       on paymentProcessed: event TableOrder.PaymentProcessed is {
         send paymentProcessed to outlet TableOrderEvents
         send paymentProcessed to outlet TableOrderEventSourceToToPaymentGateway
@@ -1506,7 +1509,6 @@ context FrontOfHouse as router is {
       }
       on orderClosed: event TableOrder.OrderClosed is {
         send orderClosed to outlet TableOrderEvents
-        send orderClosed to outlet TableOrderEventSourceToToPaymentGateway
       }
       on ticketRouted: event TableOrder.TicketRouted is {
         send ticketRouted to outlet TableOrderEventSourceToReporting
@@ -1535,12 +1537,12 @@ context FrontOfHouse as router is {
     inlet ToPaymentGatewayIn is type TableOrderEvent
     outlet ToPaymentGatewayOut is type PaymentGateway.PaymentGatewayCommand
     handler ToPaymentGatewayHandler is {
-      on paymentProcessed: event TableOrder.PaymentProcessed is {
-        let notice: type PaymentGateway.AuthorizePayment = prompt("translate the paymentProcessed event into an AuthorizePayment holding the tender the diner has just presented against the check")
+      on paymentRequested: event TableOrder.PaymentRequested is {
+        let notice: type PaymentGateway.AuthorizePayment = prompt("translate the paymentRequested event into an AuthorizePayment holding the tender the diner has just presented against the check")
         send notice to outlet FrontOfHouse.ToPaymentGateway.ToPaymentGatewayOut
       }
-      on orderClosed: event TableOrder.OrderClosed is {
-        let notice: type PaymentGateway.CapturePayment = prompt("translate the orderClosed event into a CapturePayment taking the authorized tender now that the check total is final")
+      on paymentProcessed: event TableOrder.PaymentProcessed is {
+        let notice: type PaymentGateway.CapturePayment = prompt("translate the paymentProcessed event into a CapturePayment taking the authorized tender")
         send notice to outlet FrontOfHouse.ToPaymentGateway.ToPaymentGatewayOut
       }
       on other is {
@@ -1611,16 +1613,14 @@ context FrontOfHouse as router is {
         let processPayment: type TableOrder.ProcessPayment = prompt("the process payment that results from payment authorized")
         send processPayment to outlet FrontOfHouse.PaymentResultSink.PaymentResultSinkToTableOrder
         do "match PaymentAuthorized.paymentGatewayTransactionId
-          to pending TableOrder by payment reference and
-          trigger payment capture via PaymentGateway
-          streaming topology"
+          to the TableOrder that requested it, whose
+          PaymentProcessed then asks the gateway to capture"
       }
       on event PaymentGateway.PaymentCaptured is {
         let closeOrder: type TableOrder.CloseOrder = prompt("the close order that results from payment captured")
         send closeOrder to outlet FrontOfHouse.PaymentResultSink.PaymentResultSinkToTableOrder
-        do "mark payment as fully settled for the matching
-          TableOrder using PaymentCaptured
-          .captureTransactionId"
+        do "the captured payment settles the matching TableOrder
+          (by PaymentCaptured.captureTransactionId), so it closes"
       }
       on paymentProcessed: event TableOrder.PaymentProcessed is {
         log paymentProcessed
@@ -2077,6 +2077,9 @@ context FrontOfHouse as router is {
       }
       on billPresented: event TableOrder.BillPresented is {
         send billPresented to outlet TableOrderEventSplitToTableOrderRepository
+      }
+      on paymentRequested: event TableOrder.PaymentRequested is {
+        send paymentRequested to outlet TableOrderEventSplitToTableOrderEventSource
       }
       on paymentProcessed: event TableOrder.PaymentProcessed is {
         send paymentProcessed to outlet TableOrderEventSplitToPaymentResultSink

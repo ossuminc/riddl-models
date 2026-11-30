@@ -323,7 +323,7 @@ context Reporting as router is {
     inlet SalesReportRepositoryFromSalesReport is type SalesReportCommand
     schema SalesReportData is relational
       of salesReports as type SalesReportRecord
-        index on field SalesReportRecord.reportDate
+        key on field SalesReportRecord.reportDate
  with {
       briefly "Sales report schema"
       described as {
@@ -331,6 +331,13 @@ context Reporting as router is {
       }
     }
     command RecordDineInPayment is {
+      reportDate: Date with {
+        briefly "Trading day"
+        described as {
+          |The trading day this payment counts toward, which the projector
+          |decides (a late service may belong to the day before).
+        }
+      }
       paymentAmount: Decimal(10,2) with {
         briefly "Amount"
         described as {
@@ -350,6 +357,13 @@ context Reporting as router is {
       }
     }
     command RecordOnlinePayment is {
+      reportDate: Date with {
+        briefly "Trading day"
+        described as {
+          |The trading day this payment counts toward, which the projector
+          |decides (a late service may belong to the day before).
+        }
+      }
       paymentAmount: Decimal(10,2) with {
         briefly "Amount"
         described as {
@@ -394,11 +408,21 @@ context Reporting as router is {
         let inventoryReportView: type InventoryReportView = prompt("read the inventory report projection")
         reply inventoryReportView
       }
-      on command RecordDineInPayment is {
-        do "upsert sales report record"
+      on recordDineInPayment: command RecordDineInPayment is {
+        when any of (query SalesReportData.salesReports) as stored where stored.reportDate == recordDineInPayment.reportDate then
+          let row: type SalesReportRecord = query one SalesReportData.salesReports where reportDate == recordDineInPayment.reportDate
+          upsert record SalesReportRecord(reportDate = recordDineInPayment.reportDate, totalRevenue = row.totalRevenue + recordDineInPayment.paymentAmount) in SalesReportData.salesReports
+        else
+          store record SalesReportRecord(reportDate = recordDineInPayment.reportDate, totalRevenue = recordDineInPayment.paymentAmount) in SalesReportData.salesReports
+        end
       }
-      on command RecordOnlinePayment is {
-        do "upsert online sales report record"
+      on recordOnlinePayment: command RecordOnlinePayment is {
+        when any of (query SalesReportData.salesReports) as stored where stored.reportDate == recordOnlinePayment.reportDate then
+          let row: type SalesReportRecord = query one SalesReportData.salesReports where reportDate == recordOnlinePayment.reportDate
+          upsert record SalesReportRecord(reportDate = recordOnlinePayment.reportDate, totalRevenue = row.totalRevenue + recordOnlinePayment.paymentAmount) in SalesReportData.salesReports
+        else
+          store record SalesReportRecord(reportDate = recordOnlinePayment.reportDate, totalRevenue = recordOnlinePayment.paymentAmount) in SalesReportData.salesReports
+        end
       }
       on command RecordAccountingPosting is {
         do "log accounting confirmation for reconciliation"
@@ -656,14 +680,14 @@ context Reporting as router is {
     outlet SalesReportOut is type SalesReportCommand
     handler SalesReportHandler is {
       on paymentProcessed: event Restaurant.FrontOfHouse.TableOrder.PaymentProcessed is {
-        tell command RecordDineInPayment(tableOrderId = paymentProcessed.tableOrderId, paymentAmount = paymentProcessed.orderPayment.paymentAmount) to repository Reporting.SalesReportRepository
+        tell command RecordDineInPayment(tableOrderId = paymentProcessed.tableOrderId, paymentAmount = paymentProcessed.orderPayment.paymentAmount, reportDate = prompt("the trading day this payment counts toward")) to repository Reporting.SalesReportRepository
         do "upsert SalesReportEntry for current reportDate:
           increment orderCount, add PaymentProcessed
           .orderPayment amount to totalRevenue and
           dineInRevenue, recalculate averageOrderValue"
       }
       on onlinePaymentProcessed: event Restaurant.OnlineOrdering.OnlineOrder.OnlinePaymentProcessed is {
-        tell command RecordOnlinePayment(onlineOrderId = onlinePaymentProcessed.onlineOrderId, paymentAmount = onlinePaymentProcessed.onlinePayment.onlinePaymentAmount) to repository Reporting.SalesReportRepository
+        tell command RecordOnlinePayment(onlineOrderId = onlinePaymentProcessed.onlineOrderId, paymentAmount = onlinePaymentProcessed.onlinePayment.onlinePaymentAmount, reportDate = prompt("the trading day this payment counts toward")) to repository Reporting.SalesReportRepository
         do "upsert SalesReportEntry for current reportDate:
           increment orderCount, add OnlinePaymentProcessed
           .onlinePayment amount to totalRevenue and

@@ -123,6 +123,14 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   in 4 models fixed; each projector already told its repository, so the
   sets were leftovers. Zero on 2.8.6; the measurement on riddl's new build
   waits for a restage (task stays in `task/`).
+- **synapify task: reactive-bbq payment path** (2026-11-30, done). Reid
+  ruled authorize-before-pay; re-sequencing capture onto PaymentProcessed
+  let each gateway answer advance the order once, so no ledger was needed.
+  Inventory's creation event never reached its own split (the context
+  answered the create), so no row was ever stored; the entity now
+  publishes it and the create delegates. The sales report is keyed per
+  trading day, which a prompt supplies: RIDDL cannot take a date from a
+  timestamp.
 
 ## 2026-11-20 — 2.8.0 pinned, #43 closed at zero, the 2.8.0 survey
 

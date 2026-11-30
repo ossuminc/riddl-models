@@ -2,7 +2,7 @@
 event-sourced entity TableOrder as router is {
   inlet TableOrderFromPaymentResultSink is type TableOrderCommand
   type TableOrderCommand is one of {
-    TableOrder.AddItem or TableOrder.RemoveItem or TableOrder.SubmitOrder or TableOrder.PresentBill or TableOrder.ProcessPayment or TableOrder.CloseOrder or TableOrder.MarkOrderInPreparation or TableOrder.MarkOrderReadyToServe or TableOrder.RecordTicketRouted or TableOrder.RecordDrinkOrderRouted or TableOrder.RecordPointsAccrualRouted
+    TableOrder.AddItem or TableOrder.RemoveItem or TableOrder.SubmitOrder or TableOrder.PresentBill or TableOrder.RequestPayment or TableOrder.ProcessPayment or TableOrder.CloseOrder or TableOrder.MarkOrderInPreparation or TableOrder.MarkOrderReadyToServe or TableOrder.RecordTicketRouted or TableOrder.RecordDrinkOrderRouted or TableOrder.RecordPointsAccrualRouted
   } with {
     briefly "TableOrder command alternation"
     described as {
@@ -10,7 +10,7 @@ event-sourced entity TableOrder as router is {
     }
   }
   type TableOrderEvent is one of {
-    TableOrder.OrderCreated or TableOrder.ItemAdded or TableOrder.ItemRemoved or TableOrder.OrderSubmitted or TableOrder.BillPresented or TableOrder.PaymentProcessed or TableOrder.OrderClosed or TableOrder.OrderMarkedInPreparation or TableOrder.OrderMarkedReadyToServe or TableOrder.TicketRouted or TableOrder.DrinkOrderRouted or TableOrder.PointsAccrualRouted
+    TableOrder.OrderCreated or TableOrder.ItemAdded or TableOrder.ItemRemoved or TableOrder.OrderSubmitted or TableOrder.BillPresented or TableOrder.PaymentRequested or TableOrder.PaymentProcessed or TableOrder.OrderClosed or TableOrder.OrderMarkedInPreparation or TableOrder.OrderMarkedReadyToServe or TableOrder.TicketRouted or TableOrder.DrinkOrderRouted or TableOrder.PointsAccrualRouted
   } with {
     briefly "TableOrder event alternation"
     described as {
@@ -98,6 +98,27 @@ event-sourced entity TableOrder as router is {
       |Present the bill to the table.
     }
   }
+  command RequestPayment yields event PaymentRequested is {
+    tableOrderId: TableOrderId with {
+      briefly "ID"
+      described as {
+        |Order the diner is paying.
+      }
+    }
+    requestedPayment: PaymentInfo with {
+      briefly "Tender"
+      described as {
+        |The tender the diner presented against the bill, sent to the gateway
+        |for authorization before the order counts as paid.
+      }
+    }
+  } with {
+    briefly "Request payment"
+    described as {
+      |Ask the payment gateway to authorize the diner's tender. The order is
+      |paid only when the authorization comes back as ProcessPayment.
+    }
+  }
   command ProcessPayment yields event PaymentProcessed is {
     tableOrderId: TableOrderId with {
       briefly "ID"
@@ -114,7 +135,8 @@ event-sourced entity TableOrder as router is {
   } with {
     briefly "Process payment"
     described as {
-      |Process payment for the order.
+      |Record the payment the gateway authorized. Sent by PaymentResultSink
+      |on PaymentAuthorized, never by a person.
     }
   }
   command CloseOrder yields event OrderClosed is {
@@ -308,6 +330,31 @@ event-sourced entity TableOrder as router is {
     briefly "Bill presented"
     described as {
       |Emitted when the bill is presented to the table.
+    }
+  }
+  event PaymentRequested is {
+    tableOrderId: TableOrderId with {
+      briefly "ID"
+      described as {
+        |Order the payment was requested for.
+      }
+    }
+    requestedPayment: PaymentInfo with {
+      briefly "Tender"
+      described as {
+        |The tender sent for authorization.
+      }
+    }
+    requestedAt: TimeStamp with {
+      briefly "Requested"
+      described as {
+        |When the diner presented the tender.
+      }
+    }
+  } with {
+    briefly "Payment requested"
+    described as {
+      |The diner presented a tender; the gateway is asked to authorize it.
     }
   }
   event PaymentProcessed is {
@@ -592,6 +639,13 @@ event-sourced entity TableOrder as router is {
         |silently change the figure the party agreed to pay.
       }
     }
+    requestedPayment: PaymentInfo? with {
+      briefly "Requested tender"
+      described as {
+        |The tender awaiting the gateway's authorization; empty until the diner
+        |pays.
+      }
+    }
     processedPayment: PaymentInfo? with {
       briefly "Payment"
       described as {
@@ -669,7 +723,7 @@ event-sourced entity TableOrder as router is {
         end
       }
       on orderSubmitted: event OrderSubmitted is {
-        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.Submitted with record TableOrder.TableOrderData(tableOrderId = orderSubmitted.tableOrderId, tableNumber = orderSubmitted.tableNumber, orderItems = orderSubmitted.orderItems, serverId = TableOrderData.serverId, presentedBillTotal = empty, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = orderSubmitted.submittedAt, readyAt = empty, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.Submitted with record TableOrder.TableOrderData(requestedPayment = TableOrderData.requestedPayment, tableOrderId = orderSubmitted.tableOrderId, tableNumber = orderSubmitted.tableNumber, orderItems = orderSubmitted.orderItems, serverId = TableOrderData.serverId, presentedBillTotal = empty, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = orderSubmitted.submittedAt, readyAt = empty, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
       }
       on recordTicketRouted: command RecordTicketRouted is {
         error "TableOrder does not accept RecordTicketRouted in this state"
@@ -691,6 +745,9 @@ event-sourced entity TableOrder as router is {
       }
       on processPayment: command ProcessPayment is {
         error "TableOrder does not accept ProcessPayment in this state"
+      }
+      on requestPayment: command RequestPayment is {
+        error "TableOrder does not accept RequestPayment in this state"
       }
       on closeOrder: command CloseOrder is {
         error "TableOrder does not accept CloseOrder in this state"
@@ -725,7 +782,7 @@ event-sourced entity TableOrder as router is {
         yield event OrderMarkedInPreparation(tableOrderId = markOrderInPreparation.tableOrderId)
       }
       on orderMarkedInPreparation: event OrderMarkedInPreparation is {
-        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.InPreparation with record TableOrder.TableOrderData(tableOrderId = orderMarkedInPreparation.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = empty, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = empty, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.InPreparation with record TableOrder.TableOrderData(requestedPayment = TableOrderData.requestedPayment, tableOrderId = orderMarkedInPreparation.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = empty, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = empty, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
       }
       on addItem: command AddItem is {
         error "TableOrder does not accept AddItem in this state"
@@ -744,6 +801,9 @@ event-sourced entity TableOrder as router is {
       }
       on processPayment: command ProcessPayment is {
         error "TableOrder does not accept ProcessPayment in this state"
+      }
+      on requestPayment: command RequestPayment is {
+        error "TableOrder does not accept RequestPayment in this state"
       }
       on closeOrder: command CloseOrder is {
         error "TableOrder does not accept CloseOrder in this state"
@@ -768,7 +828,7 @@ event-sourced entity TableOrder as router is {
         yield event OrderMarkedReadyToServe(tableOrderId = markOrderReadyToServe.tableOrderId, readyAt = markOrderReadyToServe.readyAt)
       }
       on orderMarkedReadyToServe: event OrderMarkedReadyToServe is {
-        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.ReadyToServe with record TableOrder.TableOrderData(tableOrderId = orderMarkedReadyToServe.tableOrderId, readyAt = orderMarkedReadyToServe.readyAt, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = empty, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.ReadyToServe with record TableOrder.TableOrderData(requestedPayment = TableOrderData.requestedPayment, tableOrderId = orderMarkedReadyToServe.tableOrderId, readyAt = orderMarkedReadyToServe.readyAt, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = empty, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
       }
       on addItem: command AddItem is {
         error "TableOrder does not accept AddItem in this state"
@@ -797,6 +857,9 @@ event-sourced entity TableOrder as router is {
       on processPayment: command ProcessPayment is {
         error "TableOrder does not accept ProcessPayment in this state"
       }
+      on requestPayment: command RequestPayment is {
+        error "TableOrder does not accept RequestPayment in this state"
+      }
       on closeOrder: command CloseOrder is {
         error "TableOrder does not accept CloseOrder in this state"
       }
@@ -819,7 +882,7 @@ event-sourced entity TableOrder as router is {
         yield event BillPresented(tableOrderId = presentBill.tableOrderId, billTotal = presentBill.billTotal, presentedAt = system.now)
       }
       on billPresented: event BillPresented is {
-        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.BillPresentedState with record TableOrder.TableOrderData(tableOrderId = billPresented.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = TableOrderData.presentedBillTotal, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = TableOrderData.readyAt, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.BillPresentedState with record TableOrder.TableOrderData(requestedPayment = TableOrderData.requestedPayment, tableOrderId = billPresented.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = billPresented.billTotal, processedPayment = empty, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = TableOrderData.readyAt, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
         do "sum TableOrderData.orderItems applying
           orderLineItem.itemPrice * orderLineQuantity for each
           OrderLine to compute presentedBillTotal"
@@ -851,6 +914,9 @@ event-sourced entity TableOrder as router is {
       on processPayment: command ProcessPayment is {
         error "TableOrder does not accept ProcessPayment in this state"
       }
+      on requestPayment: command RequestPayment is {
+        error "TableOrder does not accept RequestPayment in this state"
+      }
       on closeOrder: command CloseOrder is {
         error "TableOrder does not accept CloseOrder in this state"
       }
@@ -870,13 +936,19 @@ event-sourced entity TableOrder as router is {
   }
   state BillPresentedState of record TableOrder.TableOrderData is {
     initial handler BillPresentedHandler is {
+      on requestPayment: command RequestPayment is {
+        yield event PaymentRequested(tableOrderId = requestPayment.tableOrderId, requestedPayment = requestPayment.requestedPayment, requestedAt = system.now)
+      }
+      on paymentRequested: event PaymentRequested is {
+        set field FrontOfHouse.TableOrder.BillPresentedState.requestedPayment to paymentRequested.requestedPayment
+      }
       on processPayment: command ProcessPayment is {
         yield event PaymentProcessed(tableOrderId = processPayment.tableOrderId, orderPayment = processPayment.orderPayment, processedAt = system.now)
       }
       on paymentProcessed: event PaymentProcessed is {
-        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.PaymentComplete with record TableOrder.TableOrderData(tableOrderId = paymentProcessed.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = TableOrderData.presentedBillTotal, processedPayment = TableOrderData.processedPayment, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = TableOrderData.readyAt, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.PaymentComplete with record TableOrder.TableOrderData(requestedPayment = TableOrderData.requestedPayment, tableOrderId = paymentProcessed.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = TableOrderData.presentedBillTotal, processedPayment = paymentProcessed.orderPayment, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = TableOrderData.readyAt, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
         do "PaymentProcessed event triggers PaymentGateway
-          authorization via streaming topology and Loyalty
+          capture via streaming topology and Loyalty
           point accrual via ToLoyalty adaptor"
       }
       on addItem: command AddItem is {
@@ -913,7 +985,8 @@ event-sourced entity TableOrder as router is {
       briefly "BillPresented state handler"
       described as {
         |Handles commands valid in the BillPresented state.
-        |Only ProcessPayment advances the lifecycle.
+        |RequestPayment asks for authorization; the ProcessPayment that answers
+        |it advances the lifecycle.
       }
     }
   } with {
@@ -929,7 +1002,7 @@ event-sourced entity TableOrder as router is {
         yield event OrderClosed(tableOrderId = closeOrder.tableOrderId, closedAt = closeOrder.closedAt)
       }
       on orderClosed: event OrderClosed is {
-        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.Closed with record TableOrder.TableOrderData(tableOrderId = orderClosed.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = TableOrderData.presentedBillTotal, processedPayment = TableOrderData.processedPayment, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = TableOrderData.readyAt, actualClosedAt = TableOrderData.actualClosedAt, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+        morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.Closed with record TableOrder.TableOrderData(requestedPayment = TableOrderData.requestedPayment, tableOrderId = orderClosed.tableOrderId, tableNumber = TableOrderData.tableNumber, serverId = TableOrderData.serverId, orderItems = TableOrderData.orderItems, presentedBillTotal = TableOrderData.presentedBillTotal, processedPayment = TableOrderData.processedPayment, createdAt = TableOrderData.createdAt, actualSubmittedAt = TableOrderData.actualSubmittedAt, readyAt = TableOrderData.readyAt, actualClosedAt = orderClosed.closedAt, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
         do "OrderClosed event triggers accounting transaction
           posting via streaming topology"
         terminate self.id
@@ -974,6 +1047,9 @@ event-sourced entity TableOrder as router is {
       }
       on processPayment: command ProcessPayment is {
         error "TableOrder does not accept ProcessPayment in this state"
+      }
+      on requestPayment: command RequestPayment is {
+        error "TableOrder does not accept RequestPayment in this state"
       }
     } with {
       briefly "PaymentComplete state handler"
@@ -1021,6 +1097,9 @@ event-sourced entity TableOrder as router is {
       on processPayment: command ProcessPayment is {
         error "TableOrder does not accept ProcessPayment in this state"
       }
+      on requestPayment: command RequestPayment is {
+        error "TableOrder does not accept RequestPayment in this state"
+      }
       on closeOrder: command CloseOrder is {
         error "TableOrder does not accept CloseOrder in this state"
       }
@@ -1039,7 +1118,7 @@ event-sourced entity TableOrder as router is {
   }
   handler TableOrderCreationHandler is {
     on init(atTable: type TableNumber, byServer: String(1,50), openedAt: TimeStamp) is {
-      morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.Draft with record TableOrder.TableOrderData(tableOrderId = self.id, tableNumber = atTable, serverId = byServer, createdAt = openedAt, orderItems = empty, presentedBillTotal = empty, processedPayment = empty, actualSubmittedAt = empty, readyAt = empty, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
+      morph entity FrontOfHouse.TableOrder to state FrontOfHouse.TableOrder.Draft with record TableOrder.TableOrderData(requestedPayment = empty, tableOrderId = self.id, tableNumber = atTable, serverId = byServer, createdAt = openedAt, orderItems = empty, presentedBillTotal = empty, processedPayment = empty, actualSubmittedAt = empty, readyAt = empty, actualClosedAt = empty, drinkOrderRoutedAt = empty, pointsAccrualRoutedAt = empty, ticketRoutedAt = empty)
       send event OrderCreated(tableOrderId = self.id, tableNumber = atTable, serverId = byServer, createdAt = openedAt) to outlet FrontOfHouse.TableOrder.TableOrderEvents2
     }
     on query GetTableOrder is {

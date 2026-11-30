@@ -56,10 +56,21 @@ context Inventory as router is {
       |the context does itself, or any command for an existing one.
     }
   }
+  inlet InventoryItemInitializedAnswerIn is event InventoryItem.InventoryItemInitialized
+  outlet InventoryItemInitializedAnswerOut is event InventoryItem.InventoryItemInitialized
+  connector 'InventoryItemInitialized Answer Relay' is from outlet Inventory.InventoryItemEventSource.InventoryItemEventSourceToInventoryItemInitializedAnswer to inlet Inventory.InventoryItemInitializedAnswerIn with {
+    briefly "The inventory item initialized answer, on its way out of Inventory"
+    described as {
+      |Carries InventoryItemInitialized from the entity's event fan-out to the context
+      |boundary, which relays it to the application that asked.
+    }
+  }
   handler InventoryBoundary is {
+    on inventoryItemInitialized: event InventoryItem.InventoryItemInitialized is {
+      send inventoryItemInitialized to outlet Inventory.InventoryItemInitializedAnswerOut
+    }
     on addInventoryItem: command Inventory.AddInventoryItem is {
       let newInventoryItem = create entity Inventory.InventoryItem(givenName = addInventoryItem.inventoryItemName, givenUnit = addInventoryItem.stockUnit)
-      yield event InventoryItem.InventoryItemInitialized(inventoryItemId = newInventoryItem, inventoryItemName = addInventoryItem.inventoryItemName, stockUnit = addInventoryItem.stockUnit)
     }
     on receiveStock: command InventoryItem.ReceiveStock is {
       forward receiveStock to outlet Inventory.InventoryItemCommandStreamOut
@@ -178,7 +189,7 @@ context Inventory as router is {
     }
   }
   type InventoryItemRepositoryCommand is one of {
-    Inventory.InventoryItemRepository.PersistStockReceived or Inventory.InventoryItemRepository.PersistStockConsumed or Inventory.InventoryItemRepository.PersistStockAdjusted or Inventory.InventoryItemRepository.PersistReorderThresholdSet or Inventory.InventoryItemRepository.PersistPurchaseOrderCreated
+    Inventory.InventoryItemRepository.PersistInventoryItemInitialized or Inventory.InventoryItemRepository.PersistStockReceived or Inventory.InventoryItemRepository.PersistStockConsumed or Inventory.InventoryItemRepository.PersistStockAdjusted or Inventory.InventoryItemRepository.PersistReorderThresholdSet or Inventory.InventoryItemRepository.PersistPurchaseOrderCreated
   } with {
     briefly "Anything that writes the InventoryItemRepository"
     described as {
@@ -255,6 +266,27 @@ context Inventory as router is {
         |state with indexes on item identifier and status.
       }
     }
+    command PersistInventoryItemInitialized is {
+      inventoryItemId: InventoryItemId with {
+        briefly "ID"
+        described as {
+          |The row to create.
+        }
+      }
+      stockUnit: UnitOfMeasure with {
+        briefly "Stock unit"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist InventoryItemInitialized"
+      described as {
+        |Instructs this repository to create the row for an item just added. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
     command PersistStockReceived is {
       inventoryItemId: InventoryItemId with {
         briefly "ID"
@@ -270,6 +302,12 @@ context Inventory as router is {
       }
       stockReceivedAt: TimeStamp with {
         briefly "Stock received at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+      newStockLevel: Decimal(10,2) with {
+        briefly "New stock level"
         described as {
           |Carried from the event the projector folded, so the row can hold it.
         }
@@ -295,6 +333,12 @@ context Inventory as router is {
           |Carried from the event the projector folded, so the row can hold it.
         }
       }
+      remainingStockLevel: Decimal(10,2) with {
+        briefly "Remaining stock level"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
     } with {
       briefly "Persist StockConsumed"
       described as {
@@ -312,6 +356,12 @@ context Inventory as router is {
       }
       adjustmentQuantity: Decimal(10,2) with {
         briefly "Adjustment quantity"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+      adjustedStockLevel: Decimal(10,2) with {
+        briefly "Adjusted stock level"
         described as {
           |Carried from the event the projector folded, so the row can hold it.
         }
@@ -379,24 +429,23 @@ context Inventory as router is {
       }
     }
     handler InventoryItemPersistence is {
+      on persistInventoryItemInitialized: command PersistInventoryItemInitialized is {
+        store record StoredInventoryItem(inventoryItemId = persistInventoryItemInitialized.inventoryItemId, inventoryItemStatus = InventoryItemStatus.OutOfStock, currentStockLevel = 0, lastReceivedAt = empty, configuredReorderThreshold = empty, orderQuantity = 0, orderUnit = persistInventoryItemInitialized.stockUnit, preferredSupplier = empty) in InventoryItemData.items
+      }
       on persistStockReceived: command PersistStockReceived is {
-        update InventoryItemData.items set lastReceivedAt = persistStockReceived.stockReceivedAt where inventoryItemId == persistStockReceived.inventoryItemId
+        update InventoryItemData.items set lastReceivedAt = persistStockReceived.stockReceivedAt, currentStockLevel = persistStockReceived.newStockLevel where inventoryItemId == persistStockReceived.inventoryItemId
       }
-      on command PersistStockConsumed is {
-        do "update InventoryItemData.items set currentStockLevel =
-          currentStockLevel - consumedQuantity where
-          inventoryItemId matches"
+      on persistStockConsumed: command PersistStockConsumed is {
+        update InventoryItemData.items set currentStockLevel = persistStockConsumed.remainingStockLevel where inventoryItemId == persistStockConsumed.inventoryItemId
       }
-      on command PersistStockAdjusted is {
-        do "update InventoryItemData.items set currentStockLevel =
-          currentStockLevel + adjustmentQuantity where
-          inventoryItemId matches"
+      on persistStockAdjusted: command PersistStockAdjusted is {
+        update InventoryItemData.items set currentStockLevel = persistStockAdjusted.adjustedStockLevel where inventoryItemId == persistStockAdjusted.inventoryItemId
       }
       on persistReorderThresholdSet: command PersistReorderThresholdSet is {
         update InventoryItemData.items set configuredReorderThreshold = persistReorderThresholdSet.reorderThreshold where inventoryItemId == persistReorderThresholdSet.inventoryItemId
       }
       on persistPurchaseOrderCreated: command PersistPurchaseOrderCreated is {
-        store record StoredInventoryItem(inventoryItemId = persistPurchaseOrderCreated.inventoryItemId, orderQuantity = persistPurchaseOrderCreated.orderQuantity, orderUnit = persistPurchaseOrderCreated.orderUnit, preferredSupplier = persistPurchaseOrderCreated.preferredSupplier, configuredReorderThreshold = empty, currentStockLevel = 0.00, inventoryItemStatus = InventoryItemStatus.InStock, lastReceivedAt = empty) in InventoryItemData.items
+        update InventoryItemData.items set orderQuantity = persistPurchaseOrderCreated.orderQuantity, orderUnit = persistPurchaseOrderCreated.orderUnit, preferredSupplier = persistPurchaseOrderCreated.preferredSupplier where inventoryItemId == persistPurchaseOrderCreated.inventoryItemId
       }
     } with {
       briefly "Inventory item persistence"
@@ -415,14 +464,17 @@ context Inventory as router is {
     inlet InventoryItemProjectionFromInventoryItem is type InventoryItemEvent
     outlet InventoryItemProjectionToRepository is type InventoryItemRepositoryCommand
     handler InventoryItemProjectionHandler is {
+      on inventoryItemInitialized: event InventoryItem.InventoryItemInitialized is {
+        tell command Inventory.InventoryItemRepository.PersistInventoryItemInitialized(inventoryItemId = inventoryItemInitialized.inventoryItemId, stockUnit = inventoryItemInitialized.stockUnit) to repository Inventory.InventoryItemRepository
+      }
       on stockReceived: event InventoryItem.StockReceived is {
-        tell command Inventory.InventoryItemRepository.PersistStockReceived(inventoryItemId = stockReceived.inventoryItemId, receivedQuantity = stockReceived.receivedQuantity, stockReceivedAt = stockReceived.stockReceivedAt) to repository Inventory.InventoryItemRepository
+        tell command Inventory.InventoryItemRepository.PersistStockReceived(inventoryItemId = stockReceived.inventoryItemId, receivedQuantity = stockReceived.receivedQuantity, stockReceivedAt = stockReceived.stockReceivedAt, newStockLevel = stockReceived.newStockLevel) to repository Inventory.InventoryItemRepository
       }
       on stockConsumed: event InventoryItem.StockConsumed is {
-        tell command Inventory.InventoryItemRepository.PersistStockConsumed(inventoryItemId = stockConsumed.inventoryItemId, consumedQuantity = stockConsumed.consumedQuantity) to repository Inventory.InventoryItemRepository
+        tell command Inventory.InventoryItemRepository.PersistStockConsumed(inventoryItemId = stockConsumed.inventoryItemId, consumedQuantity = stockConsumed.consumedQuantity, remainingStockLevel = stockConsumed.remainingStockLevel) to repository Inventory.InventoryItemRepository
       }
       on stockAdjusted: event InventoryItem.StockAdjusted is {
-        tell command Inventory.InventoryItemRepository.PersistStockAdjusted(inventoryItemId = stockAdjusted.inventoryItemId, adjustmentQuantity = stockAdjusted.adjustmentQuantity) to repository Inventory.InventoryItemRepository
+        tell command Inventory.InventoryItemRepository.PersistStockAdjusted(inventoryItemId = stockAdjusted.inventoryItemId, adjustmentQuantity = stockAdjusted.adjustmentQuantity, adjustedStockLevel = stockAdjusted.adjustedStockLevel) to repository Inventory.InventoryItemRepository
       }
       on reorderThresholdSet: event InventoryItem.ReorderThresholdSet is {
         tell command Inventory.InventoryItemRepository.PersistReorderThresholdSet(inventoryItemId = reorderThresholdSet.inventoryItemId, reorderThreshold = reorderThresholdSet.reorderThreshold) to repository Inventory.InventoryItemRepository
@@ -446,6 +498,7 @@ context Inventory as router is {
   connector 'FromSupplyChain InventoryItem Answers' is from outlet Inventory.InventoryItemEventSource.InventoryItemEventSourceToFromSupplyChain to inlet Inventory.FromSupplyChain.InventoryItemAnswers
   connector 'StockReceiptSink InventoryItem Answers' is from outlet Inventory.InventoryItemEventSource.InventoryItemEventSourceToStockReceiptSink to inlet Inventory.StockReceiptSink.InventoryItemAnswers
   streamlet InventoryItemEventSource as split is {
+    outlet InventoryItemEventSourceToInventoryItemInitializedAnswer is event ReactiveBBQ.BackOffice.Inventory.InventoryItem.InventoryItemInitialized
     outlet InventoryItemEventSourceToFromKitchen is event InventoryItem.StockConsumed
     outlet InventoryItemEventSourceToFromSupplyChain is event InventoryItem.StockReceived
     outlet InventoryItemEventSourceToStockReceiptSink is event InventoryItem.StockReceived
@@ -455,6 +508,10 @@ context Inventory as router is {
     handler InventoryItemEventEmitter is {
       on other is {
         error "Unexpected message for source InventoryItemEventSource"
+      }
+      on inventoryItemInitialized: event InventoryItem.InventoryItemInitialized is {
+        send inventoryItemInitialized to outlet InventoryItemEventSourceToInventoryItemProjection
+        send inventoryItemInitialized to outlet InventoryItemEventSourceToInventoryItemInitializedAnswer
       }
       on stockReceived: event InventoryItem.StockReceived is {
         send stockReceived to outlet InventoryItemEventSourceToFromSupplyChain
