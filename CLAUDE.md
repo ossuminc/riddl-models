@@ -300,9 +300,20 @@ line identified through `orderLineItem.itemCode` must remove by a prompted
 value). Two `foreach` forms iterate a message collection into appends:
 `foreach x in field <Event>.<coll>`. **Arithmetic stays a `prompt`** (#21)
 and `set field F to prompt(…)` counts as a Derived fold since -51 — only
-`set state S to prompt(…)` and bare `do` are prose. A `let` cannot be
-collection-typed, so a collection the event does not carry (CartsMerged
-carries a count) stays a set-to-prompt.
+`set state S to prompt(…)` and bare `do` are prose.
+
+**Collections have VALUE forms too** (2.9.0): `appending x to xs`, `removing
+x from xs`, and `removing from xs where k == v` build a new collection and
+leave `xs` unchanged. Use them where a morph builds a collection, as in "the
+receipts so far plus this one" (`healthcare/hospitals/supply-chain`,
+`ShipmentReceived`). `appending` turns a `T*` into a `T+`. A collection
+from nothing is `appending x to empty <Name>`, where `<Name>` is a type
+declared `T*` (`type ReceiptLog is Receipt*`); a bare `empty` there is
+`value-empty-untyped`. A bare element where a collection is expected is
+`value-element-for-collection`, an Error. Only `T*`, `T+` and `T{n,m}` can
+be edited. A `let` still cannot be typed `T+` inline, because a `let` takes
+a type NAME, so declare one. A constructor builds only a message or a
+`record`, never a `type X is { }`: write `record Receipt(…)`.
 
 **A clock-driven job is `on every <schedule>` on the context, not a
 port-less void** (Reid, 2026-09-14 and 2026-11-20). reactive-bbq's
@@ -564,8 +575,8 @@ on command UpdateFieldMapping is {
   failure point. **Unused here on purpose** — a saga step must address its
   own context, so asking an external system would reintroduce the
   cross-context reference § Saga Steps removes.
-- `at` is only `described at <url>`; a mapping `at` lookup is filed
-  upstream, not implemented — do not reach for it.
+- A mapping is read with `m at k` (a value); there is no `lookup`/`get`
+  form, and `appending`/`removing` refuse a mapping.
 
 **Wiring a repository into a context** — a repository with a schema and a
 handler but **no ports** is unreachable, not merely unreferenced. Four
@@ -1500,10 +1511,17 @@ riddlc is available via:
 - **Staged build**:
   `../riddl/riddlc/jvm/target/universal/stage/bin/riddlc`
 
-Current published version: **2.8.2** (2026-11-21). With that pin the override is
+Current published version: **2.9.0** (2026-12-08). With that pin the override is
 **OFF**: `riddlcPath := None`, the plugin downloads to
-`~/.cache/riddlc/2.8.2/bin/riddlc`, the libraries resolve from GitHub Packages.
-2.8.2 is a patch: `value-literal-comparison-style` exempts zero (`n > 0`,
+`~/.cache/riddlc/2.9.0/bin/riddlc`, the libraries resolve from GitHub Packages.
+2.9.0 adds the collection VALUE forms `appending x to xs`, `removing x from
+xs` and `removing from xs where k == v`, and the Error
+`value-element-for-collection`: a bare element filling a collection. It also
+narrows a projector's `set` to a `correlation`, makes a string standing in
+for a non-string value `value-type-mismatch`, and checks nested out-of-state
+reads. BAST revision 40. On the bump, prettify was unchanged and every `.bast`
+was regenerated; the gates, the sweep (0, canaried), the round trip (189/189)
+and the unsent census (0) were all green. 2.8.2 is a patch: `value-literal-comparison-style` exempts zero (`n > 0`,
 `n == 0`, `0.0` draw nothing; any other number still does), and a schedule's
 `in "<zone>"` must be an IANA id or a `Z`/`+HH:MM` offset
 (`value-time-zone-malformed`, Error, checked against a bundled tzdb 2025b list,
@@ -1599,7 +1617,7 @@ RIDDLC=~/.cache/riddlc/$V/bin/riddlc ./scripts/collect-warnings.py
 
 **On an unpublished pin that cache path does not exist**, because the plugin
 never downloads anything — `../bin/riddlc` IS the pinned binary then. On a
-published pin (2.8.2 now) the two diverge as soon as riddl restages, so keep
+published pin (2.9.0 now) the two diverge as soon as riddl restages, so keep
 verifying with `riddlc info` rather than assuming either path.
 
 **`RIDDLC=../bin/riddlc` is right for the PYTHON scripts and WRONG for
@@ -1688,7 +1706,7 @@ Models in this repository are designed to work with the riddl-mcp-server tools:
 
 | Component | Version | Notes |
 |-----------|---------|-------|
-| riddlc | 2.8.2 | `riddlVersion` in `build.sbt` (published; override OFF) |
+| riddlc | 2.9.0 | `riddlVersion` in `build.sbt` (published; override OFF) |
 | sbt-riddl | 2.0.0-rc.24 | Plugin in `project/plugins.sbt` |
 | sbt-ossuminc | 3.1.0 | Build plugin (needs sbt 2.0.2+) |
 
@@ -1886,7 +1904,7 @@ needs drive language changes, which land here as model changes. riddl's
 `release/2` is merged, tagged `2.0.0` and deleted, so the line to track is now
 **`main`**, and the corpus prefers **published tags wherever possible**.
 
-It is currently (2026-11-21) on the PUBLISHED **2.8.2** with the override
+It is currently (2026-12-14) on the PUBLISHED **2.9.0** with the override
 OFF. Point
 `riddlcPath` at a staged `../bin/riddlc` only to track a commit that has not
 been published yet, and **take the override off the moment it is** — a stale

@@ -62,7 +62,7 @@ enablePlugins(RiddlSbtPlugin)
 // (stmt-yield-duplicates-creation, 2.8.4); a delegating create's id is exempt
 // from stmt-initiate-id-unused when every sender handles the creation event
 // (2.8.5); value-optional-operand and T{n,m} ranges. BAST revision 39.
-lazy val riddlVersion = "2.8.6"
+lazy val riddlVersion = "2.9.0"
 
 lazy val verifyTemplates = taskKey[Unit](
   "Check patterns/: validate the examples, and parse the templates after " +
