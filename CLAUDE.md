@@ -394,6 +394,15 @@ state AwaitingFulfillment of record Order.AwaitingFulfillmentData is {
   yields go together.
 - Re-entering the current state is not a `morph`
   (`stmt-morph-to-current-state`); write `set` statements.
+- **A paused state carries the paused data** (Reid, 2026-12-14). When a
+  state is left for a pause (Suspended, OnHold, Inactive, Lapsed) and later
+  resumed, the paused state's record holds every field the resume restores:
+  the pause carries it in (`tier = ActiveVendorData.tier`) and the resume
+  carries it back (`tier = SuspendedVendorData.tier`). Otherwise every
+  instance loses the values on each suspension. `scripts/folds/f3-resume.py`
+  applies it only where every way into the paused state can supply the
+  field; a field some entry cannot supply is not paused data (a cycle like
+  Idle/Setup/Running/Alarm), and is judged per row.
 - WHICH states accept a message is a domain judgement no rule checks.
   Name heuristics are proposals: "every non-terminal state" was wrong for 78
   of 117 terminal transitions. `scripts/folds/f3-placement.tsv` records the

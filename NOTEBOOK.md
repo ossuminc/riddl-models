@@ -89,7 +89,15 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   - Others: 151.
 
   Reid ruled on the round trips: the paused state carries the paused
-  data.
+  data. `f3-resume.py` applied it to 99 fields in 27 models (6,074 -> 5,975
+  prompts), with gates green. The first run added 62 NEW prompts. "A round
+  trip exists" over-matched: it caught a pause's own data, such as
+  `deactivationReason`, and CNC's Idle/Setup/Running/Alarm cycle. Requiring
+  that every entry into the paused state can carry the field dropped those
+  36 to the pool.
+- **The scratchpad was cleaned mid-session** and took the family scripts
+  with it. They now live in `scripts/folds/` as `f3-dump.sh`,
+  `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
 
 ## 2026-11-24 — 2.8.6, creation answers wired home, five tasks closed
 
