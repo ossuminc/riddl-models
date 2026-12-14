@@ -4,15 +4,10 @@ Development journal for active work on the riddl-models repository.
 
 ## HANDOFF
 
-**`main`, pin `2.8.6` PUBLISHED, override OFF** (verified 2026-11-24:
-`riddlcInfo` -> 2.8.6; `.bast` revision 39). The `riddl-2.8.4` branch was
-fast-forwarded into `main` and pushed on 2026-11-24. The branch is kept,
-local and on `origin`, until Reid says to delete it.
-
-**riddlc 2.8.6 is on the PATH** (`/opt/homebrew/bin/riddlc`), matching the
-build's `~/.cache/riddlc/2.8.6/bin/riddlc`. **The staged `../bin/riddlc` is
-BEHIND** (`2.8.3-5-3ca36aef`): it lacks 2.8.5's exemption and 2.8.6's
-`value-optional-operand`. Do not pass it as `RIDDLC`.
+**`main`, pin `2.9.0` PUBLISHED, override OFF** (verified 2026-12-14:
+`riddlcInfo` -> 2.9.0; `.bast` revision 40). The build's binary is
+`~/.cache/riddlc/2.9.0/bin/riddlc`; pass it as `RIDDLC` for manual runs.
+`../bin/riddlc` is `2.8.6-12-832a4388`, the commit 2.9.0 was cut from.
 
 **In flight:**
 - **#44** (the 2.8.0 survey). Next is a census of F3's optional->required
@@ -70,6 +65,31 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
 **Run `/ossuminc-skills:check-tasks` in the new session.**
 
 ---
+
+## 2026-12-14 — 2.9.0, partial receipt wired, F3's last 640 sized
+
+- **Moved to 2.9.0.** Prettify was unchanged; every `.bast` went to
+  revision 40. Gates green: `checkAll`, round trip 189/189, sweep 0 (the
+  canary was caught), `uc` 0. riddl's projector-set task closed on it.
+- **Hospital supply receiving is wired**, as Reid ruled on 2026-11-24.
+  `ShipmentReceived` carries a `Receipt`, and its fold decides by quantity.
+  Below the ordered total, the order morphs to (or stays in, by `set` and
+  `append`) `PartiallyReceived`. Otherwise it morphs to `FullyReceived`
+  with `appending` the receipt to those held. `Receipt` became a `record`,
+  because a constructor builds only a message or a record. Its ids are the
+  context's own now, so the command's values fit it. The canary (a bare
+  element into `receipts`) drew `value-element-for-collection`.
+- **F3's 640 remaining fills, sized** (`dump --json` on the staged build).
+  - Resume round trips: 135.
+  - Transition timestamps: 192.
+  - Message fields under another name: 41.
+  - `T+` collections entered empty: 52.
+  - Status enumerators: 31.
+  - History timestamps: 28.
+  - Others: 151.
+
+  Reid ruled on the round trips: the paused state carries the paused
+  data.
 
 ## 2026-11-24 — 2.8.6, creation answers wired home, five tasks closed
 

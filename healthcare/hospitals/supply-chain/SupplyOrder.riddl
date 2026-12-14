@@ -202,6 +202,13 @@ aggregate event-sourced entity SupplyOrder as router is {
     linesReceived: Integer
     totalQuantityReceived: Integer
     hasDiscrepancies: Boolean
+    receipt: Receipt with {
+      briefly "Receipt"
+      described as {
+        |The goods receipt for this shipment, kept by the order so that every
+        |delivery of a split shipment is on record.
+      }
+    }
   } with {
     briefly "A shipment has been received from a vendor"
     described as {
@@ -295,7 +302,7 @@ aggregate event-sourced entity SupplyOrder as router is {
     purchaseOrderId: PurchaseOrderId
     vendorId: String
     lines: PurchaseOrderLine+
-    receipts: Receipt*
+    receipts: ReceiptLog
     totalOrdered: Integer
     totalReceived: Integer
   } with {
@@ -406,10 +413,14 @@ aggregate event-sourced entity SupplyOrder as router is {
   state OrderedState of record SupplyOrder.OrderedStateData is {
     initial handler OrderedStateHandler is {
       on shipmentReceived: event ShipmentReceived is {
-        morph entity SupplyOrder to state SupplyOrder.FullyReceivedState with record SupplyOrder.FullyReceivedStateData(purchaseOrderId = shipmentReceived.purchaseOrderId, vendorId = OrderedStateData.vendorId, lines = OrderedStateData.lines, receipts = prompt("the receipts of this fully received state data"), completionDate = prompt("the completion date of this fully received state data"), lastIssueId = empty, lastIssuedItemId = empty, lastIssuedQuantity = empty, lastIssuedAt = empty, lastDepartmentCharged = empty)
+        when shipmentReceived.totalQuantityReceived < sum of OrderedStateData.lines as l by l.quantityOrdered then
+          morph entity SupplyOrder to state SupplyOrder.PartiallyReceivedState with record SupplyOrder.PartiallyReceivedStateData(purchaseOrderId = shipmentReceived.purchaseOrderId, vendorId = OrderedStateData.vendorId, lines = OrderedStateData.lines, receipts = appending shipmentReceived.receipt to empty ReceiptLog, totalOrdered = sum of OrderedStateData.lines as l by l.quantityOrdered, totalReceived = shipmentReceived.totalQuantityReceived)
+        else
+          morph entity SupplyOrder to state SupplyOrder.FullyReceivedState with record SupplyOrder.FullyReceivedStateData(purchaseOrderId = shipmentReceived.purchaseOrderId, vendorId = OrderedStateData.vendorId, lines = OrderedStateData.lines, receipts = appending shipmentReceived.receipt to empty ReceiptLog, completionDate = shipmentReceived.receiptDate, lastIssueId = empty, lastIssuedItemId = empty, lastIssuedQuantity = empty, lastIssuedAt = empty, lastDepartmentCharged = empty)
+        end
       }
       on receiveShipment: command ReceiveShipment is {
-        yield event ShipmentReceived(receiptId = receiveShipment.receiptId, purchaseOrderId = receiveShipment.purchaseOrderId, receiptDate = receiveShipment.receiptDate, receivedBy = receiveShipment.receivedBy, linesReceived = count of receiveShipment.lines, totalQuantityReceived = sum of receiveShipment.lines as l by l.quantityReceived, hasDiscrepancies = receiveShipment.discrepancyNotes != empty)
+        yield event ShipmentReceived(receiptId = receiveShipment.receiptId, purchaseOrderId = receiveShipment.purchaseOrderId, receiptDate = receiveShipment.receiptDate, receivedBy = receiveShipment.receivedBy, linesReceived = count of receiveShipment.lines, totalQuantityReceived = sum of receiveShipment.lines as l by l.quantityReceived, hasDiscrepancies = receiveShipment.discrepancyNotes != empty, receipt = record Receipt(receiptId = receiveShipment.receiptId, purchaseOrderId = receiveShipment.purchaseOrderId, receiptDate = receiveShipment.receiptDate, receivedBy = receiveShipment.receivedBy, lines = receiveShipment.lines, discrepancyNotes = receiveShipment.discrepancyNotes, vendorPackingSlip = receiveShipment.vendorPackingSlip))
       }
     } with {
       briefly "While OrderedState"
@@ -426,10 +437,15 @@ aggregate event-sourced entity SupplyOrder as router is {
   state PartiallyReceivedState of record SupplyOrder.PartiallyReceivedStateData is {
     initial handler PartiallyReceivedStateHandler is {
       on shipmentReceived: event ShipmentReceived is {
-        morph entity SupplyOrder to state SupplyOrder.FullyReceivedState with record SupplyOrder.FullyReceivedStateData(purchaseOrderId = shipmentReceived.purchaseOrderId, vendorId = PartiallyReceivedStateData.vendorId, lines = PartiallyReceivedStateData.lines, receipts = prompt("the receipts of this fully received state data"), completionDate = prompt("the completion date of this fully received state data"), lastIssueId = empty, lastIssuedItemId = empty, lastIssuedQuantity = empty, lastIssuedAt = empty, lastDepartmentCharged = empty)
+        when PartiallyReceivedStateData.totalReceived + shipmentReceived.totalQuantityReceived < PartiallyReceivedStateData.totalOrdered then
+          set field SupplyOrder.PartiallyReceivedState.totalReceived to PartiallyReceivedStateData.totalReceived + shipmentReceived.totalQuantityReceived
+          append shipmentReceived.receipt to field SupplyOrder.PartiallyReceivedState.receipts
+        else
+          morph entity SupplyOrder to state SupplyOrder.FullyReceivedState with record SupplyOrder.FullyReceivedStateData(purchaseOrderId = shipmentReceived.purchaseOrderId, vendorId = PartiallyReceivedStateData.vendorId, lines = PartiallyReceivedStateData.lines, receipts = appending shipmentReceived.receipt to PartiallyReceivedStateData.receipts, completionDate = shipmentReceived.receiptDate, lastIssueId = empty, lastIssuedItemId = empty, lastIssuedQuantity = empty, lastIssuedAt = empty, lastDepartmentCharged = empty)
+        end
       }
       on receiveShipment: command ReceiveShipment is {
-        yield event ShipmentReceived(receiptId = receiveShipment.receiptId, purchaseOrderId = receiveShipment.purchaseOrderId, receiptDate = receiveShipment.receiptDate, receivedBy = receiveShipment.receivedBy, linesReceived = count of receiveShipment.lines, totalQuantityReceived = sum of receiveShipment.lines as l by l.quantityReceived, hasDiscrepancies = receiveShipment.discrepancyNotes != empty)
+        yield event ShipmentReceived(receiptId = receiveShipment.receiptId, purchaseOrderId = receiveShipment.purchaseOrderId, receiptDate = receiveShipment.receiptDate, receivedBy = receiveShipment.receivedBy, linesReceived = count of receiveShipment.lines, totalQuantityReceived = sum of receiveShipment.lines as l by l.quantityReceived, hasDiscrepancies = receiveShipment.discrepancyNotes != empty, receipt = record Receipt(receiptId = receiveShipment.receiptId, purchaseOrderId = receiveShipment.purchaseOrderId, receiptDate = receiveShipment.receiptDate, receivedBy = receiveShipment.receivedBy, lines = receiveShipment.lines, discrepancyNotes = receiveShipment.discrepancyNotes, vendorPackingSlip = receiveShipment.vendorPackingSlip))
       }
     } with {
       briefly "While PartiallyReceivedState"
