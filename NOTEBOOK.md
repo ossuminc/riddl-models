@@ -119,6 +119,18 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   5-character stems, so `ShipOrder`/`shippedAt` ("ship" vs "shipp") fell
   into "history". Read by hand: 15 took `system.now` and 2 the message's
   time. 5,678 -> 5,661 prompts.
+- **F3 remainder, reviewed case by case** (227). Reid found the TSV
+  unreadable at terminal width, so each row became a question with
+  per-row option wording. He decided 36 and accepted the rest.
+  Applied in five steps, 5,661 -> 5,482 prompts. What applying taught:
+  - `0` is not a `Natural`, so a counter that starts at zero is `Whole`;
+  - a filtered count is `count of (each of xs as s where p yielding s)`;
+  - a state record is not a value;
+  - making a field optional ripples into every record that carries it
+    forward;
+  - a message gaining a required field must be supplied by every
+    constructor. A `send` beside a `yield` reads the command's new field,
+    but an adaptor building the command gets the prompt (11).
 - **The scratchpad was cleaned mid-session** and took the family scripts
   with it. They now live in `scripts/folds/` as `f3-dump.sh`,
   `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
