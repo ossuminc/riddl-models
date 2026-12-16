@@ -99,6 +99,13 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   each is a non-event-sourced command clause recording the instant it
   morphs. `f3-fill.py` writes any value TSV into the prompted argument.
   5,975 -> 5,783 prompts.
+- **Message fields under another name** (52 in 32 models): each was judged
+  by hand, and 5 were left because the value is something else. A census
+  "carry" by name was wrong for status fields: `stateValue` copied from
+  the state being left would keep `Active` on a completed site. Those
+  three take the enumerator instead. A first element into a `T+` needs a
+  named `T*` (`appending x to empty SubcontractLog`). 5,783 -> 5,731
+  prompts.
 - **The scratchpad was cleaned mid-session** and took the family scripts
   with it. They now live in `scripts/folds/` as `f3-dump.sh`,
   `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
