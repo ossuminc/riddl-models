@@ -95,6 +95,10 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   `deactivationReason`, and CNC's Idle/Setup/Running/Alarm cycle. Requiring
   that every entry into the paused state can carry the field dropped those
   36 to the pool.
+- **Transition timestamps** (192 in 88 models). Reid ruled `system.now`:
+  each is a non-event-sourced command clause recording the instant it
+  morphs. `f3-fill.py` writes any value TSV into the prompted argument.
+  5,975 -> 5,783 prompts.
 - **The scratchpad was cleaned mid-session** and took the family scripts
   with it. They now live in `scripts/folds/` as `f3-dump.sh`,
   `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
