@@ -106,6 +106,11 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   three take the enumerator instead. A first element into a `T+` needs a
   named `T*` (`appending x to empty SubcontractLog`). 5,783 -> 5,731
   prompts.
+- **Collections entered as `T+` with nothing to hold** (51). Reid ruled to
+  relax the accumulators only: 30 fields that grow during the state's life
+  became `T*` and are entered as `empty`, with 43 declarations relaxed so a
+  shared record stays consistent. The 21 definitional ones wait for a
+  per-row TSV. 5,731 -> 5,701 prompts.
 - **The scratchpad was cleaned mid-session** and took the family scripts
   with it. They now live in `scripts/folds/` as `f3-dump.sh`,
   `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
