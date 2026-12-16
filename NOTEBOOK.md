@@ -111,6 +111,10 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   became `T*` and are entered as `empty`, with 43 declarations relaxed so a
   shared record stays consistent. The 21 definitional ones wait for a
   per-row TSV. 5,731 -> 5,701 prompts.
+- **Status enumerators** (23 by hand, under M1). Matching the message's
+  verb was wrong twice: `ReportAlarm` gives `priorState`, which is the
+  state LEFT, not `Alarm`; and `ClaimClosed`'s `finalStatus` is the
+  claim's outcome, paid or denied. 5,701 -> 5,678 prompts.
 - **The scratchpad was cleaned mid-session** and took the family scripts
   with it. They now live in `scripts/folds/` as `f3-dump.sh`,
   `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
