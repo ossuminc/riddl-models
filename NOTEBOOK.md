@@ -115,6 +115,10 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
   verb was wrong twice: `ReportAlarm` gives `priorState`, which is the
   state LEFT, not `Alarm`; and `ClaimClosed`'s `finalStatus` is the
   claim's outcome, paid or denied. 5,701 -> 5,678 prompts.
+- **Missed transition timestamps** (17). The verb matcher compared
+  5-character stems, so `ShipOrder`/`shippedAt` ("ship" vs "shipp") fell
+  into "history". Read by hand: 15 took `system.now` and 2 the message's
+  time. 5,678 -> 5,661 prompts.
 - **The scratchpad was cleaned mid-session** and took the family scripts
   with it. They now live in `scripts/folds/` as `f3-dump.sh`,
   `f3-families.py` and `f3-resume.py`; `target/f3/` holds their output.
