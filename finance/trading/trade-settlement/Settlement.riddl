@@ -504,6 +504,12 @@ entity Settlement as router is {
         |Initiation time.
       }
     }
+    retryCount: Whole with {
+      briefly "Retries"
+      described as {
+        |Number of failed attempts so far; RetrySettlement adds one.
+      }
+    }
   } with {
     briefly "Pending state data"
     described as {
@@ -551,6 +557,12 @@ entity Settlement as router is {
       briefly "Sent"
       described as {
         |Instructions sent time.
+      }
+    }
+    retryCount: Whole with {
+      briefly "Retries"
+      described as {
+        |Number of failed attempts so far; RetrySettlement adds one.
       }
     }
   } with {
@@ -682,11 +694,11 @@ entity Settlement as router is {
   state PendingState of record Settlement.PendingStateData is {
     initial handler PendingStateHandler is {
       on sendInstructions: command SendInstructions is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = sendInstructions.settlementId, instructions = sendInstructions.instructions, trade = PendingStateData.trade, status = PendingStateData.status, settledQuantity = 0, settledAmount = 0, instructionsSentAt = system.now)
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = sendInstructions.settlementId, instructions = sendInstructions.instructions, trade = PendingStateData.trade, status = PendingStateData.status, settledQuantity = 0, settledAmount = 0, instructionsSentAt = system.now, retryCount = PendingStateData.retryCount)
         tell event InstructionsSent(settlementId = sendInstructions.settlementId, instructions = sendInstructions.instructions, sentAt = system.now) to entity SettlementContext.Settlement
       }
       on cancelSettlement: command CancelSettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = cancelSettlement.settlementId, trade = PendingStateData.trade, failure = prompt("the failure of this failed state data"), settledQuantity = 0, retryCount = 0, status = PendingStateData.status)
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = cancelSettlement.settlementId, trade = PendingStateData.trade, failure = prompt("the failure of this failed state data"), settledQuantity = 0, retryCount = PendingStateData.retryCount, status = PendingStateData.status)
         tell event SettlementCanceled(settlementId = cancelSettlement.settlementId, reason = cancelSettlement.reason, canceledAt = system.now) to entity SettlementContext.Settlement
       }
     } with {
@@ -708,7 +720,7 @@ entity Settlement as router is {
         tell event SettlementConfirmed(settlementId = confirmSettlement.settlementId, confirmation = confirmSettlement.confirmation) to entity SettlementContext.Settlement
       }
       on failSettlement: command FailSettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = failSettlement.settlementId, failure = failSettlement.failure, trade = InProcessStateData.trade, settledQuantity = InProcessStateData.settledQuantity, retryCount = prompt("the retry count of this failed state data"), status = InProcessStateData.status)
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = failSettlement.settlementId, failure = failSettlement.failure, trade = InProcessStateData.trade, settledQuantity = InProcessStateData.settledQuantity, retryCount = InProcessStateData.retryCount, status = InProcessStateData.status)
         tell event SettlementFailed(settlementId = failSettlement.settlementId, failure = failSettlement.failure) to entity SettlementContext.Settlement
       }
     } with {
@@ -732,7 +744,7 @@ entity Settlement as router is {
   state FailedState of record Settlement.FailedStateData is {
     initial handler FailedStateHandler is {
       on retrySettlement: command RetrySettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = retrySettlement.settlementId, trade = FailedStateData.trade, status = FailedStateData.status, matchingResult = empty, affirmed = false, initiatedAt = system.now)
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = retrySettlement.settlementId, trade = FailedStateData.trade, status = FailedStateData.status, matchingResult = empty, affirmed = false, initiatedAt = system.now, retryCount = FailedStateData.retryCount + 1)
         tell event SettlementRetried(settlementId = retrySettlement.settlementId, newSettlementDate = retrySettlement.newSettlementDate, retriedAt = system.now) to entity SettlementContext.Settlement
       }
     } with {
@@ -750,7 +762,7 @@ entity Settlement as router is {
   // Handler
   handler SettlementHandler is {
     on init(trade: type TradeDetails) is {
-      morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = self.id, trade = trade, status = prompt("the status of this pending state data"), matchingResult = empty, affirmed = prompt("the affirmed of this pending state data"), initiatedAt = prompt("the initiated at of this pending state data"))
+      morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = self.id, trade = trade, status = prompt("the status of this pending state data"), matchingResult = empty, affirmed = prompt("the affirmed of this pending state data"), initiatedAt = prompt("the initiated at of this pending state data"), retryCount = 0)
       tell event SettlementInitiated(settlementId = self.id, trade = trade, initiatedAt = prompt("the initiated at of this settlement initiated")) to entity SettlementContext.Settlement
     }
     on matchTrade: command MatchTrade is {
