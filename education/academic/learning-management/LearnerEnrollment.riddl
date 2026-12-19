@@ -1,5 +1,5 @@
 // Learning Management - LearnerEnrollment aggregate
-entity LearnerEnrollment as router is {
+event-sourced entity LearnerEnrollment as router is {
   inlet LearnerEnrollmentQueries is query GetLearnerEnrollment with {
     briefly "Look-ups of this learner enrollment"
     described as {
@@ -63,7 +63,7 @@ entity LearnerEnrollment as router is {
       |Everything one learner's enrollment can be asked to do.
     }
   }
-  command RecordLearnerActivity is {
+  command RecordLearnerActivity yields event LearnerActivityRecorded is {
     learnerEnrollmentId: LearnerEnrollmentId with {
       briefly "Enrollment"
       described as {
@@ -85,7 +85,7 @@ entity LearnerEnrollment as router is {
       |last one of these.
     }
   }
-  command CompleteLearnerEnrollment is {
+  command CompleteLearnerEnrollment yields event LearnerEnrollmentCompleted is {
     learnerEnrollmentId: LearnerEnrollmentId with {
       briefly "Enrollment"
       described as {
@@ -106,7 +106,7 @@ entity LearnerEnrollment as router is {
       |a fact.
     }
   }
-  command NudgeLearner is {
+  command NudgeLearner yields event LearnerWentQuiet is {
     learnerEnrollmentId: LearnerEnrollmentId with {
       briefly "Enrollment"
       described as {
@@ -150,6 +150,13 @@ entity LearnerEnrollment as router is {
       briefly "Course"
       described as {
         |The course enrolled in.
+      }
+    }
+    openedAt: TimeStamp with {
+      briefly "Opened at"
+      described as {
+        |When the enrollment was opened, which is the learner's first activity
+        |on the course.
       }
     }
   } with {
@@ -249,6 +256,12 @@ entity LearnerEnrollment as router is {
         |When the learner last did anything on this course.
       }
     }
+    nudges: Whole with {
+      briefly "Nudges"
+      described as {
+        |How many times the learner has been nudged for going quiet.
+      }
+    }
   } with {
     briefly "Active enrollment data"
     described as {
@@ -277,11 +290,25 @@ entity LearnerEnrollment as router is {
   state ActiveState of record LearnerEnrollment.ActiveLearnerEnrollmentData is {
     initial handler ActiveStateInitHandler is {
       on quiescence "14 days" is {
-        tell command NudgeLearner(learnerEnrollmentId = self.id, learnerId = prompt("the learner on this enrollment"), courseId = prompt("the course this enrollment is for")) to entity LearningContext.LearnerEnrollment
+        tell command NudgeLearner(learnerEnrollmentId = self.id, learnerId = ActiveLearnerEnrollmentData.learnerId, courseId = ActiveLearnerEnrollmentData.courseId) to entity LearningContext.LearnerEnrollment
+      }
+      on recordLearnerActivity: command RecordLearnerActivity is {
+        yield event LearnerActivityRecorded(learnerEnrollmentId = recordLearnerActivity.learnerEnrollmentId, activityAt = recordLearnerActivity.activityAt)
+      }
+      on learnerActivityRecorded: event LearnerActivityRecorded is {
+        set field LearnerEnrollment.ActiveState.lastActivityAt to learnerActivityRecorded.activityAt
+      }
+      on nudgeLearner: command NudgeLearner is {
+        yield event LearnerWentQuiet(learnerEnrollmentId = nudgeLearner.learnerEnrollmentId, learnerId = nudgeLearner.learnerId, courseId = nudgeLearner.courseId)
+      }
+      on learnerWentQuiet: event LearnerWentQuiet is {
+        set field LearnerEnrollment.ActiveState.nudges to ActiveLearnerEnrollmentData.nudges + 1
       }
       on completeEnrollment: command CompleteLearnerEnrollment is {
-        morph entity LearningContext.LearnerEnrollment to state LearningContext.LearnerEnrollment.CompletedState with record LearnerEnrollment.CompletedLearnerEnrollmentData(learnerEnrollmentId = completeEnrollment.learnerEnrollmentId, completedAt = completeEnrollment.completedAt)
-        tell event LearnerEnrollmentCompleted(learnerEnrollmentId = completeEnrollment.learnerEnrollmentId, completedAt = completeEnrollment.completedAt) to entity LearningContext.LearnerEnrollment
+        yield event LearnerEnrollmentCompleted(learnerEnrollmentId = completeEnrollment.learnerEnrollmentId, completedAt = completeEnrollment.completedAt)
+      }
+      on enrollmentCompleted: event LearnerEnrollmentCompleted is {
+        morph entity LearningContext.LearnerEnrollment to state LearningContext.LearnerEnrollment.CompletedState with record LearnerEnrollment.CompletedLearnerEnrollmentData(learnerEnrollmentId = enrollmentCompleted.learnerEnrollmentId, completedAt = enrollmentCompleted.completedAt)
       }
     } with {
       briefly "ActiveState initialization"
@@ -317,28 +344,9 @@ entity LearnerEnrollment as router is {
     }
   }
   handler LearnerEnrollmentHandler is {
-    on init(learnerId: type LearnerId, courseId: type CourseId) is {
-      morph entity LearningContext.LearnerEnrollment to state LearningContext.LearnerEnrollment.ActiveState with record LearnerEnrollment.ActiveLearnerEnrollmentData(learnerEnrollmentId = self.id, learnerId = learnerId, courseId = courseId, lastActivityAt = prompt("the last activity at a new LearnerEnrollment starts with"))
-      tell event LearnerEnrollmentOpened(learnerEnrollmentId = self.id, learnerId = learnerId, courseId = courseId) to entity LearningContext.LearnerEnrollment
-    }
-    on recordLearnerActivity: command RecordLearnerActivity is {
-      tell event LearnerActivityRecorded(learnerEnrollmentId = recordLearnerActivity.learnerEnrollmentId, activityAt = recordLearnerActivity.activityAt) to entity LearningContext.LearnerEnrollment
-    }
-    on nudgeLearner: command NudgeLearner is {
-      tell event LearnerWentQuiet(learnerEnrollmentId = nudgeLearner.learnerEnrollmentId, learnerId = nudgeLearner.learnerId, courseId = nudgeLearner.courseId) to entity LearningContext.LearnerEnrollment
-    }
-    on enrollmentOpened: event LearnerEnrollmentOpened is {
-      do "apply LearnerEnrollmentOpened to the enrollment so it can be persisted and replayed"
-    }
-    on learnerActivityRecorded: event LearnerActivityRecorded is {
-      do "apply LearnerActivityRecorded to the enrollment so it can be persisted and replayed"
-    }
-    on enrollmentCompleted: event LearnerEnrollmentCompleted is {
-      do "apply LearnerEnrollmentCompleted to the enrollment so it can be persisted and replayed"
-    }
-    on learnerWentQuiet: event LearnerWentQuiet is {
-      do "apply LearnerWentQuiet to the enrollment so it can be persisted and replayed"
-      send learnerWentQuiet to outlet LearnerEnrollmentEvents
+    on init(learnerId: type LearnerId, courseId: type CourseId, openedAt: TimeStamp) is {
+      morph entity LearningContext.LearnerEnrollment to state LearningContext.LearnerEnrollment.ActiveState with record LearnerEnrollment.ActiveLearnerEnrollmentData(learnerEnrollmentId = self.id, learnerId = learnerId, courseId = courseId, lastActivityAt = openedAt, nudges = 0)
+      send event LearnerEnrollmentOpened(learnerEnrollmentId = self.id, learnerId = learnerId, courseId = courseId, openedAt = openedAt) to outlet LearningContext.LearnerEnrollment.LearnerEnrollmentEvents
     }
     on query GetLearnerEnrollment is {
       let learnerEnrollmentResult: type LearnerEnrollmentResult = prompt("read this learner's enrollment from the store")

@@ -173,7 +173,7 @@ context LearningContext as router is {
       forward getCourse to outlet LearningContext.CourseQueriesOut
     }
     on openLearnerEnrollment: command LearningContext.OpenLearnerEnrollment is {
-      let newLearnerEnrollment = create entity LearningContext.LearnerEnrollment(learnerId = openLearnerEnrollment.learnerId, courseId = openLearnerEnrollment.courseId)
+      let newLearnerEnrollment = create entity LearningContext.LearnerEnrollment(learnerId = openLearnerEnrollment.learnerId, courseId = openLearnerEnrollment.courseId, openedAt = system.now)
       log newLearnerEnrollment
     }
     on createCourse: command LearningContext.CreateCourse is {
@@ -217,10 +217,10 @@ context LearningContext as router is {
       send completeCourse to outlet LearningContext.CourseCommandStreamOut
     }
     on recordLearnerActivity: command LearnerEnrollment.RecordLearnerActivity is {
-      send recordLearnerActivity to outlet LearningContext.LearnerEnrollmentCommandStreamOut
+      forward recordLearnerActivity to outlet LearningContext.LearnerEnrollmentCommandStreamOut
     }
     on completeLearnerEnrollment: command LearnerEnrollment.CompleteLearnerEnrollment is {
-      send completeLearnerEnrollment to outlet LearningContext.LearnerEnrollmentCommandStreamOut
+      forward completeLearnerEnrollment to outlet LearningContext.LearnerEnrollmentCommandStreamOut
     }
     on courseResult: result Course.CourseResult is {
       send courseResult to outlet LearningContext.CourseResultStreamOut
@@ -1175,7 +1175,8 @@ context LearningContext as router is {
       |persistence.
     }
   }
-  streamlet CourseEventSplit as split is {
+  streamlet CourseEventSplit as router is {
+    inlet LearnerEnrollmentAnswers is type LearnerEnrollmentEvent
     outlet CourseEventSplitToLearningContext is type LearnerEnrollment.LearnerEnrollmentCommand
  with {
       briefly "What a course event tells the learner's enrollment"
@@ -1234,6 +1235,12 @@ context LearningContext as router is {
         send courseCompleted to outlet CourseEventSplitToToNotificationService
         send command LearnerEnrollment.CompleteLearnerEnrollment(learnerEnrollmentId = prompt("the enrollment of this learner on this course"), completedAt = courseCompleted.completedAt) to outlet LearningContext.CourseEventSplit.CourseEventSplitToLearningContext
       }
+      on learnerActivityRecorded: event LearnerEnrollment.LearnerActivityRecorded is {
+        log learnerActivityRecorded
+      }
+      on learnerEnrollmentCompleted: event LearnerEnrollment.LearnerEnrollmentCompleted is {
+        log learnerEnrollmentCompleted
+      }
       on other is {
         error "Unexpected message for processor CourseEventSplit"
       }
@@ -1264,7 +1271,9 @@ context LearningContext as router is {
   connector 'CourseEvent Stream' is from outlet LearningContext.Course.CourseEvents2 to inlet LearningContext.CourseEventSplit.CourseEventSplitIn with {
     briefly "Course events, fanned out to storage and read models"
   }
+  connector 'CourseEventSplit LearnerEnrollment Answers' is from outlet LearningContext.LearnerEnrollmentEventSplit.LearnerEnrollmentEventSplitToCourseEventSplit to inlet LearningContext.CourseEventSplit.LearnerEnrollmentAnswers
   streamlet LearnerEnrollmentEventSplit as split is {
+    outlet LearnerEnrollmentEventSplitToCourseEventSplit is type LearnerEnrollmentEvent
     outlet LearnerEnrollmentEventSplitToToNotificationService is type LearnerEnrollmentEvent
     inlet LearnerEnrollmentEventSplitIn is type LearnerEnrollmentEvent
     outlet LearnerEnrollmentEventSplitToLearningAnalytics is type LearnerEnrollmentEvent
@@ -1273,9 +1282,11 @@ context LearningContext as router is {
         send learnerEnrollmentOpened to outlet LearnerEnrollmentEventSplitToLearningAnalytics
       }
       on learnerActivityRecorded: event LearnerEnrollment.LearnerActivityRecorded is {
+        send learnerActivityRecorded to outlet LearnerEnrollmentEventSplitToCourseEventSplit
         send learnerActivityRecorded to outlet LearnerEnrollmentEventSplitToLearningAnalytics
       }
       on learnerEnrollmentCompleted: event LearnerEnrollment.LearnerEnrollmentCompleted is {
+        send learnerEnrollmentCompleted to outlet LearnerEnrollmentEventSplitToCourseEventSplit
         send learnerEnrollmentCompleted to outlet LearnerEnrollmentEventSplitToLearningAnalytics
       }
       on learnerWentQuiet: event LearnerEnrollment.LearnerWentQuiet is {

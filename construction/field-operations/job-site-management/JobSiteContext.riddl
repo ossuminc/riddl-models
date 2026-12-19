@@ -112,44 +112,44 @@ context JobSiteContext as router is {
       forward getJobSite to outlet JobSiteContext.JobSiteQueriesOut
     }
     on establishSite: command JobSiteContext.EstablishSite is {
-      let newJobSite = create entity JobSiteContext.JobSite(projectId = establishSite.projectId, name = establishSite.name, location = establishSite.location)
+      let newJobSite = create entity JobSiteContext.JobSite(projectId = establishSite.projectId, name = establishSite.name, location = establishSite.location, establishedAt = system.now)
       log newJobSite
     }
     on activateSite: command JobSite.ActivateSite is {
-      send activateSite to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward activateSite to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on assignCrew: command JobSite.AssignCrew is {
-      send assignCrew to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward assignCrew to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on removeCrew: command JobSite.RemoveCrew is {
-      send removeCrew to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward removeCrew to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on submitDailyReport: command JobSite.SubmitDailyReport is {
-      send submitDailyReport to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward submitDailyReport to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on recordSafetyInspection: command JobSite.RecordSafetyInspection is {
-      send recordSafetyInspection to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward recordSafetyInspection to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on reportIssue: command JobSite.ReportIssue is {
-      send reportIssue to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward reportIssue to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on resolveIssue: command JobSite.ResolveIssue is {
-      send resolveIssue to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward resolveIssue to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on suspendSite: command JobSite.SuspendSite is {
-      send suspendSite to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward suspendSite to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on recordProjectChange: command JobSite.RecordProjectChange is {
-      send recordProjectChange to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward recordProjectChange to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on resumeSite: command JobSite.ResumeSite is {
-      send resumeSite to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward resumeSite to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on completeSite: command JobSite.CompleteSite is {
-      send completeSite to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward completeSite to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on closeSite: command JobSite.CloseSite is {
-      send closeSite to outlet JobSiteContext.JobSiteCommandStreamOut
+      forward closeSite to outlet JobSiteContext.JobSiteCommandStreamOut
     }
     on jobSiteResult: result JobSite.JobSiteResult is {
       send jobSiteResult to outlet JobSiteContext.JobSiteResultStreamOut
@@ -203,7 +203,8 @@ context JobSiteContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromProjectService from context ProjectService as flow is { 
+  adaptor FromProjectService from context ProjectService as merge is { 
+    inlet JobSiteAnswers is event JobSite.ProjectChangeRecorded
     inlet FromProjectServiceIn is type ProjectService.ProjectServiceEvent
     outlet FromProjectServiceToJobSiteContext is command JobSite.RecordProjectChange
  with {
@@ -215,6 +216,9 @@ context JobSiteContext as router is {
       }
       on projectUpdated: event ProjectService.ProjectUpdated is {
         send command JobSite.RecordProjectChange(jobSiteId = prompt("a job site of the updated project"), projectId = projectUpdated.projectId, projectChangeType = projectUpdated.updateType, projectChangeDescription = projectUpdated.description, projectChangedAt = projectUpdated.updatedAt) to outlet JobSiteContext.FromProjectService.FromProjectServiceToJobSiteContext
+      }
+      on projectChangeRecorded: event JobSite.ProjectChangeRecorded is {
+        log projectChangeRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromProjectService"
@@ -275,7 +279,8 @@ context JobSiteContext as router is {
       |The model's side of the SafetyComplianceService conversation.
     }
   }
-  adaptor FromWeatherService from context WeatherService as flow is { 
+  adaptor FromWeatherService from context WeatherService as merge is { 
+    inlet JobSiteAnswers is event JobSite.SiteSuspended
     inlet FromWeatherServiceIn is type WeatherService.WeatherServiceEvent
     outlet FromWeatherServiceToJobSiteContext is command JobSite.SuspendSite
  with {
@@ -289,6 +294,9 @@ context JobSiteContext as router is {
         when prompt("the alert is severe enough to stop work at the site") then
           send command JobSite.SuspendSite(jobSiteId = prompt("the job site at the alert's location"), reason = weatherAlert.message, suspendedBy = prompt("who suspends work for weather")) to outlet JobSiteContext.FromWeatherService.FromWeatherServiceToJobSiteContext
         end
+      }
+      on siteSuspended: event JobSite.SiteSuspended is {
+        log siteSuspended
       }
       on other is {
         error "Unexpected message for adaptor FromWeatherService"
@@ -999,7 +1007,11 @@ context JobSiteContext as router is {
       |persistence.
     }
   }
+  connector 'FromProjectService JobSite Answers' is from outlet JobSiteContext.JobSiteEventSplit.JobSiteEventSplitToFromProjectService to inlet JobSiteContext.FromProjectService.JobSiteAnswers
+  connector 'FromWeatherService JobSite Answers' is from outlet JobSiteContext.JobSiteEventSplit.JobSiteEventSplitToFromWeatherService to inlet JobSiteContext.FromWeatherService.JobSiteAnswers
   streamlet JobSiteEventSplit as split is {
+    outlet JobSiteEventSplitToFromProjectService is event JobSite.ProjectChangeRecorded
+    outlet JobSiteEventSplitToFromWeatherService is event JobSite.SiteSuspended
     outlet JobSiteEventSplitToToSafetyComplianceService is type JobSiteEvent
     outlet JobSiteEventSplitToToNotificationService is type JobSiteEvent
     inlet JobSiteEventSplitIn is type JobSiteEvent
@@ -1033,9 +1045,11 @@ context JobSiteContext as router is {
         send issueResolved to outlet JobSiteEventSplitToSiteAnalytics
       }
       on siteSuspended: event JobSite.SiteSuspended is {
+        send siteSuspended to outlet JobSiteEventSplitToFromWeatherService
         send siteSuspended to outlet JobSiteEventSplitToSiteAnalytics
       }
       on projectChangeRecorded: event JobSite.ProjectChangeRecorded is {
+        send projectChangeRecorded to outlet JobSiteEventSplitToFromProjectService
         send projectChangeRecorded to outlet JobSiteEventSplitToSiteAnalytics
       }
       on siteResumed: event JobSite.SiteResumed is {

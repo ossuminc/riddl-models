@@ -1,5 +1,5 @@
 // Bid Management - Bid Entity
-entity Bid as router is {
+event-sourced entity Bid as router is {
   type BidCommand is one of {
     Bid.SubmitProposal or Bid.ReviseProposal or Bid.WithdrawBid or Bid.BeginReview or Bid.ScoreBid or Bid.ShortlistBid or Bid.AwardBid or Bid.RejectBid
   } with {
@@ -58,7 +58,7 @@ entity Bid as router is {
     }
   }
   // Commands
-  command SubmitProposal is {
+  command SubmitProposal yields event ProposalSubmitted is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -77,7 +77,7 @@ entity Bid as router is {
       |Submits bid proposal.
     }
   }
-  command ReviseProposal is {
+  command ReviseProposal yields event ProposalRevised is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -102,7 +102,7 @@ entity Bid as router is {
       |Revises submitted proposal.
     }
   }
-  command WithdrawBid is {
+  command WithdrawBid yields event BidWithdrawn is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -121,7 +121,7 @@ entity Bid as router is {
       |Withdraws bid from consideration.
     }
   }
-  command BeginReview is {
+  command BeginReview yields event ReviewBegan is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -140,7 +140,7 @@ entity Bid as router is {
       |Starts bid review process.
     }
   }
-  command ScoreBid is {
+  command ScoreBid yields event BidScored is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -159,7 +159,7 @@ entity Bid as router is {
       |Records bid evaluation score.
     }
   }
-  command ShortlistBid is {
+  command ShortlistBid yields event BidShortlisted is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -178,7 +178,7 @@ entity Bid as router is {
       |Adds bid to shortlist.
     }
   }
-  command AwardBid is {
+  command AwardBid yields event BidAwarded is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -203,7 +203,7 @@ entity Bid as router is {
       |Awards contract to bidder.
     }
   }
-  command RejectBid is {
+  command RejectBid yields event BidRejected is {
     bidId: BidId with {
       briefly "Bid ID"
       described as {
@@ -353,6 +353,9 @@ entity Bid as router is {
       described as {
         |Review start time.
       }
+    }
+    reviewBeganAt: TimeStamp with {
+      briefly "Review began at"
     }
   } with {
     briefly "Review began"
@@ -764,12 +767,16 @@ entity Bid as router is {
         reply bidResult
       }
       on submitProposal: command SubmitProposal is {
-        morph entity BidContext.Bid to state BidContext.Bid.SubmittedState with record Bid.SubmittedBidData(bidId = submitProposal.bidId, proposal = submitProposal.proposal, stateValue = DraftBidData.stateValue, rfpId = DraftBidData.rfpId, contractorId = DraftBidData.contractorId, submittedAt = system.now)
-        tell event ProposalSubmitted(bidId = submitProposal.bidId, proposal = submitProposal.proposal, submittedAt = system.now) to entity BidContext.Bid
+        yield event ProposalSubmitted(bidId = submitProposal.bidId, proposal = submitProposal.proposal, submittedAt = system.now)
       }
       on withdrawBid: command WithdrawBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = withdrawBid.bidId, reason = withdrawBid.reason, stateValue = DraftBidData.stateValue, rfpId = DraftBidData.rfpId, contractorId = DraftBidData.contractorId, withdrawnAt = system.now)
-        tell event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now) to entity BidContext.Bid
+        yield event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now)
+      }
+      on proposalSubmitted: event ProposalSubmitted is {
+        morph entity BidContext.Bid to state BidContext.Bid.SubmittedState with record Bid.SubmittedBidData(bidId = proposalSubmitted.bidId, proposal = proposalSubmitted.proposal, stateValue = BidStatus.Submitted, rfpId = DraftBidData.rfpId, contractorId = DraftBidData.contractorId, submittedAt = proposalSubmitted.submittedAt)
+      }
+      on bidWithdrawn: event BidWithdrawn is {
+        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = bidWithdrawn.bidId, reason = bidWithdrawn.reason, stateValue = BidStatus.Withdrawn, rfpId = DraftBidData.rfpId, contractorId = DraftBidData.contractorId, withdrawnAt = bidWithdrawn.withdrawnAt)
       }
     } with {
       briefly "DraftState init handler"
@@ -786,16 +793,28 @@ entity Bid as router is {
   state SubmittedState of record Bid.SubmittedBidData is {
     initial handler SubmittedStateHandler is {
       on withdrawBid: command WithdrawBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = withdrawBid.bidId, reason = withdrawBid.reason, stateValue = SubmittedBidData.stateValue, rfpId = SubmittedBidData.rfpId, contractorId = SubmittedBidData.contractorId, withdrawnAt = system.now)
-        tell event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now) to entity BidContext.Bid
+        yield event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now)
       }
       on beginReview: command BeginReview is {
-        morph entity BidContext.Bid to state BidContext.Bid.UnderReviewState with record Bid.UnderReviewBidData(bidId = beginReview.bidId, reviewer = beginReview.reviewer, stateValue = SubmittedBidData.stateValue, rfpId = SubmittedBidData.rfpId, contractorId = SubmittedBidData.contractorId, proposal = SubmittedBidData.proposal, updatedScore = empty, reviewBeganAt = system.now)
-        tell event ReviewBegan(bidId = beginReview.bidId, reviewer = beginReview.reviewer, beganAt = system.now) to entity BidContext.Bid
+        yield event ReviewBegan(bidId = beginReview.bidId, reviewer = beginReview.reviewer, beganAt = system.now, reviewBeganAt = system.now)
       }
       on rejectBid: command RejectBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.RejectedState with record Bid.RejectedBidData(bidId = rejectBid.bidId, reason = rejectBid.reason, stateValue = SubmittedBidData.stateValue, rfpId = SubmittedBidData.rfpId, contractorId = SubmittedBidData.contractorId, rejectedAt = system.now)
-        tell event BidRejected(bidId = rejectBid.bidId, reason = rejectBid.reason, rejectedAt = system.now) to entity BidContext.Bid
+        yield event BidRejected(bidId = rejectBid.bidId, reason = rejectBid.reason, rejectedAt = system.now)
+      }
+      on bidWithdrawn: event BidWithdrawn is {
+        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = bidWithdrawn.bidId, reason = bidWithdrawn.reason, stateValue = BidStatus.Withdrawn, rfpId = SubmittedBidData.rfpId, contractorId = SubmittedBidData.contractorId, withdrawnAt = bidWithdrawn.withdrawnAt)
+      }
+      on reviewBegan: event ReviewBegan is {
+        morph entity BidContext.Bid to state BidContext.Bid.UnderReviewState with record Bid.UnderReviewBidData(bidId = reviewBegan.bidId, reviewer = reviewBegan.reviewer, stateValue = BidStatus.UnderReview, rfpId = SubmittedBidData.rfpId, contractorId = SubmittedBidData.contractorId, proposal = SubmittedBidData.proposal, updatedScore = empty, reviewBeganAt = reviewBegan.reviewBeganAt)
+      }
+      on bidRejected: event BidRejected is {
+        morph entity BidContext.Bid to state BidContext.Bid.RejectedState with record Bid.RejectedBidData(bidId = bidRejected.bidId, reason = bidRejected.reason, stateValue = BidStatus.Rejected, rfpId = SubmittedBidData.rfpId, contractorId = SubmittedBidData.contractorId, rejectedAt = bidRejected.rejectedAt)
+      }
+      on reviseProposal: command ReviseProposal is {
+        yield event ProposalRevised(bidId = reviseProposal.bidId, proposal = reviseProposal.proposal, revisedAt = system.now)
+      }
+      on proposalRevised: event ProposalRevised is {
+        set field Bid.SubmittedState.proposal to proposalRevised.proposal
       }
     } with {
       briefly "While SubmittedState"
@@ -812,26 +831,40 @@ entity Bid as router is {
   state UnderReviewState of record Bid.UnderReviewBidData is {
     initial handler UnderReviewStateHandler is {
       on withdrawBid: command WithdrawBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = withdrawBid.bidId, reason = withdrawBid.reason, stateValue = UnderReviewBidData.stateValue, rfpId = UnderReviewBidData.rfpId, contractorId = UnderReviewBidData.contractorId, withdrawnAt = system.now)
-        tell event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now) to entity BidContext.Bid
+        yield event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now)
       }
       on shortlistBid: command ShortlistBid is {
         when UnderReviewBidData.updatedScore == empty then
           error "a bid cannot be shortlisted before it is scored"
         else
-          morph entity BidContext.Bid to state BidContext.Bid.ShortlistedState with record Bid.ShortlistedBidData(bidId = shortlistBid.bidId, stateValue = UnderReviewBidData.stateValue, rfpId = UnderReviewBidData.rfpId, contractorId = UnderReviewBidData.contractorId, proposal = UnderReviewBidData.proposal, score = UnderReviewBidData.updatedScore, shortlistedAt = system.now)
-          tell event BidShortlisted(bidId = shortlistBid.bidId, shortlistedAt = system.now) to entity BidContext.Bid
+          yield event BidShortlisted(bidId = shortlistBid.bidId, shortlistedAt = system.now)
         end
       }
       on rejectBid: command RejectBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.RejectedState with record Bid.RejectedBidData(bidId = rejectBid.bidId, reason = rejectBid.reason, stateValue = UnderReviewBidData.stateValue, rfpId = UnderReviewBidData.rfpId, contractorId = UnderReviewBidData.contractorId, rejectedAt = system.now)
-        tell event BidRejected(bidId = rejectBid.bidId, reason = rejectBid.reason, rejectedAt = system.now) to entity BidContext.Bid
+        yield event BidRejected(bidId = rejectBid.bidId, reason = rejectBid.reason, rejectedAt = system.now)
       }
       on bidScored: event BidScored is {
         set field Bid.UnderReviewState.updatedScore to bidScored.score
       }
       on scoreBid: command ScoreBid is {
-        tell event BidScored(bidId = scoreBid.bidId, score = scoreBid.score) to entity BidContext.Bid
+        yield event BidScored(bidId = scoreBid.bidId, score = scoreBid.score)
+      }
+      on bidWithdrawn: event BidWithdrawn is {
+        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = bidWithdrawn.bidId, reason = bidWithdrawn.reason, stateValue = BidStatus.Withdrawn, rfpId = UnderReviewBidData.rfpId, contractorId = UnderReviewBidData.contractorId, withdrawnAt = bidWithdrawn.withdrawnAt)
+      }
+      on bidRejected: event BidRejected is {
+        morph entity BidContext.Bid to state BidContext.Bid.RejectedState with record Bid.RejectedBidData(bidId = bidRejected.bidId, reason = bidRejected.reason, stateValue = BidStatus.Rejected, rfpId = UnderReviewBidData.rfpId, contractorId = UnderReviewBidData.contractorId, rejectedAt = bidRejected.rejectedAt)
+      }
+      on bidShortlisted: event BidShortlisted is {
+        when UnderReviewBidData.updatedScore != empty then
+          morph entity BidContext.Bid to state BidContext.Bid.ShortlistedState with record Bid.ShortlistedBidData(bidId = bidShortlisted.bidId, stateValue = BidStatus.Shortlisted, rfpId = UnderReviewBidData.rfpId, contractorId = UnderReviewBidData.contractorId, proposal = UnderReviewBidData.proposal, score = UnderReviewBidData.updatedScore, shortlistedAt = bidShortlisted.shortlistedAt)
+        end
+      }
+      on reviseProposal: command ReviseProposal is {
+        yield event ProposalRevised(bidId = reviseProposal.bidId, proposal = reviseProposal.proposal, revisedAt = system.now)
+      }
+      on proposalRevised: event ProposalRevised is {
+        set field Bid.UnderReviewState.proposal to proposalRevised.proposal
       }
     } with {
       briefly "While UnderReviewState"
@@ -848,16 +881,28 @@ entity Bid as router is {
   state ShortlistedState of record Bid.ShortlistedBidData is {
     initial handler ShortlistedStateHandler is {
       on withdrawBid: command WithdrawBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = withdrawBid.bidId, reason = withdrawBid.reason, stateValue = ShortlistedBidData.stateValue, rfpId = ShortlistedBidData.rfpId, contractorId = ShortlistedBidData.contractorId, withdrawnAt = system.now)
-        tell event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now) to entity BidContext.Bid
+        yield event BidWithdrawn(bidId = withdrawBid.bidId, reason = withdrawBid.reason, withdrawnAt = system.now)
       }
       on awardBid: command AwardBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.AwardedState with record Bid.AwardedBidData(bidId = awardBid.bidId, stateValue = ShortlistedBidData.stateValue, rfpId = ShortlistedBidData.rfpId, contractorId = ShortlistedBidData.contractorId, proposal = ShortlistedBidData.proposal, awardedAt = system.now)
-        tell event BidAwarded(bidId = awardBid.bidId, awardedAt = system.now) to entity BidContext.Bid
+        yield event BidAwarded(bidId = awardBid.bidId, awardedAt = system.now)
       }
       on rejectBid: command RejectBid is {
-        morph entity BidContext.Bid to state BidContext.Bid.RejectedState with record Bid.RejectedBidData(bidId = rejectBid.bidId, reason = rejectBid.reason, stateValue = ShortlistedBidData.stateValue, rfpId = ShortlistedBidData.rfpId, contractorId = ShortlistedBidData.contractorId, rejectedAt = system.now)
-        tell event BidRejected(bidId = rejectBid.bidId, reason = rejectBid.reason, rejectedAt = system.now) to entity BidContext.Bid
+        yield event BidRejected(bidId = rejectBid.bidId, reason = rejectBid.reason, rejectedAt = system.now)
+      }
+      on bidWithdrawn: event BidWithdrawn is {
+        morph entity BidContext.Bid to state BidContext.Bid.WithdrawnState with record Bid.WithdrawnBidData(bidId = bidWithdrawn.bidId, reason = bidWithdrawn.reason, stateValue = BidStatus.Withdrawn, rfpId = ShortlistedBidData.rfpId, contractorId = ShortlistedBidData.contractorId, withdrawnAt = bidWithdrawn.withdrawnAt)
+      }
+      on bidRejected: event BidRejected is {
+        morph entity BidContext.Bid to state BidContext.Bid.RejectedState with record Bid.RejectedBidData(bidId = bidRejected.bidId, reason = bidRejected.reason, stateValue = BidStatus.Rejected, rfpId = ShortlistedBidData.rfpId, contractorId = ShortlistedBidData.contractorId, rejectedAt = bidRejected.rejectedAt)
+      }
+      on bidAwarded: event BidAwarded is {
+        morph entity BidContext.Bid to state BidContext.Bid.AwardedState with record Bid.AwardedBidData(bidId = bidAwarded.bidId, stateValue = BidStatus.Awarded, rfpId = ShortlistedBidData.rfpId, contractorId = ShortlistedBidData.contractorId, proposal = ShortlistedBidData.proposal, awardedAt = bidAwarded.awardedAt)
+      }
+      on reviseProposal: command ReviseProposal is {
+        yield event ProposalRevised(bidId = reviseProposal.bidId, proposal = reviseProposal.proposal, revisedAt = system.now)
+      }
+      on proposalRevised: event ProposalRevised is {
+        set field Bid.ShortlistedState.proposal to proposalRevised.proposal
       }
     } with {
       briefly "While ShortlistedState"
@@ -891,36 +936,9 @@ entity Bid as router is {
   }
   // Handler
   handler BidHandler is {
-    on init(rfpId: UUID, contractorId: type ContractorId) is {
-      morph entity BidContext.Bid to state BidContext.Bid.DraftState with record Bid.DraftBidData(bidId = self.id, rfpId = rfpId, contractorId = contractorId, stateValue = prompt("the state value of this draft bid data"), createdAt = prompt("the created at of this draft bid data"))
-      tell event BidCreated(bidId = self.id, rfpId = rfpId, contractorId = contractorId, createdAt = prompt("the created at of this bid created")) to entity BidContext.Bid
-    }
-    on reviseProposal: command ReviseProposal is {
-      tell event ProposalRevised(bidId = reviseProposal.bidId, proposal = reviseProposal.proposal, revisedAt = system.now) to entity BidContext.Bid
-    }
-    on bidAwarded: event BidAwarded is {
-      do "apply BidAwarded to the bid so it can be persisted and replayed"
-    }
-    on bidCreated: event BidCreated is {
-      do "apply BidCreated to the bid so it can be persisted and replayed"
-    }
-    on bidRejected: event BidRejected is {
-      do "apply BidRejected to the bid so it can be persisted and replayed"
-    }
-    on bidShortlisted: event BidShortlisted is {
-      do "apply BidShortlisted to the bid so it can be persisted and replayed"
-    }
-    on bidWithdrawn: event BidWithdrawn is {
-      do "apply BidWithdrawn to the bid so it can be persisted and replayed"
-    }
-    on proposalRevised: event ProposalRevised is {
-      do "apply ProposalRevised to the bid so it can be persisted and replayed"
-    }
-    on proposalSubmitted: event ProposalSubmitted is {
-      do "apply ProposalSubmitted to the bid so it can be persisted and replayed"
-    }
-    on reviewBegan: event ReviewBegan is {
-      do "apply ReviewBegan to the bid so it can be persisted and replayed"
+    on init(rfpId: UUID, contractorId: type ContractorId, createdAt: TimeStamp) is {
+      morph entity BidContext.Bid to state BidContext.Bid.DraftState with record Bid.DraftBidData(bidId = self.id, rfpId = rfpId, contractorId = contractorId, stateValue = BidStatus.Draft, createdAt = createdAt)
+      send event BidCreated(bidId = self.id, rfpId = rfpId, contractorId = contractorId, createdAt = createdAt) to outlet BidContext.Bid.BidEvents2
     }
   } with {
     briefly "Processes bid commands"
