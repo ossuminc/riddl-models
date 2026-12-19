@@ -20,7 +20,7 @@ Then validates and prints the finding counts.
 """
 import json,re,subprocess,sys,collections
 from pathlib import Path
-ROOT=Path("/Users/reid/Code/ossuminc/riddl-models"); R="/Users/reid/Code/ossuminc/bin/riddlc"
+ROOT=Path("/Users/reid/Code/ossuminc/riddl-models"); import os; R=os.environ.get("RIDDLC", str(Path.home()/".cache/riddlc/2.9.0/bin/riddlc"))
 def nodes(n):
     if isinstance(n,dict):
         if n.get("kind"): yield n
@@ -68,10 +68,16 @@ def statements(body):
 def findings(d,e):
     p=subprocess.run([R,"--no-ansi-messages","--provide-tips","validate",e],cwd=d,capture_output=True,text=True)
     out=p.stdout+p.stderr
-    return collections.Counter(re.findall(r"^\[(\w+)\] \[([\w-]+)\]",out,re.M)), out
+    c=collections.Counter(re.findall(r"^\[(\w+)\] \[([\w-]+)\]",out,re.M))
+    # a parse error carries no rule id; count it, or a broken model reads as unchanged
+    c[("error","parse")]=len(re.findall(r"^\[error\] (?!\[)",out,re.M))
+    m=re.search(r"^(\d+) definitions checked",out,re.M)
+    c[("definitions","lost")]=0 if m and int(m.group(1))>0 else 1
+    return c, out
 def main():
     d=ROOT/sys.argv[1]; ent_id=sys.argv[2]; dry="--dry" in sys.argv; e=entry(d)
     before,_=findings(d,e)
+    snap={f:f.read_text() for f in d.rglob("*.riddl")}
     dump=json.loads(subprocess.run([R,"dump",e,"--json"],cwd=d,capture_output=True,text=True).stdout)
     ns=list(nodes(dump)); byp={n["path"]:n for n in ns if "path" in n}
     ent=next(n for n in ns if n["kind"]=="entity" and n["id"]==ent_id)
@@ -149,7 +155,16 @@ def main():
                     new_ev_fields[ev].append((f,ty)); need.append(f)
                 return f"{evb}.{f}"
             return f'prompt("the {words(f)} carried by {ev}")'
+        nows=[]
+        def rnow(m):
+            f=m.group(1)
+            if f not in evf and f not in [x for x,_ in new_ev_fields[ev]]:
+                new_ev_fields[ev].append((f,"TimeStamp")); nows.append(f)
+            return f"{m.group(0)[:m.start(2)-m.start(0)]}{evb}.{f}"
         for (a,b,line) in muts:
+            # a fold may not read the clock (riddl 2.6): the event carries the instant
+            line=re.sub(r"\b(\w+)\s*=\s*(system\.now)\b",rnow,line)
+            line=re.sub(r"set field [\w.]*\.(\w+) to (system\.now)\b",rnow,line)
             newline=re.sub(r"\b"+re.escape(cb)+r"\.(\w+)",rw,line)
             mm=re.search(r"morph entity [\w.]+ to state ([\w.]+)",newline)
             if mm: enters.setdefault(mm.group(1).split(".")[-1],ev)
@@ -159,6 +174,7 @@ def main():
             nl=b+1 if t[s+b:s+b+1]=="\n" else b
             edits.append((s+a,s+nl,""))
         for (a,b,new) in conv: edits.append((s+a,s+b,new))
+        need=[(f,f"{cb}.{f}") for f in need]+[(f,"system.now") for f in nows]
         if need:
             # the yield/tell constructor in this clause
             ys=yield_stmt
@@ -166,18 +182,18 @@ def main():
                 # the send constructor is the only one; the fold cannot get its fields, so pass them there
                 for (a,b,line) in stmts:
                     if re.match(r"\s*send event [\w.]*"+re.escape(ev)+r"\(",line): ys=(a,b); break
-            if ys is None: log.append(f"NO CONSTRUCTOR of {ev} in {cmd['id']} clause for new fields {need}")
+            if ys is None: log.append(f"NO CONSTRUCTOR of {ev} in {cmd['id']} clause for new fields {[f for f,_ in need]}")
             else:
                 a,b=ys; seg=t[s+a:s+b]; i=seg.index("("); j=paren_end(seg,i)
                 inner=seg[i+1:j-1].strip()
-                add=", ".join(f"{f} = {cb}.{f}" for f in need)
-                newseg=seg[:i+1]+inner+(", " if inner else "")+add+seg[j-1:]
+                add=", ".join(f"{f} = {v}" for f,v in need if not re.search(r"\b"+f+r"\s*=",inner))
+                newseg=seg[:i+1]+inner+(", " if inner and add else "")+add+seg[j-1:]
                 # if a conv edit covers the same span, fold the addition into it
                 done=False
                 for k,(ca,cb_,cnew) in enumerate(edits):
                     if (ca,cb_)==(s+a,s+b):
                         ci=cnew.index("("); cj=paren_end(cnew,ci); cinner=cnew[ci+1:cj-1].strip()
-                        edits[k]=(ca,cb_,cnew[:ci+1]+cinner+(", " if cinner else "")+add+cnew[cj-1:]); done=True
+                        edits[k]=(ca,cb_,cnew[:ci+1]+cinner+(", " if cinner and add else "")+add+cnew[cj-1:]); done=True
                 if not done: edits.append((s+a,s+b,newseg))
     # yields on command types
     for cid,ev in yields_needed.items():
@@ -250,7 +266,14 @@ def main():
         rt=rf.read_text()
         for a,b,new in sorted(es,reverse=True): rt=rt[:a]+new+rt[b:]
         rf.write_text(rt)
+    subprocess.run([sys.executable,"-P",str(ROOT/"scripts/folds/relay-forward.py"),sys.argv[1]],capture_output=True)
     after,out=findings(d,e)
+    worse={k:(before.get(k,0),after.get(k,0)) for k in set(before)|set(after) if after.get(k,0)>before.get(k,0)}
+    if worse and "--keep" not in sys.argv:
+        for f,txt in snap.items(): f.write_text(txt)
+        print(f"RESTORED {sys.argv[1]} {ent_id}: {worse}")
+        for l in [l for l in out.splitlines() if l.startswith("[")][:6]: print("   ",l)
+        return
     delta={k:(before.get(k,0),after.get(k,0)) for k in set(before)|set(after) if before.get(k,0)!=after.get(k,0)}
     print(f"{sys.argv[1]} {ent_id}: {len(fold_bodies)} folds, new event fields {sum(len(v) for v in new_ev_fields.values())}, inits {len(enters)}; changed {delta}")
     for l in [l for l in out.splitlines() if l.startswith("[error]")][:8]: print("   ",l)

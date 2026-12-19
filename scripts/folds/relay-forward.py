@@ -5,7 +5,7 @@ reports on a model, rewrite `send <b> to outlet` -> `forward <b> to outlet`
 in that clause."""
 import re,subprocess,sys
 from pathlib import Path
-ROOT=Path("/Users/reid/Code/ossuminc/riddl-models"); R="/Users/reid/Code/ossuminc/bin/riddlc"
+ROOT=Path("/Users/reid/Code/ossuminc/riddl-models"); import os; R=os.environ.get("RIDDLC", str(Path.home()/".cache/riddlc/2.9.0/bin/riddlc"))
 def entry(d):
     for c in d.glob("*.conf"):
         m=re.search(r'input-file\s*=\s*"([^"]+)"',c.read_text())

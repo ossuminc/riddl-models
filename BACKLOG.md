@@ -97,7 +97,35 @@ self-`tell`.
 Report per-class counts to Reid with a proposed treatment for each. One
 question per class, with an example flow.
 
-**Verified so far:** the count and the grep above. Nothing is classified yet.
+**SURVEYED 2026-12-19** (`scripts/folds/f42-survey.py` over a corpus dump;
+rows in `target/f42-survey.tsv`, regenerate with `f3-dump.sh` + the survey):
+1,712 folds in 161 models, **every one in an entity that is not
+event-sourced and self-`tell`s its own event**. No sibling-entity folds
+remain (class 2 is empty). 1,268 sit in 126 LIFECYCLE entities (2+ states,
+class 3); 444 in 36 single-state entities.
+
+**Converting the 126 under the 2026-09-12 rule is NOT mechanical.**
+`event-source.py` was brought up to date (a moved `system.now` becomes an
+event field the command sets; relays then go through `relay-forward.py`;
+parse errors and lost definitions now count as a regression -- they used to
+read as "unchanged"; any regression restores the model from a snapshot) and
+run on all 126: **all 126 restored**. What blocks them, by entity:
+- 122 `entity-event-sourced-prose-folds` -- folds whose command only told,
+  so nothing moves into them: this IS the hidden state #42 is about, and
+  each needs a ruling on what it records (`decisions.tsv` / `apply.py`)
+- 114 `msg-answer-unreachable` (311 findings) -- once the command declares
+  `yields`, every sender (boundary relays, adaptors, sagas) needs a path
+  for the answering event back
+- 85 `stmt-yield-argument-prompt` (275) -- existing prompts now in a yield
+- 27 `stmt-morph-after-morph`, 23 `value-optional-for-required`, 9
+  `msg-yield-mismatch` (a clause yielding two events), and a handful of
+  parse/constructor faults the script still makes
+
+**Decision needed (Reid):** (a) convert per model, answering each fold and
+wiring each answer path, about 125 model sessions; (b) keep the lifecycle
+entities CRUD and instead make each command clause state what it changes
+(`set`/`morph`) and delete the self-tell folds; (c) a pilot of (a) on a
+handful of models first, to measure the real cost per model.
 
 **Same family: 6 do-nothing `on other` clauses** (grep, 2026-11-11), in
 medication-dispensing `DispensingContext.riddl:936`, supply-chain
