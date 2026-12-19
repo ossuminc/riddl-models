@@ -9,11 +9,13 @@ Development journal for active work on the riddl-models repository.
 `~/.cache/riddlc/2.9.0/bin/riddlc`; pass it as `RIDDLC` for manual runs.
 `../bin/riddlc` is `2.8.6-12-832a4388`, the commit 2.9.0 was cut from.
 
-**In flight** (Reid's order, 2026-12-19): #4 F3 leftovers DONE, then #8
-reactive-bbq (RULED: explicit states for Shift, MenuRelease, PurchaseOrder,
-Campaign; `option timeout` on `OnlineOrderCheckout`), then #42 survey,
-#40/F7 `query one`, #44 F2/F5/F6, #30, #9, #34, #23, #29, re-measure #1.
-Reid said to take the recommended option at further forks.
+**In flight** (Reid's order, 2026-12-19): #4 and #8 DONE. #42 SURVEYED and
+STOPPED at a design checkpoint: converting its 126 lifecycle entities is
+not mechanical (BACKLOG #42 lists the blockers and three options); waiting
+on Reid. Next after that: #40/F7 `query one`, #44 F2/F5/F6, #30, #9, #34,
+#23, #29, re-measure #1. Decisions taken while Reid was AFK are listed in
+this NOTEBOOK's 2026-12-19 entry for his review. Run
+`/ossuminc-skills:check-tasks` at the start of the next session.
 
 **Standing rules:**
 - Ask Reid ONE question at a time, with context, options and a
@@ -99,6 +101,31 @@ MenuRelease and MenuItem now have 5/5/5/4/2 states sharing their one record;
 `scripts/folds/explicit-states.py` does it from a JSON spec (the existing
 folds' `set field` lines become the leaving morph's arguments; a fold that
 stays in its state keeps its sets). Specs in `target/bbq/`.
+
+**Decisions taken while Reid was AFK (2026-12-19), for review:**
+
+## #4 F3 leftovers (ae94e3e67)
+1. Treaty: added `TreatyTerms.currency: CurrencyCode` (required) so totals have a currency.
+2. Treaty: `outstandingReserves` = last settlement's reserves, otherwise zero (reserves are a snapshot, not a sum).
+3. Treaty: `ExpireTreaty`'s "still in force / not since renewed" prompt guard dropped; placement in ExecutedState now enforces it. A Suspended treaty cannot expire (Suspended holds no totals).
+4. Content: archived `headline` = body's headline otherwise the brief's title (content archived before it was written).
+5. LegalCase: `LegalCaseResult.legalCaseData` retyped from the deleted IntakeStateData to ActiveStateData.
+6. Merchant: two `MerchantTerminated.addedToMatchList` prompts filled from the command (outside the F3 rows).
+
+## #8 reactive-bbq explicit states
+7. MenuItem converted too (Active, Retired): its status is a lifecycle with a terminal Retired, not availability.
+8. Each status field kept and set by enumerator in each morph (redundant with the state, but results and projections read it).
+9. Which commands each state accepts:
+   - PurchaseOrder: Submitted (Approve) -> Approved (Ship, ReportIssue) -> Shipped (Receive, ReportIssue) -> Received (ReportIssue); Disputed is terminal (no resolution command exists). Initial status PoSubmitted (the prompt said "PendingApproval", which isn't an enumerator).
+   - Shift: Scheduled (Assign, Cancel) -> Assigned (Swap stays, ClockIn, Cancel) -> InProgress (ClockOut) -> Completed; Cancelled.
+   - Campaign: Draft (Schedule) -> Scheduled (Reschedule stays, Launch, End) -> Live (Pause, End, RecordLoyaltyActivity stays) -> Paused (Launch resumes, End) -> Ended. Resuming via LaunchCampaign overwrites actualLaunchedAt.
+   - MenuRelease: Draft (AddItem stays, Finalize) -> Finalized (Publish, print stays) -> Published (distributed/print stay, Rollback) -> RolledBack.
+10. Campaign `loyaltyActivityCount`: Natural? -> Whole, 0 at creation, `+ 1` per activity (was a prompt).
+
+## #42 boilerplate folds (survey: target/f42-survey.tsv, scripts/folds/f42-survey.py)
+Survey (dump-based): 1,712 folds in 161 models, ALL in entities that are not event-sourced and self-tell their own events. No sibling-entity folds remain. 1,268 are in 126 lifecycle entities (2+ states); 444 are in 36 single-state entities.
+11. Lifecycle class: applied the EXISTING 2026-09-12 rule (every lifecycle entity is event-sourced) with scripts/folds/event-source.py, updated for riddl 2.6+ (a moved system.now becomes an event field the command sets; boundary relays become forward; any regression restores the model). Entities it cannot bring back to zero stay CRUD and are listed.
+12. Single-state class (36 entities, 444 folds): left as is for now. The rule keeps single-state entities CRUD, so they need a different treatment (the command clause states what it changes, and the self-tell fold goes), and that wants Reid's eye.
 
 ## 2026-12-14 — 2.9.0, partial receipt wired, F3's last 640 sized
 
