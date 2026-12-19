@@ -747,6 +747,13 @@ aggregate event-sourced entity Treaty as router is {
     cessions: CessionInfo* with {
       briefly "Cessions"
     }
+    settlements: SettlementInfo* with {
+      briefly "Settlements"
+      described as {
+        |Every settlement processed while executed, from which the expired
+        |treaty's totals are computed.
+      }
+    }
     remainingCapacity: MonetaryAmount? with {
       briefly "Remaining capacity"
     }
@@ -966,12 +973,6 @@ aggregate event-sourced entity Treaty as router is {
         let treatyQueryResult: type TreatyQueryResult = prompt("read the treaty query from the store")
         reply treatyQueryResult
       }
-      on treatyRenewed: event TreatyRenewed is {
-        morph entity Treaty to state Treaty.ExpiredState with record Treaty.ExpiredData(treatyId = treatyRenewed.treatyId, cedingCompanyId = prompt("the ceding company id of this expired data"), reinsurerId = prompt("the reinsurer id of this expired data"), terms = prompt("the terms of this expired data"), expirationDate = prompt("the expiration date of this expired data"), totalCessions = prompt("the total cessions of this expired data"), totalCededPremium = prompt("the total ceded premium of this expired data"), totalPaidLosses = prompt("the total paid losses of this expired data"), outstandingReserves = prompt("the outstanding reserves of this expired data"), renewedToTreatyId = empty, finalSettlementDue = empty)
-      }
-      on renewTreaty: command RenewTreaty is {
-        yield event TreatyRenewed(treatyId = renewTreaty.treatyId, renewalTerms = renewTreaty.renewalTerms, newCoveragePeriod = renewTreaty.newCoveragePeriod, newTreatyId = renewTreaty.newTreatyId, timestamp = system.now)
-      }
     } with {
       briefly "Draft state init handler"
       described as {
@@ -987,16 +988,10 @@ aggregate event-sourced entity Treaty as router is {
   state NegotiatingState of record Treaty.NegotiatingData is {
     initial handler NegotiatingStateHandler is {
       on treatyExecuted: event TreatyExecuted is {
-        morph entity Treaty to state Treaty.ExecutedState with record Treaty.ExecutedData(treatyId = treatyExecuted.treatyId, executionDate = treatyExecuted.executionDate, signatories = treatyExecuted.signatories, cedingCompanyId = NegotiatingData.cedingCompanyId, reinsurerId = NegotiatingData.reinsurerId, terms = NegotiatingData.proposedTerms, commission = treatyExecuted.finalCommission, lastBordereauId = empty, lastBordereauPeriodEnd = empty, lastBordereauReceivedAt = empty, cessions = empty, remainingCapacity = empty, lastCessionAt = empty, lastSettlement = empty, lastSettlementAt = empty)
-      }
-      on treatyRenewed: event TreatyRenewed is {
-        morph entity Treaty to state Treaty.ExpiredState with record Treaty.ExpiredData(treatyId = treatyRenewed.treatyId, cedingCompanyId = NegotiatingData.cedingCompanyId, reinsurerId = NegotiatingData.reinsurerId, terms = NegotiatingData.proposedTerms, expirationDate = prompt("the expiration date of this expired data"), totalCessions = prompt("the total cessions of this expired data"), totalCededPremium = prompt("the total ceded premium of this expired data"), totalPaidLosses = prompt("the total paid losses of this expired data"), outstandingReserves = prompt("the outstanding reserves of this expired data"), renewedToTreatyId = empty, finalSettlementDue = empty)
+        morph entity Treaty to state Treaty.ExecutedState with record Treaty.ExecutedData(treatyId = treatyExecuted.treatyId, executionDate = treatyExecuted.executionDate, signatories = treatyExecuted.signatories, cedingCompanyId = NegotiatingData.cedingCompanyId, reinsurerId = NegotiatingData.reinsurerId, terms = NegotiatingData.proposedTerms, commission = treatyExecuted.finalCommission, lastBordereauId = empty, lastBordereauPeriodEnd = empty, lastBordereauReceivedAt = empty, cessions = empty, settlements = empty, remainingCapacity = empty, lastCessionAt = empty, lastSettlement = empty, lastSettlementAt = empty)
       }
       on executeTreaty: command ExecuteTreaty is {
         yield event TreatyExecuted(treatyId = executeTreaty.treatyId, finalTerms = executeTreaty.finalTerms, finalCommission = executeTreaty.finalCommission, executionDate = executeTreaty.executionDate, signatories = executeTreaty.signatories, timestamp = system.now)
-      }
-      on renewTreaty: command RenewTreaty is {
-        yield event TreatyRenewed(treatyId = renewTreaty.treatyId, renewalTerms = renewTreaty.renewalTerms, newCoveragePeriod = renewTreaty.newCoveragePeriod, newTreatyId = renewTreaty.newTreatyId, timestamp = system.now)
       }
     } with {
       briefly "While NegotiatingState"
@@ -1013,7 +1008,13 @@ aggregate event-sourced entity Treaty as router is {
   state ExecutedState of record Treaty.ExecutedData is {
     initial handler ExecutedStateHandler is {
       on treatyRenewed: event TreatyRenewed is {
-        morph entity Treaty to state Treaty.ExpiredState with record Treaty.ExpiredData(treatyId = treatyRenewed.treatyId, cedingCompanyId = ExecutedData.cedingCompanyId, reinsurerId = ExecutedData.reinsurerId, terms = ExecutedData.terms, expirationDate = prompt("the expiration date of this expired data"), totalCessions = prompt("the total cessions of this expired data"), totalCededPremium = prompt("the total ceded premium of this expired data"), totalPaidLosses = prompt("the total paid losses of this expired data"), outstandingReserves = prompt("the outstanding reserves of this expired data"), renewedToTreatyId = empty, finalSettlementDue = empty)
+        morph entity Treaty to state Treaty.ExpiredState with record Treaty.ExpiredData(treatyId = treatyRenewed.treatyId, cedingCompanyId = ExecutedData.cedingCompanyId, reinsurerId = ExecutedData.reinsurerId, terms = ExecutedData.terms, expirationDate = ExecutedData.terms.coveragePeriod.expirationDate, totalCessions = count of ExecutedData.cessions, totalCededPremium = record MonetaryAmount(amount = sum of ExecutedData.settlements as s by s.cededPremium.amount, currency = ExecutedData.terms.currency), totalPaidLosses = record MonetaryAmount(amount = sum of ExecutedData.settlements as s by s.paidLosses.amount, currency = ExecutedData.terms.currency), outstandingReserves = ExecutedData.lastSettlement.outstandingReserves otherwise record MonetaryAmount(amount = 0, currency = ExecutedData.terms.currency), renewedToTreatyId = treatyRenewed.newTreatyId, finalSettlementDue = empty)
+      }
+      on treatyExpired: event TreatyExpired is {
+        morph entity Treaty to state Treaty.ExpiredState with record Treaty.ExpiredData(treatyId = treatyExpired.treatyId, cedingCompanyId = ExecutedData.cedingCompanyId, reinsurerId = ExecutedData.reinsurerId, terms = ExecutedData.terms, expirationDate = treatyExpired.expirationDate, totalCessions = count of ExecutedData.cessions, totalCededPremium = record MonetaryAmount(amount = sum of ExecutedData.settlements as s by s.cededPremium.amount, currency = ExecutedData.terms.currency), totalPaidLosses = record MonetaryAmount(amount = sum of ExecutedData.settlements as s by s.paidLosses.amount, currency = ExecutedData.terms.currency), outstandingReserves = ExecutedData.lastSettlement.outstandingReserves otherwise record MonetaryAmount(amount = 0, currency = ExecutedData.terms.currency), renewedToTreatyId = empty, finalSettlementDue = treatyExpired.finalSettlementDue)
+      }
+      on expireTreaty: command ExpireTreaty is {
+        yield event TreatyExpired(treatyId = expireTreaty.treatyId, expirationDate = expireTreaty.expirationDate, finalSettlementDue = expireTreaty.finalSettlementDue, timestamp = system.now)
       }
       on treatySuspended: event TreatySuspended is {
         morph entity Treaty to state Treaty.SuspendedState with record Treaty.SuspendedData(treatyId = treatySuspended.treatyId, suspensionDate = treatySuspended.suspensionDate, cedingCompanyId = ExecutedData.cedingCompanyId, reinsurerId = ExecutedData.reinsurerId, terms = ExecutedData.terms, suspensionReason = treatySuspended.reason, priorState = "Executed")
@@ -1092,14 +1093,8 @@ aggregate event-sourced entity Treaty as router is {
     }
     on settlementProcessed: event SettlementProcessed is {
       set field Treaty.ExecutedState.lastSettlement to settlementProcessed.settlement
+      append settlementProcessed.settlement to field Treaty.ExecutedState.settlements
       set field Treaty.ExecutedState.lastSettlementAt to settlementProcessed.timestamp
-    }
-    on expireTreaty: command ExpireTreaty is {
-      when prompt("the treaty is still in force on the coverage period this message was scheduled for, and was not since renewed, suspended or terminated") then
-        yield event TreatyExpired(treatyId = expireTreaty.treatyId, expirationDate = expireTreaty.expirationDate, finalSettlementDue = expireTreaty.finalSettlementDue, timestamp = system.now)
-      else
-        error "The treaty was already renewed, suspended or terminated; this scheduled expiry is stale"
-      end
     }
     on recordCession: command RecordCession is {
       yield event CessionRecorded(treatyId = recordCession.treatyId, cession = recordCession.cession, remainingCapacity = empty, timestamp = system.now)
@@ -1114,10 +1109,6 @@ aggregate event-sourced entity Treaty as router is {
       else
         yield event SettlementProcessed(treatyId = processSettlement.treatyId, settlement = record SettlementInfo(settlementDate = system.now, periodStart = processSettlement.settlementPeriodStart, periodEnd = processSettlement.settlementPeriodEnd, grossPremium = statement.grossPremium, cededPremium = statement.cededPremium, commissionAmount = statement.commissionAmount, paidLosses = statement.paidLosses, outstandingReserves = statement.outstandingReserves, netBalance = record MonetaryAmount(amount = statement.commissionAmount.amount + statement.paidLosses.amount - statement.cededPremium.amount, currency = statement.cededPremium.currency), paymentDirection = PaymentDirection.DueToCedent), timestamp = system.now)
       end
-    }
-    on treatyExpired: event TreatyExpired is {
-      set field Treaty.ExpiredState.expirationDate to treatyExpired.expirationDate
-      set field Treaty.ExpiredState.finalSettlementDue to treatyExpired.finalSettlementDue
     }
   } with {
     briefly "Processes treaty lifecycle commands"

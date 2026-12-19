@@ -9,9 +9,11 @@ Development journal for active work on the riddl-models repository.
 `~/.cache/riddlc/2.9.0/bin/riddlc`; pass it as `RIDDLC` for manual runs.
 `../bin/riddlc` is `2.8.6-12-832a4388`, the commit 2.9.0 was cut from.
 
-**In flight:**
-- **#44** (the 2.8.0 survey). Next is a census of F3's optional->required
-  sites, then script option A.
+**In flight** (Reid's order, 2026-12-19): #4 F3 leftovers DONE, then #8
+reactive-bbq (RULED: explicit states for Shift, MenuRelease, PurchaseOrder,
+Campaign; `option timeout` on `OnlineOrderCheckout`), then #42 survey,
+#40/F7 `query one`, #44 F2/F5/F6, #30, #9, #34, #23, #29, re-measure #1.
+Reid said to take the recommended option at further forks.
 
 **Standing rules:**
 - Ask Reid ONE question at a time, with context, options and a
@@ -65,6 +67,26 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
 **Run `/ossuminc-skills:check-tasks` in the new session.**
 
 ---
+
+## 2026-12-19 — F3's last 33 closed; the backlog ranked
+
+Reid ranked the backlog from my list and put #4 and #8 first. The treaty
+ruling (renew only an Executed treaty) exposed a second defect the census
+had not: `ExpireTreaty` never moved the treaty at all, because its fold was
+entity-level and only `set` two fields of ExpiredState. The only way into
+Expired was renewal, which is why every expired field had to be prompted.
+
+**The "identity gaps" were a census blind spot, not a design gap.** Seven of
+fourteen were one level down (`ActiveStateData.carrierInfo.legalName`);
+`f3-census.py` matched only direct fields. Six more sat in LegalCase's
+`IntakeState`, which nothing enters since 2.8.0 made `on init` the creation
+clause, and its handler was the only place `GetLegalCase` was answered.
+Lesson: before calling a fill a record-design gap, check whether the state
+it is written in is reachable at all.
+
+`when R.f == empty then X else R.f.g end` as a VALUE drew
+`value-optional-for-required` -- the else branch is not narrowed, unlike the
+statement guard. `R.f.g otherwise X` works. Worth a riddl task.
 
 ## 2026-12-14 — 2.9.0, partial receipt wired, F3's last 640 sized
 
