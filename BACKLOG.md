@@ -127,6 +127,30 @@ entities CRUD and instead make each command clause state what it changes
 (`set`/`morph`) and delete the self-tell folds; (c) a pilot of (a) on a
 handful of models first, to measure the real cost per model.
 
+**Reid chose (c), 2026-12-19. PILOT DONE (`e94997cf3`)**: LearnerEnrollment,
+JobSite, Bid at 0 findings of every severity, ~2-3 minutes each once the
+tooling was right. The per-entity pipeline (run with `python3 -P`, since
+`scripts/folds/collections.py` shadows the stdlib module):
+1. `event-source.py <model> <Entity> --keep`
+2. `answers/facts.py` + `answers/wire-answers.py --apply` on that model's
+   findings: `msg-answer-unreachable` is MECHANICAL under the 2026-11-21
+   ruling (every answer comes home, logged)
+3. `colocate-folds.py <file> <Entity>`: folds move to the state(s) whose
+   command yields them, keeping per state only the morph that reads that
+   state's record. This clears `stmt-morph-after-morph` and the
+   `state-record-out-of-scope` reads it exposes, MECHANICALLY
+4. by hand, the only judgement left: each prose fold (append/remove to a
+   collection, a set, a new optional or log field), which states accept
+   each operational command, and `value-optional-for-required` (the fold
+   narrows with `when R.f != empty then morph end`)
+
+Also found in all three, and to fix in every entity: **every morph copied
+the departing state's status field** (an activated site read
+PreConstruction); set it by enumerator. And the creation idiom under 2.8+ is
+NOT a yielded event: `on init` takes the time as a parameter (the creating
+context passes `system.now`; init itself re-runs on replay), morphs, and
+`send`s the creation event, with no fold.
+
 **Same family: 6 do-nothing `on other` clauses** (grep, 2026-11-11), in
 medication-dispensing `DispensingContext.riddl:936`, supply-chain
 `SupplyContext.riddl:878`, and radiology-workflow `RadiologyContext.riddl`
