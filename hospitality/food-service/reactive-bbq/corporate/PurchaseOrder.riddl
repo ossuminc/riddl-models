@@ -429,56 +429,113 @@ event-sourced entity PurchaseOrder as router is {
       |Full state of a purchase order.
     }
   }
-  state ActivePurchaseOrder of record PurchaseOrder.PurchaseOrderStateData with {
-    briefly "Active purchase order state"
+  state SubmittedPurchaseOrder of record PurchaseOrder.PurchaseOrderStateData is {
+    initial handler SubmittedPurchaseOrderHandler is {
+      on approveOrder: command ApproveOrder is {
+        yield event OrderApproved(purchaseOrderId = approveOrder.purchaseOrderId, approverId = approveOrder.approverId, poApprovedAt = approveOrder.poApprovedAt)
+      }
+      on orderApproved: event OrderApproved is {
+        morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.ApprovedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = PurchaseOrderStateData.purchaseOrderId, vendorId = PurchaseOrderStateData.vendorId, vendorName = PurchaseOrderStateData.vendorName, poLineItems = PurchaseOrderStateData.poLineItems, purchaseOrderStatus = PurchaseOrderStatus.PoApproved, requestedDeliveryDate = PurchaseOrderStateData.requestedDeliveryDate, trackingNumber = PurchaseOrderStateData.trackingNumber, poCreatedAt = PurchaseOrderStateData.poCreatedAt, actualPoApprovedAt = orderApproved.poApprovedAt, actualShipmentReceivedAt = PurchaseOrderStateData.actualShipmentReceivedAt, approverId = orderApproved.approverId, estimatedArrival = PurchaseOrderStateData.estimatedArrival, poShippedAt = PurchaseOrderStateData.poShippedAt, receivedInFull = PurchaseOrderStateData.receivedInFull, poIssueDescription = PurchaseOrderStateData.poIssueDescription, poIssueReportedAt = PurchaseOrderStateData.poIssueReportedAt)
+      }
+    } with {
+      briefly "While SubmittedPurchaseOrder"
+      described as {
+        |The commands and folds accepted while the PurchaseOrder is SubmittedPurchaseOrder.
+      }
+    }
+  } with {
+    briefly "Submitted purchase order"
     described as {
-      |The primary state of a bulk purchase order from
-      |creation through approval, shipping, receipt, and
-      |issue reporting.
+      |Raised and awaiting approval. Nothing ships until it is approved.
     }
   }
-  initial handler PurchaseOrderHandler is {
-    on approveOrder: command ApproveOrder is {
-      yield event OrderApproved(purchaseOrderId = approveOrder.purchaseOrderId, approverId = approveOrder.approverId, poApprovedAt = approveOrder.poApprovedAt)
+  state ApprovedPurchaseOrder of record PurchaseOrder.PurchaseOrderStateData is {
+    initial handler ApprovedPurchaseOrderHandler is {
+      on shipOrder: command ShipOrder is {
+        yield event OrderShipped(purchaseOrderId = shipOrder.purchaseOrderId, trackingNumber = shipOrder.trackingNumber, estimatedArrival = shipOrder.estimatedArrival, poShippedAt = system.now)
+      }
+      on reportIssue: command ReportIssue is {
+        yield event IssueReported(purchaseOrderId = reportIssue.purchaseOrderId, poIssueDescription = reportIssue.poIssueDescription, poReportedAt = reportIssue.poReportedAt)
+      }
+      on orderShipped: event OrderShipped is {
+        morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.ShippedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = PurchaseOrderStateData.purchaseOrderId, vendorId = PurchaseOrderStateData.vendorId, vendorName = PurchaseOrderStateData.vendorName, poLineItems = PurchaseOrderStateData.poLineItems, purchaseOrderStatus = PurchaseOrderStatus.PoShipped, requestedDeliveryDate = PurchaseOrderStateData.requestedDeliveryDate, trackingNumber = orderShipped.trackingNumber, poCreatedAt = PurchaseOrderStateData.poCreatedAt, actualPoApprovedAt = PurchaseOrderStateData.actualPoApprovedAt, actualShipmentReceivedAt = PurchaseOrderStateData.actualShipmentReceivedAt, approverId = PurchaseOrderStateData.approverId, estimatedArrival = orderShipped.estimatedArrival, poShippedAt = orderShipped.poShippedAt, receivedInFull = PurchaseOrderStateData.receivedInFull, poIssueDescription = PurchaseOrderStateData.poIssueDescription, poIssueReportedAt = PurchaseOrderStateData.poIssueReportedAt)
+      }
+      on issueReported: event IssueReported is {
+        morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.DisputedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = PurchaseOrderStateData.purchaseOrderId, vendorId = PurchaseOrderStateData.vendorId, vendorName = PurchaseOrderStateData.vendorName, poLineItems = PurchaseOrderStateData.poLineItems, purchaseOrderStatus = PurchaseOrderStatus.PoDisputed, requestedDeliveryDate = PurchaseOrderStateData.requestedDeliveryDate, trackingNumber = PurchaseOrderStateData.trackingNumber, poCreatedAt = PurchaseOrderStateData.poCreatedAt, actualPoApprovedAt = PurchaseOrderStateData.actualPoApprovedAt, actualShipmentReceivedAt = PurchaseOrderStateData.actualShipmentReceivedAt, approverId = PurchaseOrderStateData.approverId, estimatedArrival = PurchaseOrderStateData.estimatedArrival, poShippedAt = PurchaseOrderStateData.poShippedAt, receivedInFull = PurchaseOrderStateData.receivedInFull, poIssueDescription = issueReported.poIssueDescription, poIssueReportedAt = issueReported.poReportedAt)
+      }
+    } with {
+      briefly "While ApprovedPurchaseOrder"
+      described as {
+        |The commands and folds accepted while the PurchaseOrder is ApprovedPurchaseOrder.
+      }
     }
-    on shipOrder: command ShipOrder is {
-      yield event OrderShipped(purchaseOrderId = shipOrder.purchaseOrderId, trackingNumber = shipOrder.trackingNumber, estimatedArrival = shipOrder.estimatedArrival, poShippedAt = system.now)
+  } with {
+    briefly "Approved purchase order"
+    described as {
+      |Approved and awaiting shipment by the vendor.
     }
-    on receiveShipment: command ReceiveShipment is {
-      yield event ShipmentReceived(purchaseOrderId = receiveShipment.purchaseOrderId, receivedInFull = receiveShipment.receivedInFull, shipmentReceivedAt = receiveShipment.shipmentReceivedAt)
+  }
+  state ShippedPurchaseOrder of record PurchaseOrder.PurchaseOrderStateData is {
+    initial handler ShippedPurchaseOrderHandler is {
+      on receiveShipment: command ReceiveShipment is {
+        yield event ShipmentReceived(purchaseOrderId = receiveShipment.purchaseOrderId, receivedInFull = receiveShipment.receivedInFull, shipmentReceivedAt = receiveShipment.shipmentReceivedAt)
+      }
+      on reportIssue: command ReportIssue is {
+        yield event IssueReported(purchaseOrderId = reportIssue.purchaseOrderId, poIssueDescription = reportIssue.poIssueDescription, poReportedAt = reportIssue.poReportedAt)
+      }
+      on shipmentReceived: event ShipmentReceived is {
+        morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.ReceivedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = PurchaseOrderStateData.purchaseOrderId, vendorId = PurchaseOrderStateData.vendorId, vendorName = PurchaseOrderStateData.vendorName, poLineItems = PurchaseOrderStateData.poLineItems, purchaseOrderStatus = PurchaseOrderStatus.PoReceived, requestedDeliveryDate = PurchaseOrderStateData.requestedDeliveryDate, trackingNumber = PurchaseOrderStateData.trackingNumber, poCreatedAt = PurchaseOrderStateData.poCreatedAt, actualPoApprovedAt = PurchaseOrderStateData.actualPoApprovedAt, actualShipmentReceivedAt = shipmentReceived.shipmentReceivedAt, approverId = PurchaseOrderStateData.approverId, estimatedArrival = PurchaseOrderStateData.estimatedArrival, poShippedAt = PurchaseOrderStateData.poShippedAt, receivedInFull = shipmentReceived.receivedInFull, poIssueDescription = PurchaseOrderStateData.poIssueDescription, poIssueReportedAt = PurchaseOrderStateData.poIssueReportedAt)
+      }
+      on issueReported: event IssueReported is {
+        morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.DisputedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = PurchaseOrderStateData.purchaseOrderId, vendorId = PurchaseOrderStateData.vendorId, vendorName = PurchaseOrderStateData.vendorName, poLineItems = PurchaseOrderStateData.poLineItems, purchaseOrderStatus = PurchaseOrderStatus.PoDisputed, requestedDeliveryDate = PurchaseOrderStateData.requestedDeliveryDate, trackingNumber = PurchaseOrderStateData.trackingNumber, poCreatedAt = PurchaseOrderStateData.poCreatedAt, actualPoApprovedAt = PurchaseOrderStateData.actualPoApprovedAt, actualShipmentReceivedAt = PurchaseOrderStateData.actualShipmentReceivedAt, approverId = PurchaseOrderStateData.approverId, estimatedArrival = PurchaseOrderStateData.estimatedArrival, poShippedAt = PurchaseOrderStateData.poShippedAt, receivedInFull = PurchaseOrderStateData.receivedInFull, poIssueDescription = issueReported.poIssueDescription, poIssueReportedAt = issueReported.poReportedAt)
+      }
+    } with {
+      briefly "While ShippedPurchaseOrder"
+      described as {
+        |The commands and folds accepted while the PurchaseOrder is ShippedPurchaseOrder.
+      }
     }
-    on reportIssue: command ReportIssue is {
-      yield event IssueReported(purchaseOrderId = reportIssue.purchaseOrderId, poIssueDescription = reportIssue.poIssueDescription, poReportedAt = reportIssue.poReportedAt)
+  } with {
+    briefly "Shipped purchase order"
+    described as {
+      |In transit from the vendor.
     }
+  }
+  state ReceivedPurchaseOrder of record PurchaseOrder.PurchaseOrderStateData is {
+    initial handler ReceivedPurchaseOrderHandler is {
+      on reportIssue: command ReportIssue is {
+        yield event IssueReported(purchaseOrderId = reportIssue.purchaseOrderId, poIssueDescription = reportIssue.poIssueDescription, poReportedAt = reportIssue.poReportedAt)
+      }
+      on issueReported: event IssueReported is {
+        morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.DisputedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = PurchaseOrderStateData.purchaseOrderId, vendorId = PurchaseOrderStateData.vendorId, vendorName = PurchaseOrderStateData.vendorName, poLineItems = PurchaseOrderStateData.poLineItems, purchaseOrderStatus = PurchaseOrderStatus.PoDisputed, requestedDeliveryDate = PurchaseOrderStateData.requestedDeliveryDate, trackingNumber = PurchaseOrderStateData.trackingNumber, poCreatedAt = PurchaseOrderStateData.poCreatedAt, actualPoApprovedAt = PurchaseOrderStateData.actualPoApprovedAt, actualShipmentReceivedAt = PurchaseOrderStateData.actualShipmentReceivedAt, approverId = PurchaseOrderStateData.approverId, estimatedArrival = PurchaseOrderStateData.estimatedArrival, poShippedAt = PurchaseOrderStateData.poShippedAt, receivedInFull = PurchaseOrderStateData.receivedInFull, poIssueDescription = issueReported.poIssueDescription, poIssueReportedAt = issueReported.poReportedAt)
+      }
+    } with {
+      briefly "While ReceivedPurchaseOrder"
+      described as {
+        |The commands and folds accepted while the PurchaseOrder is ReceivedPurchaseOrder.
+      }
+    }
+  } with {
+    briefly "Received purchase order"
+    described as {
+      |The shipment arrived. An issue found on inspection can still be reported.
+    }
+  }
+  state DisputedPurchaseOrder of record PurchaseOrder.PurchaseOrderStateData with {
+    briefly "Disputed purchase order"
+    described as {
+      |An issue was reported against the order; resolving it is outside this model.
+    }
+  }
+  handler PurchaseOrderHandler is {
     on query GetPurchaseOrder is {
       do "look up PurchaseOrder by GetPurchaseOrder.purchaseOrderId"
       let purchaseOrderResult: type PurchaseOrderResult = prompt("the purchase order as this entity holds it now")
       reply purchaseOrderResult
     }
     on init(givenVendorId: type VendorId, givenVendorName: String(1,200), givenPoLineItems: type OrderLineItem+, givenPoCreatedAt: TimeStamp, givenRequestedDeliveryDate: Date) is {
-      morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.ActivePurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = self.id, vendorId = givenVendorId, vendorName = givenVendorName, poLineItems = givenPoLineItems, poCreatedAt = givenPoCreatedAt, purchaseOrderStatus = prompt("PendingApproval, the status a bulk order starts in"), requestedDeliveryDate = givenRequestedDeliveryDate, trackingNumber = empty, actualPoApprovedAt = empty, actualShipmentReceivedAt = empty, approverId = empty, estimatedArrival = empty, poShippedAt = empty, receivedInFull = empty, poIssueDescription = empty, poIssueReportedAt = empty)
+      morph entity SupplyChain.PurchaseOrder to state SupplyChain.PurchaseOrder.SubmittedPurchaseOrder with record PurchaseOrder.PurchaseOrderStateData(purchaseOrderId = self.id, vendorId = givenVendorId, vendorName = givenVendorName, poLineItems = givenPoLineItems, poCreatedAt = givenPoCreatedAt, purchaseOrderStatus = PurchaseOrderStatus.PoSubmitted, requestedDeliveryDate = givenRequestedDeliveryDate, trackingNumber = empty, actualPoApprovedAt = empty, actualShipmentReceivedAt = empty, approverId = empty, estimatedArrival = empty, poShippedAt = empty, receivedInFull = empty, poIssueDescription = empty, poIssueReportedAt = empty)
       send event BulkOrderCreated(purchaseOrderId = self.id, vendorId = givenVendorId, vendorName = givenVendorName, poLineItems = givenPoLineItems, poCreatedAt = givenPoCreatedAt, requestedDeliveryDate = givenRequestedDeliveryDate) to outlet SupplyChain.PurchaseOrder.PurchaseOrderEvents2
-    }
-    on orderApproved: event OrderApproved is {
-      set field PurchaseOrder.ActivePurchaseOrder.purchaseOrderStatus to PurchaseOrderStatus.PoApproved
-      set field PurchaseOrder.ActivePurchaseOrder.actualPoApprovedAt to orderApproved.poApprovedAt
-      set field PurchaseOrder.ActivePurchaseOrder.approverId to orderApproved.approverId
-    }
-    on orderShipped: event OrderShipped is {
-      set field PurchaseOrder.ActivePurchaseOrder.purchaseOrderStatus to PurchaseOrderStatus.PoShipped
-      set field PurchaseOrder.ActivePurchaseOrder.trackingNumber to orderShipped.trackingNumber
-      set field PurchaseOrder.ActivePurchaseOrder.estimatedArrival to orderShipped.estimatedArrival
-      set field PurchaseOrder.ActivePurchaseOrder.poShippedAt to orderShipped.poShippedAt
-    }
-    on shipmentReceived: event ShipmentReceived is {
-      set field PurchaseOrder.ActivePurchaseOrder.purchaseOrderStatus to PurchaseOrderStatus.PoReceived
-      set field PurchaseOrder.ActivePurchaseOrder.actualShipmentReceivedAt to shipmentReceived.shipmentReceivedAt
-      set field PurchaseOrder.ActivePurchaseOrder.receivedInFull to shipmentReceived.receivedInFull
-    }
-    on issueReported: event IssueReported is {
-      set field PurchaseOrder.ActivePurchaseOrder.purchaseOrderStatus to PurchaseOrderStatus.PoDisputed
-      set field PurchaseOrder.ActivePurchaseOrder.poIssueDescription to issueReported.poIssueDescription
-      set field PurchaseOrder.ActivePurchaseOrder.poIssueReportedAt to issueReported.poReportedAt
     }
   } with {
     briefly "Purchase order command handler"

@@ -418,27 +418,62 @@ event-sourced entity MenuItem as router is {
       |Full state of a menu item.
     }
   }
-  state ActiveMenuItem of record MenuItem.MenuItemStateData with {
-    briefly "Active menu item state"
+  state ActiveMenuItem of record MenuItem.MenuItemStateData is {
+    initial handler ActiveMenuItemHandler is {
+      on updateMenuItem: command UpdateMenuItem is {
+        yield event MenuItemUpdated(menuItemId = updateMenuItem.menuItemId, menuItemUpdatedAt = system.now, updatedName = updateMenuItem.updatedName, updatedDescription = updateMenuItem.updatedDescription, updatedRecipe = updateMenuItem.updatedRecipe)
+      }
+      on setPrice: command SetPrice is {
+        yield event PriceSet(menuItemId = setPrice.menuItemId, updatedPricing = setPrice.updatedPricing, effectiveDate = setPrice.effectiveDate, priceSetAt = system.now)
+      }
+      on recordPhotoShootCompletion: command RecordPhotoShootCompletion is {
+        yield event PhotoShootCompletionRecorded(shootId = recordPhotoShootCompletion.shootId, menuItemId = recordPhotoShootCompletion.menuItemId, photoShootRecordedAt = system.now)
+      }
+      on retireMenuItem: command RetireMenuItem is {
+        yield event MenuItemRetired(menuItemId = retireMenuItem.menuItemId, retiredReason = retireMenuItem.retiredReason, retiredAt = system.now)
+      }
+      on menuItemUpdated: event MenuItemUpdated is {
+        set field MenuItem.ActiveMenuItem.menuItemUpdatedAt to menuItemUpdated.menuItemUpdatedAt
+        when menuItemUpdated.updatedName != empty then
+          set field MenuItem.ActiveMenuItem.menuItemName to menuItemUpdated.updatedName
+        end
+        when menuItemUpdated.updatedDescription != empty then
+          set field MenuItem.ActiveMenuItem.menuItemDescription to menuItemUpdated.updatedDescription
+        end
+        when menuItemUpdated.updatedRecipe != empty then
+          set field MenuItem.ActiveMenuItem.recipe to menuItemUpdated.updatedRecipe
+        end
+      }
+      on priceSet: event PriceSet is {
+        set field MenuItem.ActiveMenuItem.pricing to priceSet.updatedPricing
+        set field MenuItem.ActiveMenuItem.priceEffectiveDate to priceSet.effectiveDate
+      }
+      on photoShootCompletionRecorded: event PhotoShootCompletionRecorded is {
+        set field MenuItem.ActiveMenuItem.photoShootId to photoShootCompletionRecorded.shootId
+        set field MenuItem.ActiveMenuItem.photoShootRecordedAt to photoShootCompletionRecorded.photoShootRecordedAt
+      }
+      on menuItemRetired: event MenuItemRetired is {
+        morph entity MenuManagement.MenuItem to state MenuManagement.MenuItem.RetiredMenuItem with record MenuItem.MenuItemStateData(menuItemId = MenuItemStateData.menuItemId, menuItemName = MenuItemStateData.menuItemName, menuItemCategory = MenuItemStateData.menuItemCategory, menuItemDescription = MenuItemStateData.menuItemDescription, recipe = MenuItemStateData.recipe, pricing = MenuItemStateData.pricing, menuItemLifecycle = MenuItemLifecycle.Retired, menuItemCreatedAt = MenuItemStateData.menuItemCreatedAt, menuItemUpdatedAt = MenuItemStateData.menuItemUpdatedAt, priceEffectiveDate = MenuItemStateData.priceEffectiveDate, retiredReason = menuItemRetired.retiredReason, retiredAt = menuItemRetired.retiredAt, photoShootId = MenuItemStateData.photoShootId, photoShootRecordedAt = MenuItemStateData.photoShootRecordedAt)
+      }
+    } with {
+      briefly "While ActiveMenuItem"
+      described as {
+        |The commands and folds accepted while the MenuItem is ActiveMenuItem.
+      }
+    }
+  } with {
+    briefly "Active menu item"
     described as {
-      |The primary state of a corporate menu item from
-      |creation through recipe updates, pricing changes,
-      |and retirement.
+      |On the menu: it can be updated, repriced and photographed, or retired.
     }
   }
-  initial handler MenuItemHandler is {
-    on updateMenuItem: command UpdateMenuItem is {
-      yield event MenuItemUpdated(menuItemId = updateMenuItem.menuItemId, menuItemUpdatedAt = system.now, updatedName = updateMenuItem.updatedName, updatedDescription = updateMenuItem.updatedDescription, updatedRecipe = updateMenuItem.updatedRecipe)
+  state RetiredMenuItem of record MenuItem.MenuItemStateData with {
+    briefly "Retired menu item"
+    described as {
+      |Off the menu for good, for the stated reason.
     }
-    on setPrice: command SetPrice is {
-      yield event PriceSet(menuItemId = setPrice.menuItemId, updatedPricing = setPrice.updatedPricing, effectiveDate = setPrice.effectiveDate, priceSetAt = system.now)
-    }
-    on retireMenuItem: command RetireMenuItem is {
-      yield event MenuItemRetired(menuItemId = retireMenuItem.menuItemId, retiredReason = retireMenuItem.retiredReason, retiredAt = system.now)
-    }
-    on recordPhotoShootCompletion: command RecordPhotoShootCompletion is {
-      yield event PhotoShootCompletionRecorded(shootId = recordPhotoShootCompletion.shootId, menuItemId = recordPhotoShootCompletion.menuItemId, photoShootRecordedAt = system.now)
-    }
+  }
+  handler MenuItemHandler is {
     on query GetMenuItem is {
       do "look up MenuItem by GetMenuItem.menuItemId"
       let menuItemResult: type MenuItemResult = prompt("the menu item as this entity holds it now")
@@ -449,31 +484,6 @@ event-sourced entity MenuItem as router is {
       send event MenuItemCreated(menuItemId = self.id, menuItemName = givenMenuItemName, menuItemCategory = givenMenuItemCategory, menuItemCreatedAt = givenMenuItemCreatedAt, menuItemDescription = givenMenuItemDescription, recipe = givenRecipe, pricing = givenPricing) to outlet MenuManagement.MenuItem.MenuItemEvents2
       do "MenuItemCreated event triggers photo shoot
         scheduling via PhotographyService streaming topology"
-    }
-    on menuItemUpdated: event MenuItemUpdated is {
-      set field MenuItem.ActiveMenuItem.menuItemUpdatedAt to menuItemUpdated.menuItemUpdatedAt
-      when menuItemUpdated.updatedName != empty then
-        set field MenuItem.ActiveMenuItem.menuItemName to menuItemUpdated.updatedName
-      end
-      when menuItemUpdated.updatedDescription != empty then
-        set field MenuItem.ActiveMenuItem.menuItemDescription to menuItemUpdated.updatedDescription
-      end
-      when menuItemUpdated.updatedRecipe != empty then
-        set field MenuItem.ActiveMenuItem.recipe to menuItemUpdated.updatedRecipe
-      end
-    }
-    on priceSet: event PriceSet is {
-      set field MenuItem.ActiveMenuItem.pricing to priceSet.updatedPricing
-      set field MenuItem.ActiveMenuItem.priceEffectiveDate to priceSet.effectiveDate
-    }
-    on menuItemRetired: event MenuItemRetired is {
-      set field MenuItem.ActiveMenuItem.menuItemLifecycle to MenuItemLifecycle.Retired
-      set field MenuItem.ActiveMenuItem.retiredReason to menuItemRetired.retiredReason
-      set field MenuItem.ActiveMenuItem.retiredAt to menuItemRetired.retiredAt
-    }
-    on photoShootCompletionRecorded: event PhotoShootCompletionRecorded is {
-      set field MenuItem.ActiveMenuItem.photoShootId to photoShootCompletionRecorded.shootId
-      set field MenuItem.ActiveMenuItem.photoShootRecordedAt to photoShootCompletionRecorded.photoShootRecordedAt
     }
   } with {
     briefly "Menu item command handler"

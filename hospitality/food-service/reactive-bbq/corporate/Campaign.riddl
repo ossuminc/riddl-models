@@ -392,10 +392,11 @@ event-sourced entity Campaign as router is {
         |Set from `LoyaltyActivityRecorded.customerId` when LoyaltyActivityRecorded is applied; empty until then.
       }
     }
-    loyaltyActivityCount: Natural? with {
+    loyaltyActivityCount: Whole with {
       briefly "Loyalty activity count"
       described as {
-        |Set from prompt("the count so far plus one") when LoyaltyActivityRecorded is applied; empty until then.
+        |How many loyalty activities the live campaign has drawn: zero at
+        |creation, one more for each LoyaltyActivityRecorded.
       }
     }
   } with {
@@ -404,65 +405,143 @@ event-sourced entity Campaign as router is {
       |Full state of a marketing campaign.
     }
   }
-  state ActiveCampaign of record Campaign.CampaignStateData with {
-    briefly "Active campaign state"
+  state DraftCampaign of record Campaign.CampaignStateData is {
+    initial handler DraftCampaignHandler is {
+      on scheduleCampaign: command ScheduleCampaign is {
+        yield event CampaignScheduled(campaignId = scheduleCampaign.campaignId, campaignStartDate = scheduleCampaign.campaignStartDate, campaignEndDate = scheduleCampaign.campaignEndDate, campaignScheduledAt = system.now)
+      }
+      on campaignScheduled: event CampaignScheduled is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.ScheduledCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignScheduledStatus, scheduledStartDate = prompt("the date of campaignStartDate"), scheduledEndDate = campaignScheduled.campaignEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = CampaignStateData.actualLaunchedAt, pauseReason = CampaignStateData.pauseReason, pausedAt = CampaignStateData.pausedAt, endedAt = CampaignStateData.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+    } with {
+      briefly "While DraftCampaign"
+      described as {
+        |The commands and folds accepted while the Campaign is DraftCampaign.
+      }
+    }
+  } with {
+    briefly "Draft campaign"
     described as {
-      |The primary state of a marketing campaign from
-      |creation through scheduling, launch, pause, and
-      |completion.
+      |Created and not yet scheduled.
     }
   }
-  initial handler CampaignHandler is {
-    on scheduleCampaign: command ScheduleCampaign is {
-      yield event CampaignScheduled(campaignId = scheduleCampaign.campaignId, campaignStartDate = scheduleCampaign.campaignStartDate, campaignEndDate = scheduleCampaign.campaignEndDate, campaignScheduledAt = system.now)
+  state ScheduledCampaign of record Campaign.CampaignStateData is {
+    initial handler ScheduledCampaignHandler is {
+      on scheduleCampaign: command ScheduleCampaign is {
+        yield event CampaignScheduled(campaignId = scheduleCampaign.campaignId, campaignStartDate = scheduleCampaign.campaignStartDate, campaignEndDate = scheduleCampaign.campaignEndDate, campaignScheduledAt = system.now)
+      }
+      on launchCampaign: command LaunchCampaign is {
+        when prompt("the campaign is still the one that was scheduled and has not since been rescheduled to another date") then
+          yield event CampaignLaunched(campaignId = launchCampaign.campaignId, launchedAt = launchCampaign.launchedAt)
+        else
+          error "The campaign was rescheduled; this scheduled launch is stale"
+        end
+      }
+      on endCampaign: command EndCampaign is {
+        yield event CampaignEnded(campaignId = endCampaign.campaignId, endedAt = endCampaign.endedAt)
+      }
+      on campaignScheduled: event CampaignScheduled is {
+        set field Campaign.ScheduledCampaign.campaignStatus to CampaignStatus.CampaignScheduledStatus
+        set field Campaign.ScheduledCampaign.scheduledStartDate to prompt("the date of campaignStartDate")
+        set field Campaign.ScheduledCampaign.scheduledEndDate to campaignScheduled.campaignEndDate
+      }
+      on campaignLaunched: event CampaignLaunched is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.LiveCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignLiveStatus, scheduledStartDate = CampaignStateData.scheduledStartDate, scheduledEndDate = CampaignStateData.scheduledEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = campaignLaunched.launchedAt, pauseReason = CampaignStateData.pauseReason, pausedAt = CampaignStateData.pausedAt, endedAt = CampaignStateData.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+      on campaignEnded: event CampaignEnded is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.EndedCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignEndedStatus, scheduledStartDate = CampaignStateData.scheduledStartDate, scheduledEndDate = CampaignStateData.scheduledEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = CampaignStateData.actualLaunchedAt, pauseReason = CampaignStateData.pauseReason, pausedAt = CampaignStateData.pausedAt, endedAt = campaignEnded.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+    } with {
+      briefly "While ScheduledCampaign"
+      described as {
+        |The commands and folds accepted while the Campaign is ScheduledCampaign.
+      }
     }
-    on launchCampaign: command LaunchCampaign is {
-      when prompt("the campaign is still the one that was scheduled and has not since been rescheduled to another date") then
-        yield event CampaignLaunched(campaignId = launchCampaign.campaignId, launchedAt = launchCampaign.launchedAt)
-      else
-        error "The campaign was rescheduled; this scheduled launch is stale"
-      end
+  } with {
+    briefly "Scheduled campaign"
+    described as {
+      |Dated and waiting for its launch. It can be rescheduled or ended before it runs.
     }
-    on pauseCampaign: command PauseCampaign is {
-      yield event CampaignPaused(campaignId = pauseCampaign.campaignId, pauseReason = pauseCampaign.pauseReason, pausedAt = system.now)
+  }
+  state LiveCampaign of record Campaign.CampaignStateData is {
+    initial handler LiveCampaignHandler is {
+      on pauseCampaign: command PauseCampaign is {
+        yield event CampaignPaused(campaignId = pauseCampaign.campaignId, pauseReason = pauseCampaign.pauseReason, pausedAt = system.now)
+      }
+      on endCampaign: command EndCampaign is {
+        yield event CampaignEnded(campaignId = endCampaign.campaignId, endedAt = endCampaign.endedAt)
+      }
+      on recordLoyaltyActivity: command Marketing.RecordLoyaltyActivity is {
+        yield event LoyaltyActivityRecorded(campaignId = recordLoyaltyActivity.campaignId, customerId = recordLoyaltyActivity.customerId)
+        do "evaluate loyalty activity for campaign targeting"
+      }
+      on campaignPaused: event CampaignPaused is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.PausedCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignPausedStatus, scheduledStartDate = CampaignStateData.scheduledStartDate, scheduledEndDate = CampaignStateData.scheduledEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = CampaignStateData.actualLaunchedAt, pauseReason = campaignPaused.pauseReason, pausedAt = campaignPaused.pausedAt, endedAt = CampaignStateData.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+      on campaignEnded: event CampaignEnded is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.EndedCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignEndedStatus, scheduledStartDate = CampaignStateData.scheduledStartDate, scheduledEndDate = CampaignStateData.scheduledEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = CampaignStateData.actualLaunchedAt, pauseReason = CampaignStateData.pauseReason, pausedAt = CampaignStateData.pausedAt, endedAt = campaignEnded.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+      on loyaltyActivityRecorded: event LoyaltyActivityRecorded is {
+        set field Campaign.LiveCampaign.lastLoyaltyCustomerId to loyaltyActivityRecorded.customerId
+        set field Campaign.LiveCampaign.loyaltyActivityCount to CampaignStateData.loyaltyActivityCount + 1
+      }
+    } with {
+      briefly "While LiveCampaign"
+      described as {
+        |The commands and folds accepted while the Campaign is LiveCampaign.
+      }
     }
-    on endCampaign: command EndCampaign is {
-      yield event CampaignEnded(campaignId = endCampaign.campaignId, endedAt = endCampaign.endedAt)
+  } with {
+    briefly "Live campaign"
+    described as {
+      |Running: guests see the promotion and loyalty activity is counted.
     }
+  }
+  state PausedCampaign of record Campaign.CampaignStateData is {
+    initial handler PausedCampaignHandler is {
+      on launchCampaign: command LaunchCampaign is {
+        when prompt("the campaign is still the one that was scheduled and has not since been rescheduled to another date") then
+          yield event CampaignLaunched(campaignId = launchCampaign.campaignId, launchedAt = launchCampaign.launchedAt)
+        else
+          error "The campaign was rescheduled; this scheduled launch is stale"
+        end
+      }
+      on endCampaign: command EndCampaign is {
+        yield event CampaignEnded(campaignId = endCampaign.campaignId, endedAt = endCampaign.endedAt)
+      }
+      on campaignLaunched: event CampaignLaunched is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.LiveCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignLiveStatus, scheduledStartDate = CampaignStateData.scheduledStartDate, scheduledEndDate = CampaignStateData.scheduledEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = campaignLaunched.launchedAt, pauseReason = CampaignStateData.pauseReason, pausedAt = CampaignStateData.pausedAt, endedAt = CampaignStateData.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+      on campaignEnded: event CampaignEnded is {
+        morph entity Marketing.Campaign to state Marketing.Campaign.EndedCampaign with record Campaign.CampaignStateData(campaignId = CampaignStateData.campaignId, campaignName = CampaignStateData.campaignName, campaignDescription = CampaignStateData.campaignDescription, campaignChannels = CampaignStateData.campaignChannels, campaignPromotion = CampaignStateData.campaignPromotion, campaignStatus = CampaignStatus.CampaignEndedStatus, scheduledStartDate = CampaignStateData.scheduledStartDate, scheduledEndDate = CampaignStateData.scheduledEndDate, campaignCreatedAt = CampaignStateData.campaignCreatedAt, actualLaunchedAt = CampaignStateData.actualLaunchedAt, pauseReason = CampaignStateData.pauseReason, pausedAt = CampaignStateData.pausedAt, endedAt = campaignEnded.endedAt, lastLoyaltyCustomerId = CampaignStateData.lastLoyaltyCustomerId, loyaltyActivityCount = CampaignStateData.loyaltyActivityCount)
+      }
+    } with {
+      briefly "While PausedCampaign"
+      described as {
+        |The commands and folds accepted while the Campaign is PausedCampaign.
+      }
+    }
+  } with {
+    briefly "Paused campaign"
+    described as {
+      |Stopped for a stated reason. Launching it again resumes it.
+    }
+  }
+  state EndedCampaign of record Campaign.CampaignStateData with {
+    briefly "Ended campaign"
+    described as {
+      |Finished; its results are final.
+    }
+  }
+  handler CampaignHandler is {
     on query GetCampaign is {
       do "look up Campaign by GetCampaign.campaignId"
       let campaignResult: type CampaignResult = prompt("the campaign as this entity holds it now")
       reply campaignResult
     }
-    on recordLoyaltyActivity: command Marketing.RecordLoyaltyActivity is {
-      yield event LoyaltyActivityRecorded(campaignId = recordLoyaltyActivity.campaignId, customerId = recordLoyaltyActivity.customerId)
-      do "evaluate loyalty activity for campaign targeting"
-    }
     on init(givenCampaignName: String(1,200), givenCampaignChannels: type CampaignChannel+, givenCampaignCreatedAt: TimeStamp, givenCampaignDescription: String(1,2000), givenCampaignPromotion: type CampaignPromotion?) is {
-      morph entity Marketing.Campaign to state Marketing.Campaign.ActiveCampaign with record Campaign.CampaignStateData(campaignId = self.id, campaignName = givenCampaignName, campaignChannels = givenCampaignChannels, campaignCreatedAt = givenCampaignCreatedAt, campaignDescription = givenCampaignDescription, campaignPromotion = givenCampaignPromotion, campaignStatus = CampaignStatus.CampaignDraftStatus, scheduledStartDate = empty, scheduledEndDate = empty, actualLaunchedAt = empty, pauseReason = empty, pausedAt = empty, endedAt = empty, lastLoyaltyCustomerId = empty, loyaltyActivityCount = empty)
+      morph entity Marketing.Campaign to state Marketing.Campaign.DraftCampaign with record Campaign.CampaignStateData(campaignId = self.id, campaignName = givenCampaignName, campaignChannels = givenCampaignChannels, campaignCreatedAt = givenCampaignCreatedAt, campaignDescription = givenCampaignDescription, campaignPromotion = givenCampaignPromotion, campaignStatus = CampaignStatus.CampaignDraftStatus, scheduledStartDate = empty, scheduledEndDate = empty, actualLaunchedAt = empty, pauseReason = empty, pausedAt = empty, endedAt = empty, lastLoyaltyCustomerId = empty, loyaltyActivityCount = 0)
       send event CampaignCreated(campaignId = self.id, campaignName = givenCampaignName, campaignChannels = givenCampaignChannels, campaignCreatedAt = givenCampaignCreatedAt, campaignDescription = givenCampaignDescription, campaignPromotion = givenCampaignPromotion) to outlet Marketing.Campaign.CampaignEvents2
-    }
-    on campaignScheduled: event CampaignScheduled is {
-      set field Campaign.ActiveCampaign.campaignStatus to CampaignStatus.CampaignScheduledStatus
-      set field Campaign.ActiveCampaign.scheduledStartDate to prompt("the date of campaignStartDate")
-      set field Campaign.ActiveCampaign.scheduledEndDate to campaignScheduled.campaignEndDate
-    }
-    on campaignLaunched: event CampaignLaunched is {
-      set field Campaign.ActiveCampaign.campaignStatus to CampaignStatus.CampaignLiveStatus
-      set field Campaign.ActiveCampaign.actualLaunchedAt to campaignLaunched.launchedAt
-    }
-    on campaignPaused: event CampaignPaused is {
-      set field Campaign.ActiveCampaign.campaignStatus to CampaignStatus.CampaignPausedStatus
-      set field Campaign.ActiveCampaign.pauseReason to campaignPaused.pauseReason
-      set field Campaign.ActiveCampaign.pausedAt to campaignPaused.pausedAt
-    }
-    on campaignEnded: event CampaignEnded is {
-      set field Campaign.ActiveCampaign.campaignStatus to CampaignStatus.CampaignEndedStatus
-      set field Campaign.ActiveCampaign.endedAt to campaignEnded.endedAt
-    }
-    on loyaltyActivityRecorded: event LoyaltyActivityRecorded is {
-      set field Campaign.ActiveCampaign.lastLoyaltyCustomerId to loyaltyActivityRecorded.customerId
-      set field Campaign.ActiveCampaign.loyaltyActivityCount to prompt("the count so far plus one")
     }
   } with {
     briefly "Campaign command handler"

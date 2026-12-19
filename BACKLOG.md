@@ -2106,36 +2106,6 @@ believing a diff.
 
 ---
 
-## 8. Model defects found while triaging riddlg's task — verified, not yet fixed
-
-These came out of `task/2026-08-14-reactive-bbq-names-message-types-where-
-values-are-required.md`. **Each was checked against the model here**, so the
-next session does not re-derive them. They are independent of that task's
-main ask and can be fixed without it.
-
-1. **`SubmittedOrders` is an inlet spelled as an outlet.** riddlg reported it
-   as "names no outlet declared in the model", which is a **misdiagnosis** —
-   the port exists. `FrontOfHouseContext.riddl:822` declares
-   `inlet SubmittedOrders`, and `TableOrder.riddl:790` says
-   `send event OrderSubmitted to outlet FrontOfHouse.OrderSplitter.SubmittedOrders`.
-   Wrong port *kind*, right port.
-   **riddlc validates this cleanly**, which is itself worth reporting upstream:
-   a `send … to outlet <an-inlet>` should not pass.
-
-2. **Five entities declare a `morph`/`become` but have exactly one state**, so
-   there is no transition to make: `Shift`, `MenuItem`, `MenuRelease`,
-   `PurchaseOrder`, `Campaign` — counted with
-   `grep -cE '^\s*(initial )?state \w+'` and `grep -cE '^\s*(morph|become) '`,
-   which return 1 and 1 for each. **riddlg's task says "4 entities" and then
-   lists five**; five is right.
-   Either declare the states the entity moves between, or drop the transition.
-   Declaring them is probably correct — an entity worth morphing has a
-   lifecycle — but that is a modelling decision, not a mechanical fix.
-
-3. **`saga OnlineOrdering.OnlineOrderCheckout` states no timeout**, so a run
-   is bounded by riddlg's built-in 60s default rather than by the model.
-   Verified: zero `timeout`/`times out` in the saga body. Lower priority.
-
 ## 9. Unexplained: a `send` epic step across an existing connector reads as unwitnessed
 
 While writing the Phase 4 epics, this step was rejected:

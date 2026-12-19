@@ -484,69 +484,110 @@ event-sourced entity MenuRelease as router is {
       |Full state of a menu release.
     }
   }
-  state ActiveRelease of record MenuRelease.MenuReleaseStateData with {
-    briefly "Active release state"
+  state DraftRelease of record MenuRelease.MenuReleaseStateData is {
+    initial handler DraftReleaseHandler is {
+      on addItemToRelease: command AddItemToRelease is {
+        yield event ItemAddedToRelease(menuReleaseId = addItemToRelease.menuReleaseId, releasedItem = addItemToRelease.releasedItem)
+      }
+      on finalizeRelease: command FinalizeRelease is {
+        yield event ReleaseFinalized(menuReleaseId = finalizeRelease.menuReleaseId, finalizedAt = finalizeRelease.finalizedAt, itemCount = count of MenuReleaseStateData.releaseItems)
+      }
+      on itemAddedToRelease: event ItemAddedToRelease is {
+        remove from field MenuRelease.DraftRelease.releaseItems where releasedItemCode == itemAddedToRelease.releasedItem.releasedItemCode
+        append itemAddedToRelease.releasedItem to field MenuRelease.DraftRelease.releaseItems
+      }
+      on releaseFinalized: event ReleaseFinalized is {
+        morph entity MenuManagement.MenuRelease to state MenuManagement.MenuRelease.FinalizedRelease with record MenuRelease.MenuReleaseStateData(menuReleaseId = MenuReleaseStateData.menuReleaseId, releaseName = MenuReleaseStateData.releaseName, releaseDescription = MenuReleaseStateData.releaseDescription, effectiveDate = MenuReleaseStateData.effectiveDate, menuReleaseStatus = MenuReleaseStatus.ReleaseFinalizedStatus, releaseItems = MenuReleaseStateData.releaseItems, releaseCreatedAt = MenuReleaseStateData.releaseCreatedAt, actualPublishedAt = MenuReleaseStateData.actualPublishedAt, finalizedAt = releaseFinalized.finalizedAt, rollbackReason = MenuReleaseStateData.rollbackReason, rolledBackAt = MenuReleaseStateData.rolledBackAt, menuDistributedAt = MenuReleaseStateData.menuDistributedAt, printJobId = MenuReleaseStateData.printJobId, printRecordedAt = MenuReleaseStateData.printRecordedAt)
+      }
+    } with {
+      briefly "While DraftRelease"
+      described as {
+        |The commands and folds accepted while the MenuRelease is DraftRelease.
+      }
+    }
+  } with {
+    briefly "Draft release"
     described as {
-      |The primary state of a menu release from creation
-      |through item addition, finalization, publishing, and
-      |optional rollback.
+      |Collecting the items the release will carry.
     }
   }
-  initial handler MenuReleaseHandler is {
-    on addItemToRelease: command AddItemToRelease is {
-      yield event ItemAddedToRelease(menuReleaseId = addItemToRelease.menuReleaseId, releasedItem = addItemToRelease.releasedItem)
+  state FinalizedRelease of record MenuRelease.MenuReleaseStateData is {
+    initial handler FinalizedReleaseHandler is {
+      on publishRelease: command PublishRelease is {
+        yield event ReleasePublished(menuReleaseId = publishRelease.menuReleaseId, publishedAt = publishRelease.publishedAt, releaseName = MenuReleaseStateData.releaseName, effectiveDate = MenuReleaseStateData.effectiveDate, publishedItems = MenuReleaseStateData.releaseItems)
+        do "ReleasePublished event triggers menu printing via
+          PrintingService streaming topology"
+      }
+      on recordPrintCompletion: command RecordPrintCompletion is {
+        yield event PrintCompletionRecorded(printJobId = recordPrintCompletion.printJobId, menuReleaseId = recordPrintCompletion.menuReleaseId, printRecordedAt = system.now)
+      }
+      on releasePublished: event ReleasePublished is {
+        morph entity MenuManagement.MenuRelease to state MenuManagement.MenuRelease.PublishedRelease with record MenuRelease.MenuReleaseStateData(menuReleaseId = MenuReleaseStateData.menuReleaseId, releaseName = releasePublished.releaseName, releaseDescription = MenuReleaseStateData.releaseDescription, effectiveDate = releasePublished.effectiveDate, menuReleaseStatus = MenuReleaseStatus.ReleasePublishedStatus, releaseItems = MenuReleaseStateData.releaseItems, releaseCreatedAt = MenuReleaseStateData.releaseCreatedAt, actualPublishedAt = releasePublished.publishedAt, finalizedAt = MenuReleaseStateData.finalizedAt, rollbackReason = MenuReleaseStateData.rollbackReason, rolledBackAt = MenuReleaseStateData.rolledBackAt, menuDistributedAt = MenuReleaseStateData.menuDistributedAt, printJobId = MenuReleaseStateData.printJobId, printRecordedAt = MenuReleaseStateData.printRecordedAt)
+      }
+      on printCompletionRecorded: event PrintCompletionRecorded is {
+        set field MenuRelease.FinalizedRelease.printJobId to printCompletionRecorded.printJobId
+        set field MenuRelease.FinalizedRelease.printRecordedAt to printCompletionRecorded.printRecordedAt
+      }
+    } with {
+      briefly "While FinalizedRelease"
+      described as {
+        |The commands and folds accepted while the MenuRelease is FinalizedRelease.
+      }
     }
-    on finalizeRelease: command FinalizeRelease is {
-      yield event ReleaseFinalized(menuReleaseId = finalizeRelease.menuReleaseId, finalizedAt = finalizeRelease.finalizedAt, itemCount = count of MenuReleaseStateData.releaseItems)
+  } with {
+    briefly "Finalized release"
+    described as {
+      |Its items are fixed; menus can be printed ahead of publishing.
     }
-    on recordMenuDistributed: command RecordMenuDistributed is {
-      yield event MenuDistributed(menuReleaseId = recordMenuDistributed.menuReleaseId, menuDistributedAt = recordMenuDistributed.menuDistributedAt)
+  }
+  state PublishedRelease of record MenuRelease.MenuReleaseStateData is {
+    initial handler PublishedReleaseHandler is {
+      on recordMenuDistributed: command RecordMenuDistributed is {
+        yield event MenuDistributed(menuReleaseId = recordMenuDistributed.menuReleaseId, menuDistributedAt = recordMenuDistributed.menuDistributedAt)
+      }
+      on recordPrintCompletion: command RecordPrintCompletion is {
+        yield event PrintCompletionRecorded(printJobId = recordPrintCompletion.printJobId, menuReleaseId = recordPrintCompletion.menuReleaseId, printRecordedAt = system.now)
+      }
+      on rollbackRelease: command RollbackRelease is {
+        yield event ReleaseRolledBack(menuReleaseId = rollbackRelease.menuReleaseId, rollbackReason = rollbackRelease.rollbackReason, rolledBackAt = rollbackRelease.rolledBackAt, rolledBackItems = MenuReleaseStateData.releaseItems)
+      }
+      on menuDistributed: event MenuDistributed is {
+        set field MenuRelease.PublishedRelease.menuDistributedAt to menuDistributed.menuDistributedAt
+      }
+      on printCompletionRecorded: event PrintCompletionRecorded is {
+        set field MenuRelease.PublishedRelease.printJobId to printCompletionRecorded.printJobId
+        set field MenuRelease.PublishedRelease.printRecordedAt to printCompletionRecorded.printRecordedAt
+      }
+      on releaseRolledBack: event ReleaseRolledBack is {
+        morph entity MenuManagement.MenuRelease to state MenuManagement.MenuRelease.RolledBackRelease with record MenuRelease.MenuReleaseStateData(menuReleaseId = MenuReleaseStateData.menuReleaseId, releaseName = MenuReleaseStateData.releaseName, releaseDescription = MenuReleaseStateData.releaseDescription, effectiveDate = MenuReleaseStateData.effectiveDate, menuReleaseStatus = MenuReleaseStatus.ReleaseRolledBackStatus, releaseItems = MenuReleaseStateData.releaseItems, releaseCreatedAt = MenuReleaseStateData.releaseCreatedAt, actualPublishedAt = MenuReleaseStateData.actualPublishedAt, finalizedAt = MenuReleaseStateData.finalizedAt, rollbackReason = releaseRolledBack.rollbackReason, rolledBackAt = releaseRolledBack.rolledBackAt, menuDistributedAt = MenuReleaseStateData.menuDistributedAt, printJobId = MenuReleaseStateData.printJobId, printRecordedAt = MenuReleaseStateData.printRecordedAt)
+      }
+    } with {
+      briefly "While PublishedRelease"
+      described as {
+        |The commands and folds accepted while the MenuRelease is PublishedRelease.
+      }
     }
-    on recordPrintCompletion: command RecordPrintCompletion is {
-      yield event PrintCompletionRecorded(printJobId = recordPrintCompletion.printJobId, menuReleaseId = recordPrintCompletion.menuReleaseId, printRecordedAt = system.now)
+  } with {
+    briefly "Published release"
+    described as {
+      |In effect at the restaurants. It can be rolled back.
     }
-    on publishRelease: command PublishRelease is {
-      yield event ReleasePublished(menuReleaseId = publishRelease.menuReleaseId, publishedAt = publishRelease.publishedAt, releaseName = MenuReleaseStateData.releaseName, effectiveDate = MenuReleaseStateData.effectiveDate, publishedItems = MenuReleaseStateData.releaseItems)
-      do "ReleasePublished event triggers menu printing via
-        PrintingService streaming topology"
+  }
+  state RolledBackRelease of record MenuRelease.MenuReleaseStateData with {
+    briefly "Rolled-back release"
+    described as {
+      |Withdrawn after publishing, for the stated reason.
     }
-    on rollbackRelease: command RollbackRelease is {
-      yield event ReleaseRolledBack(menuReleaseId = rollbackRelease.menuReleaseId, rollbackReason = rollbackRelease.rollbackReason, rolledBackAt = rollbackRelease.rolledBackAt, rolledBackItems = MenuReleaseStateData.releaseItems)
-    }
+  }
+  handler MenuReleaseHandler is {
     on query GetMenuRelease is {
       do "look up MenuRelease by GetMenuRelease.menuReleaseId"
       let menuReleaseResult: type MenuReleaseResult = prompt("the menu release as this entity holds it now")
       reply menuReleaseResult
     }
     on init(givenReleaseName: String(1,200), givenEffectiveDate: Date, givenReleaseCreatedAt: TimeStamp, givenReleaseDescription: String(1,1000)) is {
-      morph entity MenuManagement.MenuRelease to state MenuManagement.MenuRelease.ActiveRelease with record MenuRelease.MenuReleaseStateData(menuReleaseId = self.id, releaseName = givenReleaseName, effectiveDate = givenEffectiveDate, releaseCreatedAt = givenReleaseCreatedAt, releaseDescription = givenReleaseDescription, menuReleaseStatus = MenuReleaseStatus.ReleaseDraftStatus, releaseItems = empty, actualPublishedAt = empty, finalizedAt = empty, rollbackReason = empty, rolledBackAt = empty, menuDistributedAt = empty, printJobId = empty, printRecordedAt = empty)
+      morph entity MenuManagement.MenuRelease to state MenuManagement.MenuRelease.DraftRelease with record MenuRelease.MenuReleaseStateData(menuReleaseId = self.id, releaseName = givenReleaseName, effectiveDate = givenEffectiveDate, releaseCreatedAt = givenReleaseCreatedAt, releaseDescription = givenReleaseDescription, menuReleaseStatus = MenuReleaseStatus.ReleaseDraftStatus, releaseItems = empty, actualPublishedAt = empty, finalizedAt = empty, rollbackReason = empty, rolledBackAt = empty, menuDistributedAt = empty, printJobId = empty, printRecordedAt = empty)
       send event MenuReleaseCreated(menuReleaseId = self.id, releaseName = givenReleaseName, effectiveDate = givenEffectiveDate, releaseCreatedAt = givenReleaseCreatedAt, releaseDescription = givenReleaseDescription) to outlet MenuManagement.MenuRelease.MenuReleaseEvents2
-    }
-    on itemAddedToRelease: event ItemAddedToRelease is {
-      remove from field MenuRelease.ActiveRelease.releaseItems where releasedItemCode == itemAddedToRelease.releasedItem.releasedItemCode
-      append itemAddedToRelease.releasedItem to field MenuRelease.ActiveRelease.releaseItems
-    }
-    on releaseFinalized: event ReleaseFinalized is {
-      set field MenuRelease.ActiveRelease.menuReleaseStatus to MenuReleaseStatus.ReleaseFinalizedStatus
-      set field MenuRelease.ActiveRelease.finalizedAt to releaseFinalized.finalizedAt
-    }
-    on releasePublished: event ReleasePublished is {
-      set field MenuRelease.ActiveRelease.menuReleaseStatus to MenuReleaseStatus.ReleasePublishedStatus
-      set field MenuRelease.ActiveRelease.releaseName to releasePublished.releaseName
-      set field MenuRelease.ActiveRelease.effectiveDate to releasePublished.effectiveDate
-      set field MenuRelease.ActiveRelease.actualPublishedAt to releasePublished.publishedAt
-    }
-    on releaseRolledBack: event ReleaseRolledBack is {
-      set field MenuRelease.ActiveRelease.menuReleaseStatus to MenuReleaseStatus.ReleaseRolledBackStatus
-      set field MenuRelease.ActiveRelease.rollbackReason to releaseRolledBack.rollbackReason
-      set field MenuRelease.ActiveRelease.rolledBackAt to releaseRolledBack.rolledBackAt
-    }
-    on menuDistributed: event MenuDistributed is {
-      set field MenuRelease.ActiveRelease.menuDistributedAt to menuDistributed.menuDistributedAt
-    }
-    on printCompletionRecorded: event PrintCompletionRecorded is {
-      set field MenuRelease.ActiveRelease.printJobId to printCompletionRecorded.printJobId
-      set field MenuRelease.ActiveRelease.printRecordedAt to printCompletionRecorded.printRecordedAt
     }
   } with {
     briefly "Menu release command handler"

@@ -88,6 +88,18 @@ it is written in is reachable at all.
 `value-optional-for-required` -- the else branch is not narrowed, unlike the
 statement guard. `R.f.g otherwise X` works. Worth a riddl task.
 
+**#8 closed the same day.** Of its three defects, two had already gone: the
+send to an inlet, and the saga timeout (`option timeout("PT10M")` was on
+`OnlineOrderCheckout`; my first reading that sagas cannot state one was
+wrong, Reid caught it). The third, "single-state entities that morph", was
+the legal `on init` creation morph -- but the real smell under it was a
+lifecycle run on a status field, so every command was accepted at any
+status. RULED (Reid): explicit states. PurchaseOrder, Shift, Campaign,
+MenuRelease and MenuItem now have 5/5/5/4/2 states sharing their one record;
+`scripts/folds/explicit-states.py` does it from a JSON spec (the existing
+folds' `set field` lines become the leaving morph's arguments; a fold that
+stays in its state keeps its sets). Specs in `target/bbq/`.
+
 ## 2026-12-14 — 2.9.0, partial receipt wired, F3's last 640 sized
 
 - **Moved to 2.9.0.** Prettify was unchanged; every `.bast` went to
