@@ -120,23 +120,23 @@ context OrchestrationContext as router is {
       forward getMarketplaceOrder to outlet OrchestrationContext.MarketplaceOrderQueriesOut
     }
     on createOrder: command OrchestrationContext.CreateOrder is {
-      let newMarketplaceOrder = create entity OrchestrationContext.MarketplaceOrder(customerId = createOrder.customerId, shippingAddress = createOrder.shippingAddress, paymentInfo = createOrder.paymentInfo)
+      let newMarketplaceOrder = create entity OrchestrationContext.MarketplaceOrder(customerId = createOrder.customerId, shippingAddress = createOrder.shippingAddress, paymentInfo = createOrder.paymentInfo, createdAt = system.now)
       log newMarketplaceOrder
     }
     on acknowledgeSubOrder: command MarketplaceOrder.AcknowledgeSubOrder is {
-      send acknowledgeSubOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
+      forward acknowledgeSubOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
     }
     on shipSubOrder: command MarketplaceOrder.ShipSubOrder is {
-      send shipSubOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
+      forward shipSubOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
     }
     on confirmDelivery: command MarketplaceOrder.ConfirmDelivery is {
-      send confirmDelivery to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
+      forward confirmDelivery to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
     }
     on cancelSubOrder: command MarketplaceOrder.CancelSubOrder is {
-      send cancelSubOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
+      forward cancelSubOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
     }
     on cancelOrder: command MarketplaceOrder.CancelOrder is {
-      send cancelOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
+      forward cancelOrder to outlet OrchestrationContext.MarketplaceOrderCommandStreaOut
     }
     on marketplaceOrderResult: result MarketplaceOrder.MarketplaceOrderResult is {
       send marketplaceOrderResult to outlet OrchestrationContext.MarketplaceOrderResultStreamOut
@@ -154,7 +154,8 @@ context OrchestrationContext as router is {
   }
   connector 'MarketplaceOrderCommand Stream Intake' is from outlet OrchestrationContext.MarketplaceOrderCommandStreaOut to inlet OrchestrationContext.MarketplaceOrder.MarketplaceOrderCommands
   connector 'MarketplaceOrderResult Stream Egress' is from outlet OrchestrationContext.MarketplaceOrder.MarketplaceOrderReplies to inlet OrchestrationContext.MarketplaceOrderResultStreamIn
-  adaptor FromInventoryService from context InventoryService as flow is { 
+  adaptor FromInventoryService from context InventoryService as merge is { 
+    inlet MarketplaceOrderAnswers is event MarketplaceOrder.SubOrderCancelled
     inlet FromInventoryServiceIn is type InventoryService.InventoryServiceEvent
     outlet FromInventoryServiceToOrchestrationContext is command MarketplaceOrder.CancelSubOrder
     handler FromInventoryServiceHandler is {
@@ -164,6 +165,9 @@ context OrchestrationContext as router is {
       on stockUnavailable: event InventoryService.StockUnavailable is {
         let item0: type MarketplaceOrder.CancelSubOrder = prompt("translate the stockUnavailable event into a CancelSubOrder, a line with no stock behind it cannot be fulfilled, so it is cancelled rather than left pending")
         send item0 to outlet OrchestrationContext.FromInventoryService.FromInventoryServiceToOrchestrationContext
+      }
+      on subOrderCancelled: event MarketplaceOrder.SubOrderCancelled is {
+        log subOrderCancelled
       }
       on other is {
         error "Unexpected message for adaptor FromInventoryService"
@@ -227,7 +231,8 @@ context OrchestrationContext as router is {
       |The model's side of the PaymentService conversation.
     }
   }
-  adaptor FromVendorService from context VendorService as flow is { 
+  adaptor FromVendorService from context VendorService as merge is { 
+    inlet MarketplaceOrderAnswers is type MarketplaceOrderEvent
     inlet FromVendorServiceIn is type VendorService.VendorServiceEvent
     outlet FromVendorServiceToOrchestrationContext is type OrchestrationContext.FromVendorServiceCommand
     handler FromVendorServiceHandler is {
@@ -238,6 +243,12 @@ context OrchestrationContext as router is {
       on vendorShipped: event VendorService.VendorShipped is {
         let item0: type MarketplaceOrder.ShipSubOrder = prompt("translate the vendorShipped event into a ShipSubOrder, the vendor shipping is the event the order's own shipment record exists to capture")
         send item0 to outlet OrchestrationContext.FromVendorService.FromVendorServiceToOrchestrationContext
+      }
+      on subOrderAcknowledged: event MarketplaceOrder.SubOrderAcknowledged is {
+        log subOrderAcknowledged
+      }
+      on subOrderShipped: event MarketplaceOrder.SubOrderShipped is {
+        log subOrderShipped
       }
       on other is {
         error "Unexpected message for adaptor FromVendorService"
@@ -902,7 +913,11 @@ context OrchestrationContext as router is {
       |persistence.
     }
   }
+  connector 'FromInventoryService MarketplaceOrder Answers' is from outlet OrchestrationContext.MarketplaceOrderEventSplit.MarketplaceOrderEventSplitToFromInventoryService to inlet OrchestrationContext.FromInventoryService.MarketplaceOrderAnswers
+  connector 'FromVendorService MarketplaceOrder Answers' is from outlet OrchestrationContext.MarketplaceOrderEventSplit.MarketplaceOrderEventSplitToFromVendorService to inlet OrchestrationContext.FromVendorService.MarketplaceOrderAnswers
   streamlet MarketplaceOrderEventSplit as split is {
+    outlet MarketplaceOrderEventSplitToFromInventoryService is event MarketplaceOrder.SubOrderCancelled
+    outlet MarketplaceOrderEventSplitToFromVendorService is type MarketplaceOrderEvent
     outlet MarketplaceOrderEventSplitToVendorAdapter is type MarketplaceOrderEvent
     outlet MarketplaceOrderEventSplitToToInventoryService is type MarketplaceOrderEvent
     outlet MarketplaceOrderEventSplitToPaymentAdapter is type MarketplaceOrderEvent
@@ -920,9 +935,11 @@ context OrchestrationContext as router is {
         send subOrderRouted to outlet MarketplaceOrderEventSplitToVendorAdapter
       }
       on subOrderAcknowledged: event MarketplaceOrder.SubOrderAcknowledged is {
+        send subOrderAcknowledged to outlet MarketplaceOrderEventSplitToFromVendorService
         send subOrderAcknowledged to outlet MarketplaceOrderEventSplitToOrderAnalytics
       }
       on subOrderShipped: event MarketplaceOrder.SubOrderShipped is {
+        send subOrderShipped to outlet MarketplaceOrderEventSplitToFromVendorService
         send subOrderShipped to outlet MarketplaceOrderEventSplitToOrderAnalytics
         send subOrderShipped to outlet MarketplaceOrderEventSplitToNotificationAdapter
       }
@@ -932,6 +949,7 @@ context OrchestrationContext as router is {
         send subOrderDelivered to outlet MarketplaceOrderEventSplitToNotificationAdapter
       }
       on subOrderCancelled: event MarketplaceOrder.SubOrderCancelled is {
+        send subOrderCancelled to outlet MarketplaceOrderEventSplitToFromInventoryService
         send subOrderCancelled to outlet MarketplaceOrderEventSplitToOrderAnalytics
         send subOrderCancelled to outlet MarketplaceOrderEventSplitToPaymentAdapter
         send subOrderCancelled to outlet MarketplaceOrderEventSplitToNotificationAdapter

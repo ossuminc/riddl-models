@@ -103,32 +103,32 @@ context POSContext as router is {
       forward getTransaction to outlet POSContext.TransactionQueriesOut
     }
     on startTransaction: command POSContext.StartTransaction is {
-      let newTransaction = create entity POSContext.Transaction(terminalId = startTransaction.terminalId, cashierId = startTransaction.cashierId)
+      let newTransaction = create entity POSContext.Transaction(terminalId = startTransaction.terminalId, cashierId = startTransaction.cashierId, startedAt = system.now)
       log newTransaction
     }
     on addLineItem: command Transaction.AddLineItem is {
-      send addLineItem to outlet POSContext.TransactionCommandStreamOut
+      forward addLineItem to outlet POSContext.TransactionCommandStreamOut
     }
     on voidLineItem: command Transaction.VoidLineItem is {
-      send voidLineItem to outlet POSContext.TransactionCommandStreamOut
+      forward voidLineItem to outlet POSContext.TransactionCommandStreamOut
     }
     on applyDiscount: command Transaction.ApplyDiscount is {
-      send applyDiscount to outlet POSContext.TransactionCommandStreamOut
+      forward applyDiscount to outlet POSContext.TransactionCommandStreamOut
     }
     on processPayment: command Transaction.ProcessPayment is {
-      send processPayment to outlet POSContext.TransactionCommandStreamOut
+      forward processPayment to outlet POSContext.TransactionCommandStreamOut
     }
     on completeTransaction: command Transaction.CompleteTransaction is {
-      send completeTransaction to outlet POSContext.TransactionCommandStreamOut
+      forward completeTransaction to outlet POSContext.TransactionCommandStreamOut
     }
     on voidTransaction: command Transaction.VoidTransaction is {
-      send voidTransaction to outlet POSContext.TransactionCommandStreamOut
+      forward voidTransaction to outlet POSContext.TransactionCommandStreamOut
     }
     on suspendTransaction: command Transaction.SuspendTransaction is {
-      send suspendTransaction to outlet POSContext.TransactionCommandStreamOut
+      forward suspendTransaction to outlet POSContext.TransactionCommandStreamOut
     }
     on resumeTransaction: command Transaction.ResumeTransaction is {
-      send resumeTransaction to outlet POSContext.TransactionCommandStreamOut
+      forward resumeTransaction to outlet POSContext.TransactionCommandStreamOut
     }
     on transactionResult: result Transaction.TransactionResult is {
       send transactionResult to outlet POSContext.TransactionResultStreamOut
@@ -167,7 +167,8 @@ context POSContext as router is {
       |The model's side of the InventoryService conversation.
     }
   }
-  adaptor FromPaymentGateway from context PaymentGateway as flow is { 
+  adaptor FromPaymentGateway from context PaymentGateway as merge is { 
+    inlet TransactionAnswers is event Transaction.PaymentProcessed
     inlet FromPaymentGatewayIn is type PaymentGateway.PaymentGatewayEvent
     outlet FromPaymentGatewayToPOSContext is command Transaction.ProcessPayment
     handler FromPaymentGatewayHandler is {
@@ -177,6 +178,9 @@ context POSContext as router is {
       }
       on paymentDeclined: event PaymentGateway.PaymentDeclined is {
         do "a declined tender leaves the sale open for another; the cashier decides what happens next"
+      }
+      on paymentProcessed: event Transaction.PaymentProcessed is {
+        log paymentProcessed
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentGateway"
@@ -224,7 +228,8 @@ context POSContext as router is {
       |The model's side of the PaymentGateway conversation.
     }
   }
-  adaptor FromPricingService from context PricingService as flow is { 
+  adaptor FromPricingService from context PricingService as merge is { 
+    inlet TransactionAnswers is event Transaction.DiscountApplied
     inlet FromPricingServiceIn is type PricingService.PricingServiceEvent
     outlet FromPricingServiceToPOSContext is command Transaction.ApplyDiscount
     handler FromPricingServiceHandler is {
@@ -234,6 +239,9 @@ context POSContext as router is {
       on promotionApplied: event PricingService.PromotionApplied is {
         let item0: type Transaction.ApplyDiscount = prompt("translate the promotionApplied event into a ApplyDiscount, a promotion the pricing service grants must appear as a discount on the sale or the totals disagree")
         send item0 to outlet POSContext.FromPricingService.FromPricingServiceToPOSContext
+      }
+      on discountApplied: event Transaction.DiscountApplied is {
+        log discountApplied
       }
       on other is {
         error "Unexpected message for adaptor FromPricingService"
@@ -942,7 +950,11 @@ context POSContext as router is {
       |persistence.
     }
   }
+  connector 'FromPaymentGateway Transaction Answers' is from outlet POSContext.TransactionEventSplit.TransactionEventSplitToFromPaymentGateway to inlet POSContext.FromPaymentGateway.TransactionAnswers
+  connector 'FromPricingService Transaction Answers' is from outlet POSContext.TransactionEventSplit.TransactionEventSplitToFromPricingService to inlet POSContext.FromPricingService.TransactionAnswers
   streamlet TransactionEventSplit as split is {
+    outlet TransactionEventSplitToFromPaymentGateway is event Transaction.PaymentProcessed
+    outlet TransactionEventSplitToFromPricingService is event Transaction.DiscountApplied
     outlet TransactionEventSplitToToReceiptService is type TransactionEvent
     outlet TransactionEventSplitToToPaymentGateway is type TransactionEvent
     outlet TransactionEventSplitToInventoryAdapter is type TransactionEvent
@@ -959,9 +971,11 @@ context POSContext as router is {
         send lineItemVoided to outlet TransactionEventSplitToSalesAnalytics
       }
       on discountApplied: event Transaction.DiscountApplied is {
+        send discountApplied to outlet TransactionEventSplitToFromPricingService
         send discountApplied to outlet TransactionEventSplitToSalesAnalytics
       }
       on paymentProcessed: event Transaction.PaymentProcessed is {
+        send paymentProcessed to outlet TransactionEventSplitToFromPaymentGateway
         send paymentProcessed to outlet TransactionEventSplitToSalesAnalytics
         send paymentProcessed to outlet TransactionEventSplitToToPaymentGateway
       }

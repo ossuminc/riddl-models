@@ -1,5 +1,5 @@
 // Point of Sale - Transaction Entity
-entity Transaction as router is {
+event-sourced entity Transaction as router is {
   type TransactionCommand is one of {
     Transaction.AddLineItem or Transaction.VoidLineItem or Transaction.ApplyDiscount or Transaction.ProcessPayment or Transaction.CompleteTransaction or Transaction.VoidTransaction or Transaction.SuspendTransaction or Transaction.ResumeTransaction
   } with {
@@ -58,7 +58,7 @@ entity Transaction as router is {
     }
   }
   // Commands
-  command AddLineItem is {
+  command AddLineItem yields event LineItemAdded is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -107,7 +107,7 @@ entity Transaction as router is {
       |Adds a scanned item to the transaction.
     }
   }
-  command VoidLineItem is {
+  command VoidLineItem yields event LineItemVoided is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -132,7 +132,7 @@ entity Transaction as router is {
       |Removes an item from the transaction.
     }
   }
-  command ApplyDiscount is {
+  command ApplyDiscount yields event DiscountApplied is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -157,7 +157,7 @@ entity Transaction as router is {
       |Applies a discount to item or transaction.
     }
   }
-  command ProcessPayment is {
+  command ProcessPayment yields event PaymentProcessed is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -176,7 +176,7 @@ entity Transaction as router is {
       |Processes a payment for the transaction.
     }
   }
-  command CompleteTransaction is {
+  command CompleteTransaction yields event TransactionCompleted is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -189,7 +189,7 @@ entity Transaction as router is {
       |Finalizes the transaction after full payment.
     }
   }
-  command VoidTransaction is {
+  command VoidTransaction yields event TransactionVoided is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -214,7 +214,7 @@ entity Transaction as router is {
       |Cancels the entire transaction.
     }
   }
-  command SuspendTransaction is {
+  command SuspendTransaction yields event TransactionSuspended is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -227,7 +227,7 @@ entity Transaction as router is {
       |Puts transaction on hold for later.
     }
   }
-  command ResumeTransaction is {
+  command ResumeTransaction yields event TransactionResumed is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -701,16 +701,46 @@ entity Transaction as router is {
         reply transactionResult
       }
       on completeTransaction: command CompleteTransaction is {
-        morph entity POSContext.Transaction to state POSContext.Transaction.CompletedState with record Transaction.CompletedTransactionData(transactionId = completeTransaction.transactionId, terminalId = ActiveTransactionData.terminalId, cashierId = ActiveTransactionData.cashierId, lineItems = ActiveTransactionData.lineItems, payments = ActiveTransactionData.payments, totals = ActiveTransactionData.totals, completedAt = system.now)
-        tell event TransactionCompleted(transactionId = completeTransaction.transactionId, totals = prompt("the totals of this transaction completed"), completedAt = system.now) to entity POSContext.Transaction
+        yield event TransactionCompleted(transactionId = completeTransaction.transactionId, totals = ActiveTransactionData.totals, completedAt = system.now)
       }
       on voidTransaction: command VoidTransaction is {
-        morph entity POSContext.Transaction to state POSContext.Transaction.VoidedState with record Transaction.VoidedTransactionData(transactionId = voidTransaction.transactionId, reason = voidTransaction.reason, voidedAt = system.now)
-        tell event TransactionVoided(transactionId = voidTransaction.transactionId, reason = voidTransaction.reason, voidedAt = system.now) to entity POSContext.Transaction
+        yield event TransactionVoided(transactionId = voidTransaction.transactionId, reason = voidTransaction.reason, voidedAt = system.now)
       }
       on suspendTransaction: command SuspendTransaction is {
-        morph entity POSContext.Transaction to state POSContext.Transaction.SuspendedState with record Transaction.SuspendedTransactionData(transactionId = suspendTransaction.transactionId, lineItems = ActiveTransactionData.lineItems, totals = ActiveTransactionData.totals, suspendedAt = system.now, cashierId = ActiveTransactionData.cashierId, discounts = ActiveTransactionData.discounts, payments = ActiveTransactionData.payments, startedAt = ActiveTransactionData.startedAt)
-        tell event TransactionSuspended(transactionId = suspendTransaction.transactionId, suspendedAt = system.now) to entity POSContext.Transaction
+        yield event TransactionSuspended(transactionId = suspendTransaction.transactionId, suspendedAt = system.now)
+      }
+      on transactionCompleted: event TransactionCompleted is {
+        morph entity POSContext.Transaction to state POSContext.Transaction.CompletedState with record Transaction.CompletedTransactionData(transactionId = transactionCompleted.transactionId, terminalId = ActiveTransactionData.terminalId, cashierId = ActiveTransactionData.cashierId, lineItems = ActiveTransactionData.lineItems, payments = ActiveTransactionData.payments, totals = ActiveTransactionData.totals, completedAt = transactionCompleted.completedAt)
+      }
+      on transactionVoided: event TransactionVoided is {
+        morph entity POSContext.Transaction to state POSContext.Transaction.VoidedState with record Transaction.VoidedTransactionData(transactionId = transactionVoided.transactionId, reason = transactionVoided.reason, voidedAt = transactionVoided.voidedAt)
+      }
+      on transactionSuspended: event TransactionSuspended is {
+        morph entity POSContext.Transaction to state POSContext.Transaction.SuspendedState with record Transaction.SuspendedTransactionData(transactionId = transactionSuspended.transactionId, lineItems = ActiveTransactionData.lineItems, totals = ActiveTransactionData.totals, suspendedAt = transactionSuspended.suspendedAt, cashierId = ActiveTransactionData.cashierId, discounts = ActiveTransactionData.discounts, payments = ActiveTransactionData.payments, startedAt = ActiveTransactionData.startedAt)
+      }
+      on applyDiscount: command ApplyDiscount is {
+        yield event DiscountApplied(transactionId = applyDiscount.transactionId, discount = applyDiscount.discount, targetLineNumber = applyDiscount.targetLineNumber, newTotal = record Money(amount = ActiveTransactionData.totals.grandTotal.amount - applyDiscount.discount.discountAmount.amount, currency = ActiveTransactionData.totals.grandTotal.currency), appliedAt = system.now)
+      }
+      on discountApplied: event DiscountApplied is {
+        append discountApplied.discount to field Transaction.ActiveState.discounts
+      }
+      on addLineItem: command AddLineItem is {
+        yield event LineItemAdded(transactionId = addLineItem.transactionId, lineItem = record LineItem(lineNumber = count of ActiveTransactionData.lineItems + 1, productId = addLineItem.productId, sku = addLineItem.sku, description = addLineItem.description, quantity = addLineItem.quantity, unitPrice = addLineItem.unitPrice, lineDiscount = empty, lineTotal = record Money(amount = addLineItem.unitPrice.amount * addLineItem.quantity, currency = addLineItem.unitPrice.currency), scannedAt = system.now), newTotal = record Money(amount = ActiveTransactionData.totals.grandTotal.amount + addLineItem.unitPrice.amount * addLineItem.quantity, currency = ActiveTransactionData.totals.grandTotal.currency), addedAt = system.now)
+      }
+      on lineItemAdded: event LineItemAdded is {
+        append lineItemAdded.lineItem to field Transaction.ActiveState.lineItems
+      }
+      on processPayment: command ProcessPayment is {
+        yield event PaymentProcessed(transactionId = processPayment.transactionId, tender = processPayment.tender, remainingBalance = record Money(amount = ActiveTransactionData.totals.grandTotal.amount - ActiveTransactionData.totals.amountPaid.amount - processPayment.tender.tenderAmount.amount, currency = ActiveTransactionData.totals.grandTotal.currency), processedAt = system.now)
+      }
+      on paymentProcessed: event PaymentProcessed is {
+        append paymentProcessed.tender to field Transaction.ActiveState.payments
+      }
+      on voidLineItem: command VoidLineItem is {
+        yield event LineItemVoided(transactionId = voidLineItem.transactionId, lineNumber = voidLineItem.lineNumber, reason = voidLineItem.reason, newTotal = record Money(amount = sum of (removing from ActiveTransactionData.lineItems where lineNumber == voidLineItem.lineNumber) as line by line.unitPrice.amount * line.quantity, currency = ActiveTransactionData.totals.grandTotal.currency), voidedAt = system.now)
+      }
+      on lineItemVoided: event LineItemVoided is {
+        remove from field Transaction.ActiveState.lineItems where lineNumber == lineItemVoided.lineNumber
       }
     } with {
       briefly "ActiveState init handler"
@@ -739,8 +769,10 @@ entity Transaction as router is {
   state SuspendedState of record Transaction.SuspendedTransactionData is {
     initial handler SuspendedStateHandler is {
       on resumeTransaction: command ResumeTransaction is {
-        morph entity POSContext.Transaction to state POSContext.Transaction.ActiveState with record Transaction.ActiveTransactionData(transactionId = resumeTransaction.transactionId, terminalId = resumeTransaction.terminalId, cashierId = SuspendedTransactionData.cashierId, lineItems = SuspendedTransactionData.lineItems, discounts = SuspendedTransactionData.discounts, payments = SuspendedTransactionData.payments, totals = SuspendedTransactionData.totals, startedAt = SuspendedTransactionData.startedAt)
-        tell event TransactionResumed(transactionId = resumeTransaction.transactionId, terminalId = resumeTransaction.terminalId, resumedAt = system.now) to entity POSContext.Transaction
+        yield event TransactionResumed(transactionId = resumeTransaction.transactionId, terminalId = resumeTransaction.terminalId, resumedAt = system.now)
+      }
+      on transactionResumed: event TransactionResumed is {
+        morph entity POSContext.Transaction to state POSContext.Transaction.ActiveState with record Transaction.ActiveTransactionData(transactionId = transactionResumed.transactionId, terminalId = transactionResumed.terminalId, cashierId = SuspendedTransactionData.cashierId, lineItems = SuspendedTransactionData.lineItems, discounts = SuspendedTransactionData.discounts, payments = SuspendedTransactionData.payments, totals = SuspendedTransactionData.totals, startedAt = SuspendedTransactionData.startedAt)
       }
     } with {
       briefly "While SuspendedState"
@@ -756,48 +788,9 @@ entity Transaction as router is {
   }
   // Handler
   handler TransactionHandler is {
-    on init(terminalId: type TerminalId, cashierId: type CashierId) is {
-      morph entity POSContext.Transaction to state POSContext.Transaction.ActiveState with record Transaction.ActiveTransactionData(transactionId = self.id, terminalId = terminalId, cashierId = cashierId, lineItems = prompt("the line items of this active transaction data"), discounts = prompt("the discounts of this active transaction data"), payments = prompt("the payments of this active transaction data"), totals = prompt("the totals of this active transaction data"), startedAt = prompt("the started at of this active transaction data"))
-      tell event TransactionStarted(transactionId = self.id, terminalId = terminalId, cashierId = cashierId, startedAt = prompt("the started at of this transaction started")) to entity POSContext.Transaction
-    }
-    on addLineItem: command AddLineItem is {
-      tell event LineItemAdded(transactionId = addLineItem.transactionId, lineItem = prompt("the line item of this line item added"), newTotal = prompt("the new total of this line item added"), addedAt = system.now) to entity POSContext.Transaction
-    }
-    on voidLineItem: command VoidLineItem is {
-      tell event LineItemVoided(transactionId = voidLineItem.transactionId, lineNumber = voidLineItem.lineNumber, reason = voidLineItem.reason, newTotal = prompt("the new total of this line item voided"), voidedAt = system.now) to entity POSContext.Transaction
-    }
-    on applyDiscount: command ApplyDiscount is {
-      tell event DiscountApplied(transactionId = applyDiscount.transactionId, discount = applyDiscount.discount, targetLineNumber = applyDiscount.targetLineNumber, newTotal = prompt("the new total of this discount applied"), appliedAt = system.now) to entity POSContext.Transaction
-    }
-    on processPayment: command ProcessPayment is {
-      tell event PaymentProcessed(transactionId = processPayment.transactionId, tender = processPayment.tender, remainingBalance = prompt("the remaining balance of this payment processed"), processedAt = system.now) to entity POSContext.Transaction
-    }
-    on discountApplied: event DiscountApplied is {
-      do "apply DiscountApplied to the transaction so it can be persisted and replayed"
-    }
-    on lineItemAdded: event LineItemAdded is {
-      do "apply LineItemAdded to the transaction so it can be persisted and replayed"
-    }
-    on lineItemVoided: event LineItemVoided is {
-      do "apply LineItemVoided to the transaction so it can be persisted and replayed"
-    }
-    on paymentProcessed: event PaymentProcessed is {
-      do "apply PaymentProcessed to the transaction so it can be persisted and replayed"
-    }
-    on transactionCompleted: event TransactionCompleted is {
-      do "apply TransactionCompleted to the transaction so it can be persisted and replayed"
-    }
-    on transactionResumed: event TransactionResumed is {
-      do "apply TransactionResumed to the transaction so it can be persisted and replayed"
-    }
-    on transactionStarted: event TransactionStarted is {
-      do "apply TransactionStarted to the transaction so it can be persisted and replayed"
-    }
-    on transactionSuspended: event TransactionSuspended is {
-      do "apply TransactionSuspended to the transaction so it can be persisted and replayed"
-    }
-    on transactionVoided: event TransactionVoided is {
-      do "apply TransactionVoided to the transaction so it can be persisted and replayed"
+    on init(terminalId: type TerminalId, cashierId: type CashierId, startedAt: TimeStamp) is {
+      morph entity POSContext.Transaction to state POSContext.Transaction.ActiveState with record Transaction.ActiveTransactionData(transactionId = self.id, terminalId = terminalId, cashierId = cashierId, lineItems = prompt("the line items of this active transaction data"), discounts = prompt("the discounts of this active transaction data"), payments = prompt("the payments of this active transaction data"), totals = prompt("the totals of this active transaction data"), startedAt = startedAt)
+      send event TransactionStarted(transactionId = self.id, terminalId = terminalId, cashierId = cashierId, startedAt = startedAt) to outlet POSContext.Transaction.TransactionEvents2
     }
   } with {
     briefly "Processes transaction commands"

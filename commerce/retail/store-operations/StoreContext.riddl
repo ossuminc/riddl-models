@@ -138,32 +138,32 @@ context StoreContext as router is {
       forward getStore to outlet StoreContext.StoreQueriesOut
     }
     on openStore: command StoreContext.OpenStore is {
-      let newStore = create entity StoreContext.Store(managerId = openStore.managerId)
+      let newStore = create entity StoreContext.Store(managerId = openStore.managerId, openedAt = system.now)
       log newStore
     }
     on closeStore: command Store.CloseStore is {
-      send closeStore to outlet StoreContext.StoreCommandStreamOut
+      forward closeStore to outlet StoreContext.StoreCommandStreamOut
     }
     on startShift: command Store.StartShift is {
-      send startShift to outlet StoreContext.StoreCommandStreamOut
+      forward startShift to outlet StoreContext.StoreCommandStreamOut
     }
     on endShift: command Store.EndShift is {
-      send endShift to outlet StoreContext.StoreCommandStreamOut
+      forward endShift to outlet StoreContext.StoreCommandStreamOut
     }
     on openRegister: command Store.OpenRegister is {
-      send openRegister to outlet StoreContext.StoreCommandStreamOut
+      forward openRegister to outlet StoreContext.StoreCommandStreamOut
     }
     on closeRegister: command Store.CloseRegister is {
-      send closeRegister to outlet StoreContext.StoreCommandStreamOut
+      forward closeRegister to outlet StoreContext.StoreCommandStreamOut
     }
     on recordIncident: command Store.RecordIncident is {
-      send recordIncident to outlet StoreContext.StoreCommandStreamOut
+      forward recordIncident to outlet StoreContext.StoreCommandStreamOut
     }
     on assignTask: command Store.AssignTask is {
-      send assignTask to outlet StoreContext.StoreCommandStreamOut
+      forward assignTask to outlet StoreContext.StoreCommandStreamOut
     }
     on completeTask: command Store.CompleteTask is {
-      send completeTask to outlet StoreContext.StoreCommandStreamOut
+      forward completeTask to outlet StoreContext.StoreCommandStreamOut
     }
     on storeResult: result Store.StoreResult is {
       send storeResult to outlet StoreContext.StoreResultStreamOut
@@ -181,7 +181,8 @@ context StoreContext as router is {
   }
   connector 'StoreCommand Stream Intake' is from outlet StoreContext.StoreCommandStreamOut to inlet StoreContext.Store.StoreCommands
   connector 'StoreResult Stream Egress' is from outlet StoreContext.Store.StoreReplies to inlet StoreContext.StoreResultStreamIn
-  adaptor FromFacilitiesService from context FacilitiesService as flow is { 
+  adaptor FromFacilitiesService from context FacilitiesService as merge is { 
+    inlet StoreAnswers is type StoreEvent
     inlet FromFacilitiesServiceIn is type FacilitiesService.FacilitiesServiceEvent
     outlet FromFacilitiesServiceToStoreContext is type StoreContext.FromFacilitiesServiceCommand
     handler FromFacilitiesServiceHandler is {
@@ -192,6 +193,12 @@ context StoreContext as router is {
       on maintenanceRequired: event FacilitiesService.MaintenanceRequired is {
         let item0: type Store.AssignTask = prompt("translate the maintenanceRequired event into a AssignTask, maintenance the facility flags is work someone in the store must be given")
         send item0 to outlet StoreContext.FromFacilitiesService.FromFacilitiesServiceToStoreContext
+      }
+      on taskCompleted: event Store.TaskCompleted is {
+        log taskCompleted
+      }
+      on taskAssigned: event Store.TaskAssigned is {
+        log taskAssigned
       }
       on other is {
         error "Unexpected message for adaptor FromFacilitiesService"
@@ -208,7 +215,8 @@ context StoreContext as router is {
       |The model's side of the FacilitiesService conversation.
     }
   }
-  adaptor FromHRService from context HRService as flow is { 
+  adaptor FromHRService from context HRService as merge is { 
+    inlet StoreAnswers is event Store.ShiftEnded
     inlet FromHRServiceIn is type HRService.HRServiceEvent
     outlet FromHRServiceToStoreContext is type StoreContext.FromHRServiceCommand
     handler FromHRServiceHandler is {
@@ -221,6 +229,9 @@ context StoreContext as router is {
       }
       on shiftCancelled: event HRService.ShiftCancelled is {
         send command StoreContext.StoreRepository.CancelScheduledShift(shiftId = shiftCancelled.shiftId) to outlet StoreContext.FromHRService.FromHRServiceToStoreContext
+      }
+      on shiftEnded: event Store.ShiftEnded is {
+        log shiftEnded
       }
       on other is {
         error "Unexpected message for adaptor FromHRService"
@@ -1051,7 +1062,11 @@ context StoreContext as router is {
       |persistence.
     }
   }
+  connector 'FromFacilitiesService Store Answers' is from outlet StoreContext.StoreEventSplit.StoreEventSplitToFromFacilitiesService to inlet StoreContext.FromFacilitiesService.StoreAnswers
+  connector 'FromHRService Store Answers' is from outlet StoreContext.StoreEventSplit.StoreEventSplitToFromHRService to inlet StoreContext.FromHRService.StoreAnswers
   streamlet StoreEventSplit as split is {
+    outlet StoreEventSplitToFromFacilitiesService is type StoreEvent
+    outlet StoreEventSplitToFromHRService is event Store.ShiftEnded
     outlet StoreEventSplitToToReportingService is type StoreEvent
     outlet StoreEventSplitToSecurityAdapter is type StoreEvent
     inlet StoreEventSplitIn is type StoreEvent
@@ -1070,6 +1085,7 @@ context StoreContext as router is {
         send shiftStarted to outlet StoreEventSplitToOperationsAnalytics
       }
       on shiftEnded: event Store.ShiftEnded is {
+        send shiftEnded to outlet StoreEventSplitToFromHRService
         send shiftEnded to outlet StoreEventSplitToOperationsAnalytics
       }
       on registerOpened: event Store.RegisterOpened is {
@@ -1083,9 +1099,11 @@ context StoreContext as router is {
         send incidentRecorded to outlet StoreEventSplitToSecurityAdapter
       }
       on taskAssigned: event Store.TaskAssigned is {
+        send taskAssigned to outlet StoreEventSplitToFromFacilitiesService
         send taskAssigned to outlet StoreEventSplitToOperationsAnalytics
       }
       on taskCompleted: event Store.TaskCompleted is {
+        send taskCompleted to outlet StoreEventSplitToFromFacilitiesService
         send taskCompleted to outlet StoreEventSplitToOperationsAnalytics
       }
       on other is {

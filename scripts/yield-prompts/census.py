@@ -29,9 +29,17 @@ Usage:  ./scripts/yield-prompts/census.py [--sweep FILE.jsonl] [--apply] [model 
            the dump) is replaced by the fix. A site whose text there is not
            exactly `prompt("...")` is refused and reported, never guessed at.
            STATE and OTHER are never touched: they need a reading.
+  --own    also rewrite OWN: the yield sits in a state whose OWN record
+           declares the field by name and type, so the value is that
+           state's: <Record>.<field> (BACKLOG #42, once each command lives
+           in the states that accept it). A record of another state is
+           still STATE, untouched. Also one level deep, for the message and
+           the own record: a field of it whose type declares the argument
+           by name and type gives <binding>.<x>.<arg> / <Record>.<y>.<arg>.
 Writes TSV to stdout; a summary to stderr.
 """
 import json
+import re
 import os
 import subprocess
 import sys
@@ -89,6 +97,9 @@ def main(argv):
     dates = "--dates" in argv
     if dates:
         argv.remove("--dates")
+    own = "--own" in argv
+    if own:
+        argv.remove("--own")
     adv = advisories(argv)
     edits = defaultdict(list)   # (model, file) -> [(start, end, fix)]
     by_model = defaultdict(list)
@@ -123,12 +134,44 @@ def main(argv):
             mfields = fields.get(msg, {})
             ent = next((by_path[x] for x in reversed(clause.get("ancestors", []))
                         if by_path.get(x, {}).get("kind") == "entity"), None)
-            state_hit = ""
+            state_hit = own_hit = ""
+            rm = None
+            st = next((by_path[x] for x in reversed(clause.get("ancestors", []))
+                       if by_path.get(x, {}).get("kind") == "state"), None)
+            if st and ent:
+                src = (ROOT / model / st["file"]).read_text()
+                head = src[st["span"]["start"]["offset"]:st["span"]["start"]["offset"] + 300]
+                rm = re.search(r"of record ([\w.]+)", head)
+                if rm:
+                    rid = rm.group(1).split(".")[-1]
+                    for r in (n for n in nodes if n["kind"] == "record" and n["parent"] == ent["path"]
+                              and n["id"] == rid):
+                        if fields[r["path"]].get(arg) == ftype:
+                            own_hit = f"{rid}.{arg}"
             if ent:
                 for r in (n for n in nodes if n["kind"] == "record" and n["parent"] == ent["path"]):
                     if fields[r["path"]].get(arg) == ftype:
                         state_hit = r["id"]
                         break
+            tpaths = defaultdict(list)
+            for n in nodes:
+                if n["kind"] in ("type", "record"):
+                    tpaths[n["id"]].append(n["path"])
+
+            def nested(fmap):
+                hits = []
+                for x, xt in fmap.items():
+                    for tp in tpaths.get(xt.split(".")[-1], []):
+                        if fields.get(tp, {}).get(arg) == ftype:
+                            hits.append(x)
+                return hits[0] if len(set(hits)) == 1 else ""
+            if not own_hit and st and ent and rm:
+                rp = next((n["path"] for n in nodes if n["kind"] == "record" and n["parent"] == ent["path"]
+                           and n["id"] == rid), None)
+                y = nested(fields.get(rp, {})) if rp else ""
+                if y:
+                    own_hit = f"{rid}.{y}.{arg}"
+            nmsg = nested(mfields) if binding and mfields.get(arg) != ftype else ""
             occurrence = arg.endswith("At") or arg in OCCURRENCE_DATES
             in_command = clause.get("id", "").startswith("command ")
             if ftype == "TimeStamp" or (dates and in_command and occurrence
@@ -136,12 +179,16 @@ def main(argv):
                 c, fix = "NOW", "system.now"
             elif binding and mfields.get(arg) == ftype:
                 c, fix = "MSG", f"{binding}.{arg}"
+            elif nmsg:
+                c, fix = "MSG", f"{binding}.{nmsg}.{arg}"
+            elif own_hit:
+                c, fix = "OWN", own_hit
             elif state_hit:
                 c, fix = "STATE", state_hit
             else:
                 c, fix = "OTHER", ""
             cls[c] += 1
-            if c in ("NOW", "MSG"):
+            if c in ("NOW", "MSG") or (own and c == "OWN"):
                 sp = p[0]["span"]
                 edits[(model, p[0]["file"])].append(
                     (sp["start"]["offset"], sp["end"]["offset"], fix))

@@ -1,5 +1,5 @@
 // Store Operations - Store Entity
-entity Store as router is {
+event-sourced entity Store as router is {
   type StoreCommand is one of {
     Store.CloseStore or Store.StartShift or Store.EndShift or Store.OpenRegister or Store.CloseRegister or Store.RecordIncident or Store.AssignTask or Store.CompleteTask
   } with {
@@ -58,7 +58,7 @@ entity Store as router is {
     }
   }
   // Commands
-  command CloseStore is {
+  command CloseStore yields event StoreClosed is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -83,7 +83,7 @@ entity Store as router is {
       |Records store closing for the day.
     }
   }
-  command StartShift is {
+  command StartShift yields event ShiftStarted is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -102,7 +102,7 @@ entity Store as router is {
       |Records an employee starting their shift.
     }
   }
-  command EndShift is {
+  command EndShift yields event ShiftEnded is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -127,7 +127,7 @@ entity Store as router is {
       |Records an employee ending their shift.
     }
   }
-  command OpenRegister is {
+  command OpenRegister yields event RegisterOpened is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -158,7 +158,7 @@ entity Store as router is {
       |Opens a register with starting cash.
     }
   }
-  command CloseRegister is {
+  command CloseRegister yields event RegisterClosed is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -177,13 +177,20 @@ entity Store as router is {
         |Counted cash amount.
       }
     }
+    drawer: CashDrawer with {
+      briefly "Drawer"
+      described as {
+        |The register's drawer as it reconciled it at close: opening, counted,
+        |expected and variance.
+      }
+    }
   } with {
     briefly "Close cash register"
     described as {
       |Closes register with cash count.
     }
   }
-  command RecordIncident is {
+  command RecordIncident yields event IncidentRecorded is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -202,7 +209,7 @@ entity Store as router is {
       |Logs an incident for the store.
     }
   }
-  command AssignTask is {
+  command AssignTask yields event TaskAssigned is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -221,7 +228,7 @@ entity Store as router is {
       |Creates and assigns a task to staff.
     }
   }
-  command CompleteTask is {
+  command CompleteTask yields event TaskCompleted is {
     storeId: StoreId with {
       briefly "Store ID"
       described as {
@@ -290,6 +297,9 @@ entity Store as router is {
       described as {
         |Closing time.
       }
+    }
+    actualClosingTime: TimeStamp with {
+      briefly "Actual closing time"
     }
   } with {
     briefly "Store was closed"
@@ -597,8 +607,52 @@ entity Store as router is {
         reply storeResult
       }
       on closeStore: command CloseStore is {
-        morph entity StoreContext.Store to state StoreContext.Store.ClosedState with record Store.ClosedStoreData(storeId = closeStore.storeId, name = OpenStoreData.name, lastClosedAt = closeStore.actualClosingTime, lastClosedBy = closeStore.managerId)
-        tell event StoreClosed(storeId = closeStore.storeId, managerId = closeStore.managerId, closedAt = system.now) to entity StoreContext.Store
+        yield event StoreClosed(storeId = closeStore.storeId, managerId = closeStore.managerId, closedAt = system.now, actualClosingTime = closeStore.actualClosingTime)
+      }
+      on storeClosed: event StoreClosed is {
+        morph entity StoreContext.Store to state StoreContext.Store.ClosedState with record Store.ClosedStoreData(storeId = storeClosed.storeId, name = OpenStoreData.name, lastClosedAt = storeClosed.actualClosingTime, lastClosedBy = storeClosed.managerId)
+      }
+      on recordIncident: command RecordIncident is {
+        yield event IncidentRecorded(storeId = recordIncident.storeId, incident = recordIncident.incident, recordedAt = system.now)
+      }
+      on incidentRecorded: event IncidentRecorded is {
+        append incidentRecorded.incident to field Store.OpenState.todaysIncidents
+      }
+      on closeRegister: command CloseRegister is {
+        yield event RegisterClosed(storeId = closeRegister.storeId, registerId = closeRegister.registerId, drawer = closeRegister.drawer, closedAt = system.now)
+      }
+      on registerClosed: event RegisterClosed is {
+        remove registerClosed.registerId from field Store.OpenState.openRegisters
+      }
+      on openRegister: command OpenRegister is {
+        yield event RegisterOpened(storeId = openRegister.storeId, registerId = openRegister.registerId, cashierId = openRegister.cashierId, openingBalance = openRegister.openingBalance, openedAt = system.now)
+      }
+      on registerOpened: event RegisterOpened is {
+        append registerOpened.registerId to field Store.OpenState.openRegisters
+      }
+      on startShift: command StartShift is {
+        yield event ShiftStarted(storeId = startShift.storeId, shift = startShift.shift, startedAt = system.now)
+      }
+      on shiftStarted: event ShiftStarted is {
+        append shiftStarted.shift to field Store.OpenState.activeShifts
+      }
+      on assignTask: command AssignTask is {
+        yield event TaskAssigned(storeId = assignTask.storeId, task = assignTask.task, assignedAt = system.now)
+      }
+      on taskAssigned: event TaskAssigned is {
+        append taskAssigned.task to field Store.OpenState.pendingTasks
+      }
+      on endShift: command EndShift is {
+        yield event ShiftEnded(storeId = endShift.storeId, shiftId = endShift.shiftId, endedAt = system.now)
+      }
+      on shiftEnded: event ShiftEnded is {
+        remove from field Store.OpenState.activeShifts where shiftId == shiftEnded.shiftId
+      }
+      on completeTask: command CompleteTask is {
+        yield event TaskCompleted(storeId = completeTask.storeId, taskId = completeTask.taskId, completedBy = completeTask.completedBy, completedAt = system.now)
+      }
+      on taskCompleted: event TaskCompleted is {
+        remove from field Store.OpenState.pendingTasks where taskId == taskCompleted.taskId
       }
     } with {
       briefly "OpenState init handler"
@@ -620,57 +674,9 @@ entity Store as router is {
   }
   // Handler
   handler StoreHandler is {
-    on init(managerId: type EmployeeId) is {
-      morph entity StoreContext.Store to state StoreContext.Store.OpenState with record Store.OpenStoreData(storeId = self.id, name = prompt("the name of this open store data"), status = prompt("the status of this open store data"), activeShifts = prompt("the active shifts of this open store data"), openRegisters = prompt("the open registers of this open store data"), pendingTasks = prompt("the pending tasks of this open store data"), todaysIncidents = prompt("the todays incidents of this open store data"), openedAt = prompt("the opened at of this open store data"), openedBy = prompt("the opened by of this open store data"))
-      tell event StoreOpened(storeId = self.id, managerId = managerId, openedAt = prompt("the opened at of this store opened")) to entity StoreContext.Store
-    }
-    on startShift: command StartShift is {
-      tell event ShiftStarted(storeId = startShift.storeId, shift = startShift.shift, startedAt = system.now) to entity StoreContext.Store
-    }
-    on endShift: command EndShift is {
-      tell event ShiftEnded(storeId = endShift.storeId, shiftId = endShift.shiftId, endedAt = system.now) to entity StoreContext.Store
-    }
-    on openRegister: command OpenRegister is {
-      tell event RegisterOpened(storeId = openRegister.storeId, registerId = openRegister.registerId, cashierId = openRegister.cashierId, openingBalance = openRegister.openingBalance, openedAt = system.now) to entity StoreContext.Store
-    }
-    on closeRegister: command CloseRegister is {
-      tell event RegisterClosed(storeId = closeRegister.storeId, registerId = closeRegister.registerId, drawer = prompt("the drawer of this register closed"), closedAt = system.now) to entity StoreContext.Store
-    }
-    on recordIncident: command RecordIncident is {
-      tell event IncidentRecorded(storeId = recordIncident.storeId, incident = recordIncident.incident, recordedAt = system.now) to entity StoreContext.Store
-    }
-    on assignTask: command AssignTask is {
-      tell event TaskAssigned(storeId = assignTask.storeId, task = assignTask.task, assignedAt = system.now) to entity StoreContext.Store
-    }
-    on completeTask: command CompleteTask is {
-      tell event TaskCompleted(storeId = completeTask.storeId, taskId = completeTask.taskId, completedBy = completeTask.completedBy, completedAt = system.now) to entity StoreContext.Store
-    }
-    on incidentRecorded: event IncidentRecorded is {
-      do "apply IncidentRecorded to the store so it can be persisted and replayed"
-    }
-    on registerClosed: event RegisterClosed is {
-      do "apply RegisterClosed to the store so it can be persisted and replayed"
-    }
-    on registerOpened: event RegisterOpened is {
-      do "apply RegisterOpened to the store so it can be persisted and replayed"
-    }
-    on shiftEnded: event ShiftEnded is {
-      do "apply ShiftEnded to the store so it can be persisted and replayed"
-    }
-    on shiftStarted: event ShiftStarted is {
-      do "apply ShiftStarted to the store so it can be persisted and replayed"
-    }
-    on storeClosed: event StoreClosed is {
-      do "apply StoreClosed to the store so it can be persisted and replayed"
-    }
-    on storeOpened: event StoreOpened is {
-      do "apply StoreOpened to the store so it can be persisted and replayed"
-    }
-    on taskAssigned: event TaskAssigned is {
-      do "apply TaskAssigned to the store so it can be persisted and replayed"
-    }
-    on taskCompleted: event TaskCompleted is {
-      do "apply TaskCompleted to the store so it can be persisted and replayed"
+    on init(managerId: type EmployeeId, openedAt: TimeStamp) is {
+      morph entity StoreContext.Store to state StoreContext.Store.OpenState with record Store.OpenStoreData(storeId = self.id, name = prompt("the name of this open store data"), status = StoreStatus.OpenStatus, activeShifts = prompt("the active shifts of this open store data"), openRegisters = prompt("the open registers of this open store data"), pendingTasks = prompt("the pending tasks of this open store data"), todaysIncidents = prompt("the todays incidents of this open store data"), openedAt = openedAt, openedBy = prompt("the opened by of this open store data"))
+      send event StoreOpened(storeId = self.id, managerId = managerId, openedAt = openedAt) to outlet StoreContext.Store.StoreEvents2
     }
   } with {
     briefly "Processes store commands"

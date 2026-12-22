@@ -1,5 +1,5 @@
 // Distribution - DistributionOrder Entity
-entity DistributionOrder as router is {
+event-sourced entity DistributionOrder as router is {
   type DistributionOrderCommand is one of {
     DistributionOrder.AllocateInventory or DistributionOrder.ConfirmOrder or DistributionOrder.ShipOrder or DistributionOrder.DeliverOrder or DistributionOrder.CancelOrder
   } with {
@@ -58,7 +58,7 @@ entity DistributionOrder as router is {
     }
   }
   // Commands
-  command AllocateInventory is {
+  command AllocateInventory yields event InventoryAllocated is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -77,7 +77,7 @@ entity DistributionOrder as router is {
       |Allocates stock from warehouses.
     }
   }
-  command ConfirmOrder is {
+  command ConfirmOrder yields event OrderConfirmed is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -96,7 +96,7 @@ entity DistributionOrder as router is {
       |Confirms order for fulfillment.
     }
   }
-  command ShipOrder is {
+  command ShipOrder yields event OrderShipped is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -115,7 +115,7 @@ entity DistributionOrder as router is {
       |Records order shipment.
     }
   }
-  command DeliverOrder is {
+  command DeliverOrder yields event OrderDelivered is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -140,7 +140,7 @@ entity DistributionOrder as router is {
       |Records order delivery.
     }
   }
-  command CancelOrder is {
+  command CancelOrder yields event OrderCancelled is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -421,6 +421,18 @@ entity DistributionOrder as router is {
         |Confirmation time.
       }
     }
+    allocations: AllocationResult* with {
+      briefly "allocations"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    fullyAllocated: Boolean? with {
+      briefly "fullyAllocated"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Confirmed order data"
     described as {
@@ -528,12 +540,16 @@ entity DistributionOrder as router is {
         reply distributionOrderResult
       }
       on confirmOrder: command ConfirmOrder is {
-        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.ConfirmedState with record DistributionOrder.ConfirmedOrderData(orderId = confirmOrder.orderId, customerId = PendingOrderData.customerId, lines = PendingOrderData.lines, shippingAddress = PendingOrderData.shippingAddress, totalAmount = PendingOrderData.totalAmount, confirmedAt = system.now)
-        tell event OrderConfirmed(orderId = confirmOrder.orderId, confirmedBy = confirmOrder.confirmedBy, confirmedAt = system.now) to entity DistributionContext.DistributionOrder
+        yield event OrderConfirmed(orderId = confirmOrder.orderId, confirmedBy = confirmOrder.confirmedBy, confirmedAt = system.now)
       }
       on cancelOrder: command CancelOrder is {
-        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.CancelledState with record DistributionOrder.CancelledOrderData(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now)
-        tell event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now) to entity DistributionContext.DistributionOrder
+        yield event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now)
+      }
+      on orderConfirmed: event OrderConfirmed is {
+        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.ConfirmedState with record DistributionOrder.ConfirmedOrderData(orderId = orderConfirmed.orderId, customerId = PendingOrderData.customerId, lines = PendingOrderData.lines, shippingAddress = PendingOrderData.shippingAddress, totalAmount = PendingOrderData.totalAmount, confirmedAt = orderConfirmed.confirmedAt, allocations = empty, fullyAllocated = empty)
+      }
+      on orderCancelled: event OrderCancelled is {
+        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.CancelledState with record DistributionOrder.CancelledOrderData(orderId = orderCancelled.orderId, reason = orderCancelled.reason, cancelledAt = orderCancelled.cancelledAt)
       }
     } with {
       briefly "PendingState init handler"
@@ -550,12 +566,23 @@ entity DistributionOrder as router is {
   state ConfirmedState of record DistributionOrder.ConfirmedOrderData is {
     initial handler ConfirmedStateHandler is {
       on shipOrder: command ShipOrder is {
-        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.ShippedState with record DistributionOrder.ShippedOrderData(orderId = shipOrder.orderId, shipment = shipOrder.shipment, customerId = ConfirmedOrderData.customerId, totalAmount = ConfirmedOrderData.totalAmount, shippedAt = system.now)
-        tell event OrderShipped(orderId = shipOrder.orderId, shipment = shipOrder.shipment, shippedAt = system.now) to entity DistributionContext.DistributionOrder
+        yield event OrderShipped(orderId = shipOrder.orderId, shipment = shipOrder.shipment, shippedAt = system.now)
       }
       on cancelOrder: command CancelOrder is {
-        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.CancelledState with record DistributionOrder.CancelledOrderData(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now)
-        tell event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now) to entity DistributionContext.DistributionOrder
+        yield event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now)
+      }
+      on orderCancelled: event OrderCancelled is {
+        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.CancelledState with record DistributionOrder.CancelledOrderData(orderId = orderCancelled.orderId, reason = orderCancelled.reason, cancelledAt = orderCancelled.cancelledAt)
+      }
+      on orderShipped: event OrderShipped is {
+        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.ShippedState with record DistributionOrder.ShippedOrderData(orderId = orderShipped.orderId, shipment = orderShipped.shipment, customerId = ConfirmedOrderData.customerId, totalAmount = ConfirmedOrderData.totalAmount, shippedAt = orderShipped.shippedAt)
+      }
+      on allocateInventory: command AllocateInventory is {
+        yield event InventoryAllocated(orderId = allocateInventory.orderId, allocations = allocateInventory.allocations, fullyAllocated = all of allocateInventory.allocations as allocation where allocation.available, allocatedAt = system.now)
+      }
+      on inventoryAllocated: event InventoryAllocated is {
+        set field DistributionOrder.ConfirmedState.allocations to inventoryAllocated.allocations
+        set field DistributionOrder.ConfirmedState.fullyAllocated to inventoryAllocated.fullyAllocated
       }
     } with {
       briefly "While ConfirmedState"
@@ -572,8 +599,10 @@ entity DistributionOrder as router is {
   state ShippedState of record DistributionOrder.ShippedOrderData is {
     initial handler ShippedStateHandler is {
       on deliverOrder: command DeliverOrder is {
-        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.DeliveredState with record DistributionOrder.DeliveredOrderData(orderId = deliverOrder.orderId, deliveredAt = deliverOrder.deliveredAt, customerId = ShippedOrderData.customerId, totalAmount = ShippedOrderData.totalAmount)
-        tell event OrderDelivered(orderId = deliverOrder.orderId, deliveredAt = deliverOrder.deliveredAt, receivedBy = deliverOrder.receivedBy) to entity DistributionContext.DistributionOrder
+        yield event OrderDelivered(orderId = deliverOrder.orderId, deliveredAt = deliverOrder.deliveredAt, receivedBy = deliverOrder.receivedBy)
+      }
+      on orderDelivered: event OrderDelivered is {
+        morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.DeliveredState with record DistributionOrder.DeliveredOrderData(orderId = orderDelivered.orderId, deliveredAt = orderDelivered.deliveredAt, customerId = ShippedOrderData.customerId, totalAmount = ShippedOrderData.totalAmount)
       }
     } with {
       briefly "While ShippedState"
@@ -601,30 +630,9 @@ entity DistributionOrder as router is {
   }
   // Handler
   handler OrderHandler is {
-    on init(customerId: type CustomerId, lines: type OrderLine+, shippingAddress: type ShippingAddress, pricingTier: type PricingTier) is {
-      morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.PendingState with record DistributionOrder.PendingOrderData(orderId = self.id, customerId = customerId, lines = lines, shippingAddress = shippingAddress, pricingTier = pricingTier, totalAmount = prompt("the total amount of this pending order data"), createdAt = prompt("the created at of this pending order data"))
-      tell event OrderCreated(orderId = self.id, customerId = customerId, lineCount = prompt("the line count of this order created"), totalAmount = prompt("the total amount of this order created"), createdAt = prompt("the created at of this order created")) to entity DistributionContext.DistributionOrder
-    }
-    on allocateInventory: command AllocateInventory is {
-      tell event InventoryAllocated(orderId = allocateInventory.orderId, allocations = allocateInventory.allocations, fullyAllocated = prompt("the fully allocated of this inventory allocated"), allocatedAt = system.now) to entity DistributionContext.DistributionOrder
-    }
-    on inventoryAllocated: event InventoryAllocated is {
-      do "apply InventoryAllocated to the distributionOrder so it can be persisted and replayed"
-    }
-    on orderCancelled: event OrderCancelled is {
-      do "apply OrderCancelled to the distributionOrder so it can be persisted and replayed"
-    }
-    on orderConfirmed: event OrderConfirmed is {
-      do "apply OrderConfirmed to the distributionOrder so it can be persisted and replayed"
-    }
-    on orderCreated: event OrderCreated is {
-      do "apply OrderCreated to the distributionOrder so it can be persisted and replayed"
-    }
-    on orderDelivered: event OrderDelivered is {
-      do "apply OrderDelivered to the distributionOrder so it can be persisted and replayed"
-    }
-    on orderShipped: event OrderShipped is {
-      do "apply OrderShipped to the distributionOrder so it can be persisted and replayed"
+    on init(customerId: type CustomerId, lines: type OrderLine+, shippingAddress: type ShippingAddress, pricingTier: type PricingTier, createdAt: TimeStamp) is {
+      morph entity DistributionContext.DistributionOrder to state DistributionContext.DistributionOrder.PendingState with record DistributionOrder.PendingOrderData(orderId = self.id, customerId = customerId, lines = lines, shippingAddress = shippingAddress, pricingTier = pricingTier, totalAmount = prompt("the total amount of this pending order data"), createdAt = createdAt)
+      send event OrderCreated(orderId = self.id, customerId = customerId, lineCount = prompt("the line count of this order created"), totalAmount = prompt("the total amount of this order created"), createdAt = createdAt) to outlet DistributionContext.DistributionOrder.DistributionOrderEvents2
     }
   } with {
     briefly "Processes order commands"

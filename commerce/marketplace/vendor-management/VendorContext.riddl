@@ -137,35 +137,35 @@ context VendorContext as router is {
       forward getVendor to outlet VendorContext.VendorQueriesOut
     }
     on submitApplication: command VendorContext.SubmitApplication is {
-      let newVendor = create entity VendorContext.Vendor(businessName = submitApplication.businessName, storeName = submitApplication.storeName, taxId = submitApplication.taxId, email = submitApplication.email, phone = submitApplication.phone, businessAddress = submitApplication.businessAddress, category = submitApplication.category)
+      let newVendor = create entity VendorContext.Vendor(businessName = submitApplication.businessName, storeName = submitApplication.storeName, taxId = submitApplication.taxId, email = submitApplication.email, phone = submitApplication.phone, businessAddress = submitApplication.businessAddress, category = submitApplication.category, submittedAt = system.now)
       log newVendor
     }
     on recordSaleFulfilled: command Vendor.RecordSaleFulfilled is {
-      send recordSaleFulfilled to outlet VendorContext.VendorCommandStreamOut
+      forward recordSaleFulfilled to outlet VendorContext.VendorCommandStreamOut
     }
     on approveVendor: command Vendor.ApproveVendor is {
-      send approveVendor to outlet VendorContext.VendorCommandStreamOut
+      forward approveVendor to outlet VendorContext.VendorCommandStreamOut
     }
     on rejectVendor: command Vendor.RejectVendor is {
-      send rejectVendor to outlet VendorContext.VendorCommandStreamOut
+      forward rejectVendor to outlet VendorContext.VendorCommandStreamOut
     }
     on updateVendorInfo: command Vendor.UpdateVendorInfo is {
-      send updateVendorInfo to outlet VendorContext.VendorCommandStreamOut
+      forward updateVendorInfo to outlet VendorContext.VendorCommandStreamOut
     }
     on setBankAccount: command Vendor.SetBankAccount is {
-      send setBankAccount to outlet VendorContext.VendorCommandStreamOut
+      forward setBankAccount to outlet VendorContext.VendorCommandStreamOut
     }
     on suspendVendor: command Vendor.SuspendVendor is {
-      send suspendVendor to outlet VendorContext.VendorCommandStreamOut
+      forward suspendVendor to outlet VendorContext.VendorCommandStreamOut
     }
     on reinstateVendor: command Vendor.ReinstateVendor is {
-      send reinstateVendor to outlet VendorContext.VendorCommandStreamOut
+      forward reinstateVendor to outlet VendorContext.VendorCommandStreamOut
     }
     on terminateVendor: command Vendor.TerminateVendor is {
-      send terminateVendor to outlet VendorContext.VendorCommandStreamOut
+      forward terminateVendor to outlet VendorContext.VendorCommandStreamOut
     }
     on updatePerformance: command Vendor.UpdatePerformance is {
-      send updatePerformance to outlet VendorContext.VendorCommandStreamOut
+      forward updatePerformance to outlet VendorContext.VendorCommandStreamOut
     }
     on vendorResult: result Vendor.VendorResult is {
       send vendorResult to outlet VendorContext.VendorResultStreamOut
@@ -183,7 +183,8 @@ context VendorContext as router is {
   }
   connector 'VendorCommand Stream Intake' is from outlet VendorContext.VendorCommandStreamOut to inlet VendorContext.Vendor.VendorCommands
   connector 'VendorResult Stream Egress' is from outlet VendorContext.Vendor.VendorReplies to inlet VendorContext.VendorResultStreamIn
-  adaptor FromComplianceService from context ComplianceService as flow is { 
+  adaptor FromComplianceService from context ComplianceService as merge is { 
+    inlet VendorAnswers is event Vendor.VendorRejected
     inlet FromComplianceServiceIn is type ComplianceService.ComplianceServiceEvent
     outlet FromComplianceServiceToVendorContext is command Vendor.RejectVendor
     handler FromComplianceServiceHandler is {
@@ -193,6 +194,9 @@ context VendorContext as router is {
       }
       on taxIdVerified: event ComplianceService.TaxIdVerified is {
         do "the tax identity checks out; approval stays a decision someone makes rather than an automatic consequence"
+      }
+      on vendorRejected: event Vendor.VendorRejected is {
+        log vendorRejected
       }
       on other is {
         error "Unexpected message for adaptor FromComplianceService"
@@ -283,7 +287,8 @@ context VendorContext as router is {
       |Manages vendor payout configuration.
     }
   }
-  adaptor OrderAdapter from context OrderService as flow is { 
+  adaptor OrderAdapter from context OrderService as merge is { 
+    inlet VendorAnswers is event Vendor.SaleFulfilled
     inlet OrderAdapterIn is type OrderService.OrderServiceEvent
     outlet OrderAdapterOut is command VendorManagement.VendorContext.Vendor.RecordSaleFulfilled
     handler OrderEvents is {
@@ -293,6 +298,9 @@ context VendorContext as router is {
       }
       on event OrderService.OrderReturned is {
         do "Adjust vendor balance for return"
+      }
+      on saleFulfilled: event Vendor.SaleFulfilled is {
+        log saleFulfilled
       }
       on other is {
         error "Unexpected message for adaptor OrderAdapter"
@@ -1011,7 +1019,11 @@ context VendorContext as router is {
       |persistence.
     }
   }
+  connector 'FromComplianceService Vendor Answers' is from outlet VendorContext.VendorEventSplit.VendorEventSplitToFromComplianceService to inlet VendorContext.FromComplianceService.VendorAnswers
+  connector 'OrderAdapter Vendor Answers' is from outlet VendorContext.VendorEventSplit.VendorEventSplitToOrderAdapter to inlet VendorContext.OrderAdapter.VendorAnswers
   streamlet VendorEventSplit as split is {
+    outlet VendorEventSplitToFromComplianceService is event Vendor.VendorRejected
+    outlet VendorEventSplitToOrderAdapter is event Vendor.SaleFulfilled
     outlet VendorEventSplitToPaymentAdapter is type VendorEvent
     outlet VendorEventSplitToToComplianceService is type VendorEvent
     outlet VendorEventSplitToNotificationAdapter is type VendorEvent
@@ -1027,6 +1039,7 @@ context VendorContext as router is {
         send vendorApproved to outlet VendorEventSplitToNotificationAdapter
       }
       on vendorRejected: event Vendor.VendorRejected is {
+        send vendorRejected to outlet VendorEventSplitToFromComplianceService
         send vendorRejected to outlet VendorEventSplitToVendorAnalytics
         send vendorRejected to outlet VendorEventSplitToNotificationAdapter
       }
@@ -1052,6 +1065,7 @@ context VendorContext as router is {
         send performanceUpdated to outlet VendorEventSplitToVendorAnalytics
       }
       on saleFulfilled: event Vendor.SaleFulfilled is {
+        send saleFulfilled to outlet VendorEventSplitToOrderAdapter
         send saleFulfilled to outlet VendorEventSplitToVendorAnalytics
         send saleFulfilled to outlet VendorEventSplitToPaymentAdapter
       }

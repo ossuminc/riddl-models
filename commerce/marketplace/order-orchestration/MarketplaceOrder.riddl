@@ -1,7 +1,7 @@
 // Order Orchestration - MarketplaceOrder Entity
-entity MarketplaceOrder as router is {
+event-sourced entity MarketplaceOrder as router is {
   type MarketplaceOrderCommand is one of {
-    MarketplaceOrder.AcknowledgeSubOrder or MarketplaceOrder.ShipSubOrder or MarketplaceOrder.ConfirmDelivery or MarketplaceOrder.CancelSubOrder or MarketplaceOrder.CancelOrder
+    MarketplaceOrder.AcknowledgeSubOrder or MarketplaceOrder.ShipSubOrder or MarketplaceOrder.ConfirmDelivery or MarketplaceOrder.CompleteOrder or MarketplaceOrder.CancelSubOrder or MarketplaceOrder.CancelOrder
   } with {
     briefly "MarketplaceOrder command alternation"
     described as {
@@ -58,7 +58,7 @@ entity MarketplaceOrder as router is {
     }
   }
   // Commands
-  command AcknowledgeSubOrder is {
+  command AcknowledgeSubOrder yields event SubOrderAcknowledged is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -89,7 +89,7 @@ entity MarketplaceOrder as router is {
       |Vendor confirms receipt and provides ship estimate.
     }
   }
-  command ShipSubOrder is {
+  command ShipSubOrder yields event SubOrderShipped is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -120,7 +120,7 @@ entity MarketplaceOrder as router is {
       |Records shipment with tracking information.
     }
   }
-  command ConfirmDelivery is {
+  command ConfirmDelivery yields event SubOrderDelivered is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -145,7 +145,27 @@ entity MarketplaceOrder as router is {
       |Marks a sub-order as delivered.
     }
   }
-  command CancelSubOrder is {
+  command CompleteOrder yields event OrderCompleted is {
+    orderId: OrderId with {
+      briefly "Order ID"
+      described as {
+        |The order whose last sub-order was delivered.
+      }
+    }
+    completedAt: TimeStamp with {
+      briefly "Completed"
+      described as {
+        |When the last sub-order was delivered.
+      }
+    }
+  } with {
+    briefly "Complete the order"
+    described as {
+      |Told by the order to itself when the delivery it confirms is the last
+      |one outstanding.
+    }
+  }
+  command CancelSubOrder yields event SubOrderCancelled is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -176,7 +196,7 @@ entity MarketplaceOrder as router is {
       |Cancels a vendor sub-order.
     }
   }
-  command CancelOrder is {
+  command CancelOrder yields event OrderCancelled is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -444,6 +464,9 @@ entity MarketplaceOrder as router is {
         |Cancellation time.
       }
     }
+    refundAmount: Money with {
+      briefly "Refund amount"
+    }
   } with {
     briefly "Order was cancelled"
     described as {
@@ -492,6 +515,24 @@ entity MarketplaceOrder as router is {
       briefly "Created"
       described as {
         |Creation time.
+      }
+    }
+    acknowledgedSubOrders: SubOrderId* with {
+      briefly "acknowledgedSubOrders"
+      described as {
+        |The sub-orders acknowledged by their vendor so far.
+      }
+    }
+    shippedSubOrders: SubOrderId* with {
+      briefly "shippedSubOrders"
+      described as {
+        |The sub-orders shipped by their vendor so far.
+      }
+    }
+    deliveredSubOrders: SubOrderId* with {
+      briefly "deliveredSubOrders"
+      described as {
+        |The sub-orders confirmed delivered so far.
       }
     }
   } with {
@@ -582,15 +623,43 @@ entity MarketplaceOrder as router is {
         reply marketplaceOrderResult
       }
       on confirmDelivery: command ConfirmDelivery is {
-        tell event SubOrderDelivered(orderId = confirmDelivery.orderId, subOrderId = confirmDelivery.subOrderId, deliveredAt = confirmDelivery.deliveredAt) to entity OrchestrationContext.MarketplaceOrder
-        when prompt("every sub-order of this order is now delivered") then
-          morph entity OrchestrationContext.MarketplaceOrder to state OrchestrationContext.MarketplaceOrder.CompletedState with record MarketplaceOrder.CompletedOrderData(orderId = confirmDelivery.orderId, customerId = ActiveOrderData.customerId, subOrders = ActiveOrderData.subOrders, totalAmount = ActiveOrderData.totalAmount, completedAt = system.now)
-          tell event OrderCompleted(orderId = confirmDelivery.orderId, completedAt = system.now) to entity OrchestrationContext.MarketplaceOrder
+        yield event SubOrderDelivered(orderId = confirmDelivery.orderId, subOrderId = confirmDelivery.subOrderId, deliveredAt = confirmDelivery.deliveredAt)
+        when count of ActiveOrderData.deliveredSubOrders + 1 == count of ActiveOrderData.subOrders then
+          tell command CompleteOrder(orderId = confirmDelivery.orderId, completedAt = confirmDelivery.deliveredAt) to entity OrchestrationContext.MarketplaceOrder
         end
       }
+      on completeOrder: command CompleteOrder is {
+        yield event OrderCompleted(orderId = completeOrder.orderId, completedAt = completeOrder.completedAt)
+      }
       on cancelOrder: command CancelOrder is {
-        morph entity OrchestrationContext.MarketplaceOrder to state OrchestrationContext.MarketplaceOrder.CancelledState with record MarketplaceOrder.CancelledOrderData(orderId = cancelOrder.orderId, reason = cancelOrder.reason, customerId = ActiveOrderData.customerId, refundAmount = cancelOrder.refundAmount, cancelledAt = system.now)
-        tell event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now) to entity OrchestrationContext.MarketplaceOrder
+        yield event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now, refundAmount = cancelOrder.refundAmount)
+      }
+      on subOrderDelivered: event SubOrderDelivered is {
+        append subOrderDelivered.subOrderId to field MarketplaceOrder.ActiveState.deliveredSubOrders
+      }
+      on orderCompleted: event OrderCompleted is {
+        morph entity OrchestrationContext.MarketplaceOrder to state OrchestrationContext.MarketplaceOrder.CompletedState with record MarketplaceOrder.CompletedOrderData(orderId = orderCompleted.orderId, customerId = ActiveOrderData.customerId, subOrders = ActiveOrderData.subOrders, totalAmount = ActiveOrderData.totalAmount, completedAt = orderCompleted.completedAt)
+      }
+      on orderCancelled: event OrderCancelled is {
+        morph entity OrchestrationContext.MarketplaceOrder to state OrchestrationContext.MarketplaceOrder.CancelledState with record MarketplaceOrder.CancelledOrderData(orderId = orderCancelled.orderId, reason = orderCancelled.reason, customerId = ActiveOrderData.customerId, refundAmount = orderCancelled.refundAmount, cancelledAt = orderCancelled.cancelledAt)
+      }
+      on cancelSubOrder: command CancelSubOrder is {
+        yield event SubOrderCancelled(orderId = cancelSubOrder.orderId, subOrderId = cancelSubOrder.subOrderId, reason = cancelSubOrder.reason, cancelledAt = system.now)
+      }
+      on subOrderCancelled: event SubOrderCancelled is {
+        remove from field MarketplaceOrder.ActiveState.subOrders where subOrderId == subOrderCancelled.subOrderId
+      }
+      on acknowledgeSubOrder: command AcknowledgeSubOrder is {
+        yield event SubOrderAcknowledged(orderId = acknowledgeSubOrder.orderId, subOrderId = acknowledgeSubOrder.subOrderId, vendorId = acknowledgeSubOrder.vendorId, estimatedShipDate = acknowledgeSubOrder.estimatedShipDate, acknowledgedAt = system.now)
+      }
+      on subOrderAcknowledged: event SubOrderAcknowledged is {
+        append subOrderAcknowledged.subOrderId to field MarketplaceOrder.ActiveState.acknowledgedSubOrders
+      }
+      on shipSubOrder: command ShipSubOrder is {
+        yield event SubOrderShipped(orderId = shipSubOrder.orderId, subOrderId = shipSubOrder.subOrderId, vendorId = shipSubOrder.vendorId, tracking = shipSubOrder.tracking, shippedAt = system.now)
+      }
+      on subOrderShipped: event SubOrderShipped is {
+        append subOrderShipped.subOrderId to field MarketplaceOrder.ActiveState.shippedSubOrders
       }
     } with {
       briefly "ActiveState init handler"
@@ -618,45 +687,12 @@ entity MarketplaceOrder as router is {
   }
   // Handler
   handler OrderHandler is {
-    on init(customerId: type CustomerId, shippingAddress: type Address, paymentInfo: type PaymentInfo) is {
-      morph entity OrchestrationContext.MarketplaceOrder to state OrchestrationContext.MarketplaceOrder.ActiveState with record MarketplaceOrder.ActiveOrderData(orderId = self.id, customerId = customerId, shippingAddress = shippingAddress, paymentInfo = paymentInfo, subOrders = prompt("the sub orders of this active order data"), totalAmount = prompt("the total amount of this active order data"), createdAt = prompt("the created at of this active order data"))
-      tell event OrderCreated(orderId = self.id, customerId = customerId, subOrders = prompt("the sub orders of this order created"), totalAmount = prompt("the total amount of this order created"), createdAt = prompt("the created at of this order created")) to entity OrchestrationContext.MarketplaceOrder
+    on init(customerId: type CustomerId, shippingAddress: type Address, paymentInfo: type PaymentInfo, createdAt: TimeStamp) is {
+      morph entity OrchestrationContext.MarketplaceOrder to state OrchestrationContext.MarketplaceOrder.ActiveState with record MarketplaceOrder.ActiveOrderData(orderId = self.id, customerId = customerId, shippingAddress = shippingAddress, paymentInfo = paymentInfo, subOrders = prompt("the sub orders of this active order data"), totalAmount = prompt("the total amount of this active order data"), createdAt = createdAt, acknowledgedSubOrders = empty, shippedSubOrders = empty, deliveredSubOrders = empty)
+      send event OrderCreated(orderId = self.id, customerId = customerId, subOrders = prompt("the sub orders of this order created"), totalAmount = prompt("the total amount of this order created"), createdAt = createdAt) to outlet OrchestrationContext.MarketplaceOrder.MarketplaceOrderEvents2
       foreach subOrder in field OrderCreated.subOrders {
-        tell event SubOrderRouted(orderId = self.id, subOrderId = subOrder.subOrderId, vendorId = subOrder.vendorId, routedAt = system.now) to entity OrchestrationContext.MarketplaceOrder
+        send event SubOrderRouted(orderId = self.id, subOrderId = subOrder.subOrderId, vendorId = subOrder.vendorId, routedAt = createdAt) to outlet OrchestrationContext.MarketplaceOrder.MarketplaceOrderEvents2
       }
-    }
-    on acknowledgeSubOrder: command AcknowledgeSubOrder is {
-      tell event SubOrderAcknowledged(orderId = acknowledgeSubOrder.orderId, subOrderId = acknowledgeSubOrder.subOrderId, vendorId = acknowledgeSubOrder.vendorId, estimatedShipDate = acknowledgeSubOrder.estimatedShipDate, acknowledgedAt = system.now) to entity OrchestrationContext.MarketplaceOrder
-    }
-    on shipSubOrder: command ShipSubOrder is {
-      tell event SubOrderShipped(orderId = shipSubOrder.orderId, subOrderId = shipSubOrder.subOrderId, vendorId = shipSubOrder.vendorId, tracking = shipSubOrder.tracking, shippedAt = system.now) to entity OrchestrationContext.MarketplaceOrder
-    }
-    on cancelSubOrder: command CancelSubOrder is {
-      tell event SubOrderCancelled(orderId = cancelSubOrder.orderId, subOrderId = cancelSubOrder.subOrderId, reason = cancelSubOrder.reason, cancelledAt = system.now) to entity OrchestrationContext.MarketplaceOrder
-    }
-    on orderCancelled: event OrderCancelled is {
-      do "apply OrderCancelled to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on orderCompleted: event OrderCompleted is {
-      do "apply OrderCompleted to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on orderCreated: event OrderCreated is {
-      do "apply OrderCreated to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on subOrderAcknowledged: event SubOrderAcknowledged is {
-      do "apply SubOrderAcknowledged to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on subOrderCancelled: event SubOrderCancelled is {
-      do "apply SubOrderCancelled to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on subOrderDelivered: event SubOrderDelivered is {
-      do "apply SubOrderDelivered to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on subOrderRouted: event SubOrderRouted is {
-      do "apply SubOrderRouted to the marketplaceOrder so it can be persisted and replayed"
-    }
-    on subOrderShipped: event SubOrderShipped is {
-      do "apply SubOrderShipped to the marketplaceOrder so it can be persisted and replayed"
     }
   } with {
     briefly "Processes order commands"

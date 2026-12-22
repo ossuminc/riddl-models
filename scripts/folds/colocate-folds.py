@@ -88,6 +88,8 @@ def own_morphs(c, st):
         reads = set(re.findall(r"\b(\w+)\.\w+", lines[i].split(" with record ", 1)[-1])) & records
         if not reads or reads == {srec[st]}:
             keep.append(i)
+    if len(keep) > 1 and len({lines[i].strip() for i in keep}) == 1:
+        keep = keep[:1]          # the same morph from every source state
     if len(keep) != 1:
         print(f"  WARN {st}: {len(keep)} morphs fit; left as is")
         return c

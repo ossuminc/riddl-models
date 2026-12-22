@@ -125,23 +125,23 @@ context DistributionContext as router is {
       forward getDistributionOrder to outlet DistributionContext.DistributionOrderQueriesOut
     }
     on createOrder: command DistributionContext.CreateOrder is {
-      let newDistributionOrder = create entity DistributionContext.DistributionOrder(customerId = createOrder.customerId, lines = createOrder.lines, shippingAddress = createOrder.shippingAddress, pricingTier = createOrder.pricingTier)
+      let newDistributionOrder = create entity DistributionContext.DistributionOrder(customerId = createOrder.customerId, lines = createOrder.lines, shippingAddress = createOrder.shippingAddress, pricingTier = createOrder.pricingTier, createdAt = system.now)
       log newDistributionOrder
     }
     on allocateInventory: command DistributionOrder.AllocateInventory is {
-      send allocateInventory to outlet DistributionContext.DistributionOrderCommandStreOut
+      forward allocateInventory to outlet DistributionContext.DistributionOrderCommandStreOut
     }
     on confirmOrder: command DistributionOrder.ConfirmOrder is {
-      send confirmOrder to outlet DistributionContext.DistributionOrderCommandStreOut
+      forward confirmOrder to outlet DistributionContext.DistributionOrderCommandStreOut
     }
     on shipOrder: command DistributionOrder.ShipOrder is {
-      send shipOrder to outlet DistributionContext.DistributionOrderCommandStreOut
+      forward shipOrder to outlet DistributionContext.DistributionOrderCommandStreOut
     }
     on deliverOrder: command DistributionOrder.DeliverOrder is {
-      send deliverOrder to outlet DistributionContext.DistributionOrderCommandStreOut
+      forward deliverOrder to outlet DistributionContext.DistributionOrderCommandStreOut
     }
     on cancelOrder: command DistributionOrder.CancelOrder is {
-      send cancelOrder to outlet DistributionContext.DistributionOrderCommandStreOut
+      forward cancelOrder to outlet DistributionContext.DistributionOrderCommandStreOut
     }
     on distributionOrderResult: result DistributionOrder.DistributionOrderResult is {
       send distributionOrderResult to outlet DistributionContext.MarketplaceOrderResultStreamOut
@@ -207,7 +207,8 @@ context DistributionContext as router is {
       |The model's side of the CRMService conversation.
     }
   }
-  adaptor FromInventoryService from context InventoryService as flow is { 
+  adaptor FromInventoryService from context InventoryService as merge is { 
+    inlet DistributionOrderAnswers is type DistributionOrderEvent
     inlet FromInventoryServiceIn is type InventoryService.InventoryServiceEvent
     outlet FromInventoryServiceToDistributionContext is type DistributionContext.FromInventoryServiceCommand
     handler FromInventoryServiceHandler is {
@@ -218,6 +219,12 @@ context DistributionContext as router is {
       on stockUnavailable: event InventoryService.StockUnavailable is {
         let item0: type DistributionOrder.CancelOrder = prompt("translate the stockUnavailable event into a CancelOrder, an order that cannot be filled is cancelled rather than left waiting")
         send item0 to outlet DistributionContext.FromInventoryService.FromInventoryServiceToDistributionContext
+      }
+      on inventoryAllocated: event DistributionOrder.InventoryAllocated is {
+        log inventoryAllocated
+      }
+      on orderCancelled: event DistributionOrder.OrderCancelled is {
+        log orderCancelled
       }
       on other is {
         error "Unexpected message for adaptor FromInventoryService"
@@ -234,7 +241,8 @@ context DistributionContext as router is {
       |The model's side of the InventoryService conversation.
     }
   }
-  adaptor FromShippingService from context ShippingService as flow is { 
+  adaptor FromShippingService from context ShippingService as merge is { 
+    inlet DistributionOrderAnswers is type DistributionOrderEvent
     inlet FromShippingServiceIn is type ShippingService.ShippingServiceEvent
     outlet FromShippingServiceToDistributionContext is type DistributionContext.FromShippingServiceCommand
     handler FromShippingServiceHandler is {
@@ -245,6 +253,12 @@ context DistributionContext as router is {
       on shipmentDelivered: event ShippingService.ShipmentDelivered is {
         let item0: type DistributionOrder.DeliverOrder = prompt("translate the shipmentDelivered event into a DeliverOrder, delivery is the carrier's fact and the order's completion")
         send item0 to outlet DistributionContext.FromShippingService.FromShippingServiceToDistributionContext
+      }
+      on orderShipped: event DistributionOrder.OrderShipped is {
+        log orderShipped
+      }
+      on orderDelivered: event DistributionOrder.OrderDelivered is {
+        log orderDelivered
       }
       on other is {
         error "Unexpected message for adaptor FromShippingService"
@@ -801,7 +815,11 @@ context DistributionContext as router is {
       |persistence.
     }
   }
+  connector 'FromInventoryService DistributionOrder Answers' is from outlet DistributionContext.DistributionOrderEventSplit.DistributionOrderEventSplitToFromInventoryService to inlet DistributionContext.FromInventoryService.DistributionOrderAnswers
+  connector 'FromShippingService DistributionOrder Answers' is from outlet DistributionContext.DistributionOrderEventSplit.DistributionOrderEventSplitToFromShippingService to inlet DistributionContext.FromShippingService.DistributionOrderAnswers
   streamlet DistributionOrderEventSplit as split is {
+    outlet DistributionOrderEventSplitToFromInventoryService is type DistributionOrderEvent
+    outlet DistributionOrderEventSplitToFromShippingService is type DistributionOrderEvent
     outlet DistributionOrderEventSplitToShippingAdapter is type DistributionOrderEvent
     outlet DistributionOrderEventSplitToInventoryAdapter is type DistributionOrderEvent
     outlet DistributionOrderEventSplitToBillingAdapter is type DistributionOrderEvent
@@ -812,6 +830,7 @@ context DistributionContext as router is {
         send orderCreated to outlet DistributionOrderEventSplitToDistributionAnalytics
       }
       on inventoryAllocated: event DistributionOrder.InventoryAllocated is {
+        send inventoryAllocated to outlet DistributionOrderEventSplitToFromInventoryService
         send inventoryAllocated to outlet DistributionOrderEventSplitToDistributionAnalytics
       }
       on orderConfirmed: event DistributionOrder.OrderConfirmed is {
@@ -820,13 +839,16 @@ context DistributionContext as router is {
         send orderConfirmed to outlet DistributionOrderEventSplitToInventoryAdapter
       }
       on orderShipped: event DistributionOrder.OrderShipped is {
+        send orderShipped to outlet DistributionOrderEventSplitToFromShippingService
         send orderShipped to outlet DistributionOrderEventSplitToDistributionAnalytics
         send orderShipped to outlet DistributionOrderEventSplitToBillingAdapter
       }
       on orderDelivered: event DistributionOrder.OrderDelivered is {
+        send orderDelivered to outlet DistributionOrderEventSplitToFromShippingService
         send orderDelivered to outlet DistributionOrderEventSplitToDistributionAnalytics
       }
       on orderCancelled: event DistributionOrder.OrderCancelled is {
+        send orderCancelled to outlet DistributionOrderEventSplitToFromInventoryService
         send orderCancelled to outlet DistributionOrderEventSplitToDistributionAnalytics
         send orderCancelled to outlet DistributionOrderEventSplitToInventoryAdapter
       }
