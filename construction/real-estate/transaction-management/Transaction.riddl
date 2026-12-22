@@ -1,5 +1,5 @@
 // Transaction Management - Transaction Entity
-entity Transaction as router is {
+event-sourced entity Transaction as router is {
   type TransactionCommand is one of {
     Transaction.SubmitOffer or Transaction.CounterOffer or Transaction.AcceptOffer or Transaction.ExecuteContract or Transaction.SatisfyContingency or Transaction.WaiveContingency or Transaction.EnterEscrow or Transaction.ScheduleClosing or Transaction.CompleteClosing or Transaction.CancelTransaction
   } with {
@@ -58,7 +58,7 @@ entity Transaction as router is {
     }
   }
   // Commands
-  command SubmitOffer is {
+  command SubmitOffer yields event OfferSubmitted is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -83,7 +83,7 @@ entity Transaction as router is {
       |Submits a purchase offer.
     }
   }
-  command CounterOffer is {
+  command CounterOffer yields event OfferCountered is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -108,7 +108,7 @@ entity Transaction as router is {
       |Submits a counter offer.
     }
   }
-  command AcceptOffer is {
+  command AcceptOffer yields event OfferAccepted is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -133,7 +133,7 @@ entity Transaction as router is {
       |Accepts an offer.
     }
   }
-  command ExecuteContract is {
+  command ExecuteContract yields event ContractExecuted is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -158,7 +158,7 @@ entity Transaction as router is {
       |Executes the purchase contract.
     }
   }
-  command SatisfyContingency is {
+  command SatisfyContingency yields event ContingencySatisfied is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -183,7 +183,7 @@ entity Transaction as router is {
       |Marks contingency as satisfied.
     }
   }
-  command WaiveContingency is {
+  command WaiveContingency yields event ContingencyWaived is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -208,7 +208,7 @@ entity Transaction as router is {
       |Waives a contingency.
     }
   }
-  command EnterEscrow is {
+  command EnterEscrow yields event EscrowEntered is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -233,7 +233,7 @@ entity Transaction as router is {
       |Transaction enters escrow.
     }
   }
-  command ScheduleClosing is {
+  command ScheduleClosing yields event ClosingScheduled is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -258,7 +258,7 @@ entity Transaction as router is {
       |Schedules the closing.
     }
   }
-  command CompleteClosing is {
+  command CompleteClosing yields event ClosingCompleted is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -283,7 +283,7 @@ entity Transaction as router is {
       |Completes the transaction closing.
     }
   }
-  command CancelTransaction is {
+  command CancelTransaction yields event TransactionCancelled is {
     transactionId: TransactionId with {
       briefly "Transaction ID"
       described as {
@@ -427,6 +427,9 @@ entity Transaction as router is {
       described as {
         |Executed contract.
       }
+    }
+    buyer: Party with {
+      briefly "Buyer"
     }
   } with {
     briefly "Contract was executed"
@@ -626,6 +629,12 @@ entity Transaction as router is {
       briefly "Initiated"
       described as {
         |Initiation time.
+      }
+    }
+    acceptedOfferId: UUID? with {
+      briefly "acceptedOfferId"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -850,12 +859,34 @@ entity Transaction as router is {
         reply transactionResult
       }
       on executeContract: command ExecuteContract is {
-        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.UnderContractState with record Transaction.UnderContractData(transactionId = executeContract.transactionId, contract = executeContract.contract, stateValue = PendingTransactionData.stateValue, transactionType = PendingTransactionData.transactionType, property = PendingTransactionData.property, seller = PendingTransactionData.seller, buyer = executeContract.buyer, contingencies = empty)
-        tell event ContractExecuted(transactionId = executeContract.transactionId, contract = executeContract.contract) to entity TransactionContext.Transaction
+        yield event ContractExecuted(transactionId = executeContract.transactionId, contract = executeContract.contract, buyer = executeContract.buyer)
       }
       on cancelTransaction: command CancelTransaction is {
-        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.CancelledState with record Transaction.CancelledTransactionData(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, stateValue = PendingTransactionData.stateValue, property = PendingTransactionData.property, cancelledAt = system.now)
-        tell event TransactionCancelled(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, cancelledAt = system.now) to entity TransactionContext.Transaction
+        yield event TransactionCancelled(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, cancelledAt = system.now)
+      }
+      on contractExecuted: event ContractExecuted is {
+        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.UnderContractState with record Transaction.UnderContractData(transactionId = contractExecuted.transactionId, contract = contractExecuted.contract, stateValue = TransactionStatus.UnderContract, transactionType = PendingTransactionData.transactionType, property = PendingTransactionData.property, seller = PendingTransactionData.seller, buyer = contractExecuted.buyer, contingencies = empty)
+      }
+      on transactionCancelled: event TransactionCancelled is {
+        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.CancelledState with record Transaction.CancelledTransactionData(transactionId = transactionCancelled.transactionId, reason = transactionCancelled.reason, stateValue = TransactionStatus.Cancelled, property = PendingTransactionData.property, cancelledAt = transactionCancelled.cancelledAt)
+      }
+      on counterOffer: command CounterOffer is {
+        yield event OfferCountered(transactionId = counterOffer.transactionId, offer = counterOffer.offer, counteredBy = counterOffer.counteredBy)
+      }
+      on offerCountered: event OfferCountered is {
+        append offerCountered.offer to field Transaction.PendingState.offers
+      }
+      on submitOffer: command SubmitOffer is {
+        yield event OfferSubmitted(transactionId = submitOffer.transactionId, offer = submitOffer.offer, buyer = submitOffer.buyer)
+      }
+      on offerSubmitted: event OfferSubmitted is {
+        append offerSubmitted.offer to field Transaction.PendingState.offers
+      }
+      on acceptOffer: command AcceptOffer is {
+        yield event OfferAccepted(transactionId = acceptOffer.transactionId, offerId = acceptOffer.offerId, acceptedAt = system.now)
+      }
+      on offerAccepted: event OfferAccepted is {
+        set field Transaction.PendingState.acceptedOfferId to offerAccepted.offerId
       }
     } with {
       briefly "PendingState init handler"
@@ -872,12 +903,28 @@ entity Transaction as router is {
   state UnderContractState of record Transaction.UnderContractData is {
     initial handler UnderContractStateHandler is {
       on enterEscrow: command EnterEscrow is {
-        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.InEscrowState with record Transaction.InEscrowData(transactionId = enterEscrow.transactionId, escrowAccountNumber = enterEscrow.escrowAccountNumber, stateValue = UnderContractData.stateValue, transactionType = UnderContractData.transactionType, property = UnderContractData.property, seller = UnderContractData.seller, buyer = UnderContractData.buyer, contract = UnderContractData.contract, updatedClosingDate = empty)
-        tell event EscrowEntered(transactionId = enterEscrow.transactionId, escrowAccountNumber = enterEscrow.escrowAccountNumber, enteredAt = system.now) to entity TransactionContext.Transaction
+        yield event EscrowEntered(transactionId = enterEscrow.transactionId, escrowAccountNumber = enterEscrow.escrowAccountNumber, enteredAt = system.now)
       }
       on cancelTransaction: command CancelTransaction is {
-        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.CancelledState with record Transaction.CancelledTransactionData(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, stateValue = UnderContractData.stateValue, property = UnderContractData.property, cancelledAt = system.now)
-        tell event TransactionCancelled(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, cancelledAt = system.now) to entity TransactionContext.Transaction
+        yield event TransactionCancelled(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, cancelledAt = system.now)
+      }
+      on transactionCancelled: event TransactionCancelled is {
+        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.CancelledState with record Transaction.CancelledTransactionData(transactionId = transactionCancelled.transactionId, reason = transactionCancelled.reason, stateValue = TransactionStatus.Cancelled, property = UnderContractData.property, cancelledAt = transactionCancelled.cancelledAt)
+      }
+      on escrowEntered: event EscrowEntered is {
+        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.InEscrowState with record Transaction.InEscrowData(transactionId = escrowEntered.transactionId, escrowAccountNumber = escrowEntered.escrowAccountNumber, stateValue = TransactionStatus.InEscrow, transactionType = UnderContractData.transactionType, property = UnderContractData.property, seller = UnderContractData.seller, buyer = UnderContractData.buyer, contract = UnderContractData.contract, updatedClosingDate = empty)
+      }
+      on satisfyContingency: command SatisfyContingency is {
+        yield event ContingencySatisfied(transactionId = satisfyContingency.transactionId, contingencyType = satisfyContingency.contingencyType, satisfiedAt = system.now)
+      }
+      on contingencySatisfied: event ContingencySatisfied is {
+        remove from field Transaction.UnderContractState.contingencies where contingencyType == contingencySatisfied.contingencyType
+      }
+      on waiveContingency: command WaiveContingency is {
+        yield event ContingencyWaived(transactionId = waiveContingency.transactionId, contingencyType = waiveContingency.contingencyType, waivedAt = system.now)
+      }
+      on contingencyWaived: event ContingencyWaived is {
+        remove from field Transaction.UnderContractState.contingencies where contingencyType == contingencyWaived.contingencyType
       }
     } with {
       briefly "While UnderContractState"
@@ -894,12 +941,22 @@ entity Transaction as router is {
   state InEscrowState of record Transaction.InEscrowData is {
     initial handler InEscrowStateHandler is {
       on completeClosing: command CompleteClosing is {
-        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.ClosedState with record Transaction.ClosedTransactionData(transactionId = completeClosing.transactionId, finalClosingCosts = completeClosing.finalClosingCosts, stateValue = InEscrowData.stateValue, transactionType = InEscrowData.transactionType, property = InEscrowData.property, seller = InEscrowData.seller, buyer = InEscrowData.buyer, closedAt = system.now)
-        tell event ClosingCompleted(transactionId = completeClosing.transactionId, finalClosingCosts = completeClosing.finalClosingCosts, closedAt = system.now) to entity TransactionContext.Transaction
+        yield event ClosingCompleted(transactionId = completeClosing.transactionId, finalClosingCosts = completeClosing.finalClosingCosts, closedAt = system.now)
       }
       on cancelTransaction: command CancelTransaction is {
-        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.CancelledState with record Transaction.CancelledTransactionData(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, stateValue = InEscrowData.stateValue, property = InEscrowData.property, cancelledAt = system.now)
-        tell event TransactionCancelled(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, cancelledAt = system.now) to entity TransactionContext.Transaction
+        yield event TransactionCancelled(transactionId = cancelTransaction.transactionId, reason = cancelTransaction.reason, cancelledAt = system.now)
+      }
+      on transactionCancelled: event TransactionCancelled is {
+        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.CancelledState with record Transaction.CancelledTransactionData(transactionId = transactionCancelled.transactionId, reason = transactionCancelled.reason, stateValue = TransactionStatus.Cancelled, property = InEscrowData.property, cancelledAt = transactionCancelled.cancelledAt)
+      }
+      on closingCompleted: event ClosingCompleted is {
+        morph entity TransactionContext.Transaction to state TransactionContext.Transaction.ClosedState with record Transaction.ClosedTransactionData(transactionId = closingCompleted.transactionId, finalClosingCosts = closingCompleted.finalClosingCosts, stateValue = TransactionStatus.Closed, transactionType = InEscrowData.transactionType, property = InEscrowData.property, seller = InEscrowData.seller, buyer = InEscrowData.buyer, closedAt = closingCompleted.closedAt)
+      }
+      on scheduleClosing: command ScheduleClosing is {
+        yield event ClosingScheduled(transactionId = scheduleClosing.transactionId, closingDate = scheduleClosing.closingDate, scheduledAt = system.now)
+      }
+      on closingScheduled: event ClosingScheduled is {
+        set field Transaction.InEscrowState.updatedClosingDate to closingScheduled.closingDate
       }
     } with {
       briefly "While InEscrowState"
@@ -927,60 +984,9 @@ entity Transaction as router is {
   }
   // Handler
   handler TransactionHandler is {
-    on init(transactionType: type TransactionType, property: type PropertyDetails, seller: type Party) is {
-      morph entity TransactionContext.Transaction to state TransactionContext.Transaction.PendingState with record Transaction.PendingTransactionData(transactionId = self.id, transactionType = transactionType, property = property, seller = seller, stateValue = prompt("the state value of this pending transaction data"), offers = prompt("the offers of this pending transaction data"), initiatedAt = prompt("the initiated at of this pending transaction data"))
-      tell event TransactionInitiated(transactionId = self.id, transactionType = transactionType, property = property, initiatedAt = prompt("the initiated at of this transaction initiated")) to entity TransactionContext.Transaction
-    }
-    on submitOffer: command SubmitOffer is {
-      tell event OfferSubmitted(transactionId = submitOffer.transactionId, offer = submitOffer.offer, buyer = submitOffer.buyer) to entity TransactionContext.Transaction
-    }
-    on counterOffer: command CounterOffer is {
-      tell event OfferCountered(transactionId = counterOffer.transactionId, offer = counterOffer.offer, counteredBy = counterOffer.counteredBy) to entity TransactionContext.Transaction
-    }
-    on acceptOffer: command AcceptOffer is {
-      tell event OfferAccepted(transactionId = acceptOffer.transactionId, offerId = acceptOffer.offerId, acceptedAt = system.now) to entity TransactionContext.Transaction
-    }
-    on satisfyContingency: command SatisfyContingency is {
-      tell event ContingencySatisfied(transactionId = satisfyContingency.transactionId, contingencyType = satisfyContingency.contingencyType, satisfiedAt = system.now) to entity TransactionContext.Transaction
-    }
-    on waiveContingency: command WaiveContingency is {
-      tell event ContingencyWaived(transactionId = waiveContingency.transactionId, contingencyType = waiveContingency.contingencyType, waivedAt = system.now) to entity TransactionContext.Transaction
-    }
-    on scheduleClosing: command ScheduleClosing is {
-      tell event ClosingScheduled(transactionId = scheduleClosing.transactionId, closingDate = scheduleClosing.closingDate, scheduledAt = prompt("the scheduled at of this closing scheduled")) to entity TransactionContext.Transaction
-    }
-    on closingCompleted: event ClosingCompleted is {
-      do "apply ClosingCompleted to the transaction so it can be persisted and replayed"
-    }
-    on closingScheduled: event ClosingScheduled is {
-      do "apply ClosingScheduled to the transaction so it can be persisted and replayed"
-    }
-    on contingencySatisfied: event ContingencySatisfied is {
-      do "apply ContingencySatisfied to the transaction so it can be persisted and replayed"
-    }
-    on contingencyWaived: event ContingencyWaived is {
-      do "apply ContingencyWaived to the transaction so it can be persisted and replayed"
-    }
-    on contractExecuted: event ContractExecuted is {
-      do "apply ContractExecuted to the transaction so it can be persisted and replayed"
-    }
-    on escrowEntered: event EscrowEntered is {
-      do "apply EscrowEntered to the transaction so it can be persisted and replayed"
-    }
-    on offerAccepted: event OfferAccepted is {
-      do "apply OfferAccepted to the transaction so it can be persisted and replayed"
-    }
-    on offerCountered: event OfferCountered is {
-      do "apply OfferCountered to the transaction so it can be persisted and replayed"
-    }
-    on offerSubmitted: event OfferSubmitted is {
-      do "apply OfferSubmitted to the transaction so it can be persisted and replayed"
-    }
-    on transactionCancelled: event TransactionCancelled is {
-      do "apply TransactionCancelled to the transaction so it can be persisted and replayed"
-    }
-    on transactionInitiated: event TransactionInitiated is {
-      do "apply TransactionInitiated to the transaction so it can be persisted and replayed"
+    on init(transactionType: type TransactionType, property: type PropertyDetails, seller: type Party, initiatedAt: TimeStamp) is {
+      morph entity TransactionContext.Transaction to state TransactionContext.Transaction.PendingState with record Transaction.PendingTransactionData(transactionId = self.id, transactionType = transactionType, property = property, seller = seller, stateValue = TransactionStatus.Pending, offers = prompt("the offers of this pending transaction data"), initiatedAt = initiatedAt, acceptedOfferId = empty)
+      send event TransactionInitiated(transactionId = self.id, transactionType = transactionType, property = property, initiatedAt = initiatedAt) to outlet TransactionContext.Transaction.TransactionEvents2
     }
   } with {
     briefly "Processes transaction commands"

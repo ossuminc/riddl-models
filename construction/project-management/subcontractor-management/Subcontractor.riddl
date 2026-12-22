@@ -1,5 +1,5 @@
 // Subcontractor Management - Subcontractor Entity
-entity Subcontractor as router is {
+event-sourced entity Subcontractor as router is {
   type SubcontractorCommand is one of {
     Subcontractor.ApproveSubcontractor or Subcontractor.UpdateInfo or Subcontractor.UpdateInsurance or Subcontractor.AwardSubcontract or Subcontractor.SubmitPayApplication or Subcontractor.ApprovePayApplication or Subcontractor.RatePerformance or Subcontractor.PutOnHold or Subcontractor.ReactivateSubcontractor or Subcontractor.TerminateSubcontractor
   } with {
@@ -58,7 +58,7 @@ entity Subcontractor as router is {
     }
   }
   // Commands
-  command ApproveSubcontractor is {
+  command ApproveSubcontractor yields event SubcontractorApproved is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -77,7 +77,7 @@ entity Subcontractor as router is {
       |Approves subcontractor for work.
     }
   }
-  command UpdateInfo is {
+  command UpdateInfo yields event InfoUpdated is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -96,7 +96,7 @@ entity Subcontractor as router is {
       |Updates subcontractor information.
     }
   }
-  command UpdateInsurance is {
+  command UpdateInsurance yields event InsuranceUpdated is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -115,7 +115,7 @@ entity Subcontractor as router is {
       |Updates insurance policies.
     }
   }
-  command AwardSubcontract is {
+  command AwardSubcontract yields event SubcontractAwarded is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -134,7 +134,7 @@ entity Subcontractor as router is {
       |Awards a subcontract.
     }
   }
-  command SubmitPayApplication is {
+  command SubmitPayApplication yields event PayApplicationSubmitted is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -153,7 +153,7 @@ entity Subcontractor as router is {
       |Submits payment request.
     }
   }
-  command ApprovePayApplication is {
+  command ApprovePayApplication yields event PayApplicationApproved is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -184,7 +184,7 @@ entity Subcontractor as router is {
       |Approves payment request.
     }
   }
-  command RatePerformance is {
+  command RatePerformance yields event PerformanceRated is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -203,7 +203,7 @@ entity Subcontractor as router is {
       |Records performance rating.
     }
   }
-  command PutOnHold is {
+  command PutOnHold yields event SubcontractorPutOnHold is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -222,7 +222,7 @@ entity Subcontractor as router is {
       |Puts subcontractor on hold.
     }
   }
-  command ReactivateSubcontractor is {
+  command ReactivateSubcontractor yields event SubcontractorReactivated is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -235,7 +235,7 @@ entity Subcontractor as router is {
       |Reactivates subcontractor.
     }
   }
-  command TerminateSubcontractor is {
+  command TerminateSubcontractor yields event SubcontractorTerminated is {
     subcontractorId: SubcontractorId with {
       briefly "Subcontractor ID"
       described as {
@@ -341,6 +341,12 @@ entity Subcontractor as router is {
       briefly "Updated"
       described as {
         |Update time.
+      }
+    }
+    insurance: Insurance+ with {
+      briefly "insurance"
+      described as {
+        |What the command supplied for insurance.
       }
     }
   } with {
@@ -630,6 +636,12 @@ entity Subcontractor as router is {
         |Performance ratings.
       }
     }
+    approvedPayApplications: UUID* with {
+      briefly "approvedPayApplications"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active subcontractor data"
     described as {
@@ -742,12 +754,28 @@ entity Subcontractor as router is {
         reply subcontractorResult
       }
       on approveSubcontractor: command ApproveSubcontractor is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.ApprovedState with record Subcontractor.ApprovedSubcontractorData(subcontractorId = approveSubcontractor.subcontractorId, stateValue = PendingSubcontractorData.stateValue, info = PendingSubcontractorData.info, insurance = PendingSubcontractorData.insurance, approvedAt = system.now)
-        tell event SubcontractorApproved(subcontractorId = approveSubcontractor.subcontractorId, approvedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorApproved(subcontractorId = approveSubcontractor.subcontractorId, approvedAt = system.now)
       }
       on terminateSubcontractor: command TerminateSubcontractor is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, stateValue = PendingSubcontractorData.stateValue, info = PendingSubcontractorData.info, terminatedAt = system.now)
-        tell event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now)
+      }
+      on subcontractorApproved: event SubcontractorApproved is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.ApprovedState with record Subcontractor.ApprovedSubcontractorData(subcontractorId = subcontractorApproved.subcontractorId, stateValue = SubcontractorStatus.Approved, info = PendingSubcontractorData.info, insurance = PendingSubcontractorData.insurance, approvedAt = subcontractorApproved.approvedAt)
+      }
+      on subcontractorTerminated: event SubcontractorTerminated is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = subcontractorTerminated.subcontractorId, reason = subcontractorTerminated.reason, stateValue = SubcontractorStatus.Terminated, info = PendingSubcontractorData.info, terminatedAt = subcontractorTerminated.terminatedAt)
+      }
+      on updateInfo: command UpdateInfo is {
+        yield event InfoUpdated(subcontractorId = updateInfo.subcontractorId, info = updateInfo.info, updatedAt = system.now)
+      }
+      on infoUpdated: event InfoUpdated is {
+        set field Subcontractor.PendingState.info to infoUpdated.info
+      }
+      on updateInsurance: command UpdateInsurance is {
+        yield event InsuranceUpdated(subcontractorId = updateInsurance.subcontractorId, updatedAt = system.now, insurance = updateInsurance.insurance)
+      }
+      on insuranceUpdated: event InsuranceUpdated is {
+        set field Subcontractor.PendingState.insurance to insuranceUpdated.insurance
       }
     } with {
       briefly "PendingState init handler"
@@ -764,12 +792,28 @@ entity Subcontractor as router is {
   state ApprovedState of record Subcontractor.ApprovedSubcontractorData is {
     initial handler ApprovedStateHandler is {
       on awardSubcontract: command AwardSubcontract is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.ActiveState with record Subcontractor.ActiveSubcontractorData(subcontractorId = awardSubcontract.subcontractorId, stateValue = ApprovedSubcontractorData.stateValue, info = ApprovedSubcontractorData.info, insurance = ApprovedSubcontractorData.insurance, subcontracts = appending awardSubcontract.subcontract to empty SubcontractLog, payApplications = empty, ratings = empty)
-        tell event SubcontractAwarded(subcontractorId = awardSubcontract.subcontractorId, subcontract = awardSubcontract.subcontract, awardedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractAwarded(subcontractorId = awardSubcontract.subcontractorId, subcontract = awardSubcontract.subcontract, awardedAt = system.now)
       }
       on terminateSubcontractor: command TerminateSubcontractor is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, stateValue = ApprovedSubcontractorData.stateValue, info = ApprovedSubcontractorData.info, terminatedAt = system.now)
-        tell event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now)
+      }
+      on subcontractorTerminated: event SubcontractorTerminated is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = subcontractorTerminated.subcontractorId, reason = subcontractorTerminated.reason, stateValue = SubcontractorStatus.Terminated, info = ApprovedSubcontractorData.info, terminatedAt = subcontractorTerminated.terminatedAt)
+      }
+      on subcontractAwarded: event SubcontractAwarded is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.ActiveState with record Subcontractor.ActiveSubcontractorData(subcontractorId = subcontractAwarded.subcontractorId, stateValue = SubcontractorStatus.Active, info = ApprovedSubcontractorData.info, insurance = ApprovedSubcontractorData.insurance, subcontracts = appending subcontractAwarded.subcontract to empty SubcontractLog, payApplications = empty, ratings = empty, approvedPayApplications = empty)
+      }
+      on updateInfo: command UpdateInfo is {
+        yield event InfoUpdated(subcontractorId = updateInfo.subcontractorId, info = updateInfo.info, updatedAt = system.now)
+      }
+      on infoUpdated: event InfoUpdated is {
+        set field Subcontractor.ApprovedState.info to infoUpdated.info
+      }
+      on updateInsurance: command UpdateInsurance is {
+        yield event InsuranceUpdated(subcontractorId = updateInsurance.subcontractorId, updatedAt = system.now, insurance = updateInsurance.insurance)
+      }
+      on insuranceUpdated: event InsuranceUpdated is {
+        set field Subcontractor.ApprovedState.insurance to insuranceUpdated.insurance
       }
     } with {
       briefly "While ApprovedState"
@@ -786,12 +830,46 @@ entity Subcontractor as router is {
   state ActiveState of record Subcontractor.ActiveSubcontractorData is {
     initial handler ActiveStateHandler is {
       on putOnHold: command PutOnHold is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.OnHoldState with record Subcontractor.OnHoldSubcontractorData(subcontractorId = putOnHold.subcontractorId, reason = putOnHold.reason, stateValue = ActiveSubcontractorData.stateValue, info = ActiveSubcontractorData.info, heldAt = system.now, insurance = ActiveSubcontractorData.insurance, subcontracts = ActiveSubcontractorData.subcontracts, payApplications = ActiveSubcontractorData.payApplications, ratings = ActiveSubcontractorData.ratings)
-        tell event SubcontractorPutOnHold(subcontractorId = putOnHold.subcontractorId, reason = putOnHold.reason, heldAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorPutOnHold(subcontractorId = putOnHold.subcontractorId, reason = putOnHold.reason, heldAt = system.now)
       }
       on terminateSubcontractor: command TerminateSubcontractor is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, stateValue = ActiveSubcontractorData.stateValue, info = ActiveSubcontractorData.info, terminatedAt = system.now)
-        tell event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now)
+      }
+      on subcontractorTerminated: event SubcontractorTerminated is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = subcontractorTerminated.subcontractorId, reason = subcontractorTerminated.reason, stateValue = SubcontractorStatus.Terminated, info = ActiveSubcontractorData.info, terminatedAt = subcontractorTerminated.terminatedAt)
+      }
+      on subcontractorPutOnHold: event SubcontractorPutOnHold is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.OnHoldState with record Subcontractor.OnHoldSubcontractorData(subcontractorId = subcontractorPutOnHold.subcontractorId, reason = subcontractorPutOnHold.reason, stateValue = SubcontractorStatus.OnHold, info = ActiveSubcontractorData.info, heldAt = subcontractorPutOnHold.heldAt, insurance = ActiveSubcontractorData.insurance, subcontracts = ActiveSubcontractorData.subcontracts, payApplications = ActiveSubcontractorData.payApplications, ratings = ActiveSubcontractorData.ratings)
+      }
+      on updateInfo: command UpdateInfo is {
+        yield event InfoUpdated(subcontractorId = updateInfo.subcontractorId, info = updateInfo.info, updatedAt = system.now)
+      }
+      on infoUpdated: event InfoUpdated is {
+        set field Subcontractor.ActiveState.info to infoUpdated.info
+      }
+      on submitPayApplication: command SubmitPayApplication is {
+        yield event PayApplicationSubmitted(subcontractorId = submitPayApplication.subcontractorId, application = submitPayApplication.application)
+      }
+      on payApplicationSubmitted: event PayApplicationSubmitted is {
+        append payApplicationSubmitted.application to field Subcontractor.ActiveState.payApplications
+      }
+      on ratePerformance: command RatePerformance is {
+        yield event PerformanceRated(subcontractorId = ratePerformance.subcontractorId, rating = ratePerformance.rating)
+      }
+      on performanceRated: event PerformanceRated is {
+        append performanceRated.rating to field Subcontractor.ActiveState.ratings
+      }
+      on updateInsurance: command UpdateInsurance is {
+        yield event InsuranceUpdated(subcontractorId = updateInsurance.subcontractorId, updatedAt = system.now, insurance = updateInsurance.insurance)
+      }
+      on insuranceUpdated: event InsuranceUpdated is {
+        set field Subcontractor.ActiveState.insurance to insuranceUpdated.insurance
+      }
+      on approvePayApplication: command ApprovePayApplication is {
+        yield event PayApplicationApproved(subcontractorId = approvePayApplication.subcontractorId, applicationId = approvePayApplication.applicationId, amountApproved = approvePayApplication.amountApproved, approvedAt = system.now)
+      }
+      on payApplicationApproved: event PayApplicationApproved is {
+        append payApplicationApproved.applicationId to field Subcontractor.ActiveState.approvedPayApplications
       }
     } with {
       briefly "While ActiveState"
@@ -808,12 +886,16 @@ entity Subcontractor as router is {
   state OnHoldState of record Subcontractor.OnHoldSubcontractorData is {
     initial handler OnHoldStateHandler is {
       on reactivateSubcontractor: command ReactivateSubcontractor is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.ActiveState with record Subcontractor.ActiveSubcontractorData(subcontractorId = reactivateSubcontractor.subcontractorId, stateValue = OnHoldSubcontractorData.stateValue, info = OnHoldSubcontractorData.info, insurance = OnHoldSubcontractorData.insurance, subcontracts = OnHoldSubcontractorData.subcontracts, payApplications = OnHoldSubcontractorData.payApplications, ratings = OnHoldSubcontractorData.ratings)
-        tell event SubcontractorReactivated(subcontractorId = reactivateSubcontractor.subcontractorId, reactivatedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorReactivated(subcontractorId = reactivateSubcontractor.subcontractorId, reactivatedAt = system.now)
       }
       on terminateSubcontractor: command TerminateSubcontractor is {
-        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, stateValue = OnHoldSubcontractorData.stateValue, info = OnHoldSubcontractorData.info, terminatedAt = system.now)
-        tell event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now) to entity SubcontractorContext.Subcontractor
+        yield event SubcontractorTerminated(subcontractorId = terminateSubcontractor.subcontractorId, reason = terminateSubcontractor.reason, terminatedAt = system.now)
+      }
+      on subcontractorTerminated: event SubcontractorTerminated is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.TerminatedState with record Subcontractor.TerminatedSubcontractorData(subcontractorId = subcontractorTerminated.subcontractorId, reason = subcontractorTerminated.reason, stateValue = SubcontractorStatus.Terminated, info = OnHoldSubcontractorData.info, terminatedAt = subcontractorTerminated.terminatedAt)
+      }
+      on subcontractorReactivated: event SubcontractorReactivated is {
+        morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.ActiveState with record Subcontractor.ActiveSubcontractorData(subcontractorId = subcontractorReactivated.subcontractorId, stateValue = SubcontractorStatus.Active, info = OnHoldSubcontractorData.info, insurance = OnHoldSubcontractorData.insurance, subcontracts = OnHoldSubcontractorData.subcontracts, payApplications = OnHoldSubcontractorData.payApplications, ratings = OnHoldSubcontractorData.ratings, approvedPayApplications = empty)
       }
     } with {
       briefly "While OnHoldState"
@@ -835,57 +917,9 @@ entity Subcontractor as router is {
   }
   // Handler
   handler SubcontractorHandler is {
-    on init(info: type SubcontractorInfo, insurance: type Insurance+) is {
-      morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.PendingState with record Subcontractor.PendingSubcontractorData(subcontractorId = self.id, info = info, insurance = insurance, stateValue = prompt("the state value of this pending subcontractor data"), registeredAt = prompt("the registered at of this pending subcontractor data"))
-      tell event SubcontractorRegistered(subcontractorId = self.id, info = info, registeredAt = prompt("the registered at of this subcontractor registered")) to entity SubcontractorContext.Subcontractor
-    }
-    on updateInfo: command UpdateInfo is {
-      tell event InfoUpdated(subcontractorId = updateInfo.subcontractorId, info = updateInfo.info, updatedAt = system.now) to entity SubcontractorContext.Subcontractor
-    }
-    on updateInsurance: command UpdateInsurance is {
-      tell event InsuranceUpdated(subcontractorId = updateInsurance.subcontractorId, updatedAt = system.now) to entity SubcontractorContext.Subcontractor
-    }
-    on submitPayApplication: command SubmitPayApplication is {
-      tell event PayApplicationSubmitted(subcontractorId = submitPayApplication.subcontractorId, application = submitPayApplication.application) to entity SubcontractorContext.Subcontractor
-    }
-    on approvePayApplication: command ApprovePayApplication is {
-      tell event PayApplicationApproved(subcontractorId = approvePayApplication.subcontractorId, applicationId = approvePayApplication.applicationId, amountApproved = approvePayApplication.amountApproved, approvedAt = system.now) to entity SubcontractorContext.Subcontractor
-    }
-    on ratePerformance: command RatePerformance is {
-      tell event PerformanceRated(subcontractorId = ratePerformance.subcontractorId, rating = ratePerformance.rating) to entity SubcontractorContext.Subcontractor
-    }
-    on infoUpdated: event InfoUpdated is {
-      do "apply InfoUpdated to the subcontractor so it can be persisted and replayed"
-    }
-    on insuranceUpdated: event InsuranceUpdated is {
-      do "apply InsuranceUpdated to the subcontractor so it can be persisted and replayed"
-    }
-    on payApplicationApproved: event PayApplicationApproved is {
-      do "apply PayApplicationApproved to the subcontractor so it can be persisted and replayed"
-    }
-    on payApplicationSubmitted: event PayApplicationSubmitted is {
-      do "apply PayApplicationSubmitted to the subcontractor so it can be persisted and replayed"
-    }
-    on performanceRated: event PerformanceRated is {
-      do "apply PerformanceRated to the subcontractor so it can be persisted and replayed"
-    }
-    on subcontractAwarded: event SubcontractAwarded is {
-      do "apply SubcontractAwarded to the subcontractor so it can be persisted and replayed"
-    }
-    on subcontractorApproved: event SubcontractorApproved is {
-      do "apply SubcontractorApproved to the subcontractor so it can be persisted and replayed"
-    }
-    on subcontractorPutOnHold: event SubcontractorPutOnHold is {
-      do "apply SubcontractorPutOnHold to the subcontractor so it can be persisted and replayed"
-    }
-    on subcontractorReactivated: event SubcontractorReactivated is {
-      do "apply SubcontractorReactivated to the subcontractor so it can be persisted and replayed"
-    }
-    on subcontractorRegistered: event SubcontractorRegistered is {
-      do "apply SubcontractorRegistered to the subcontractor so it can be persisted and replayed"
-    }
-    on subcontractorTerminated: event SubcontractorTerminated is {
-      do "apply SubcontractorTerminated to the subcontractor so it can be persisted and replayed"
+    on init(info: type SubcontractorInfo, insurance: type Insurance+, registeredAt: TimeStamp) is {
+      morph entity SubcontractorContext.Subcontractor to state SubcontractorContext.Subcontractor.PendingState with record Subcontractor.PendingSubcontractorData(subcontractorId = self.id, info = info, insurance = insurance, stateValue = SubcontractorStatus.Pending, registeredAt = registeredAt)
+      send event SubcontractorRegistered(subcontractorId = self.id, info = info, registeredAt = registeredAt) to outlet SubcontractorContext.Subcontractor.SubcontractorEvents2
     }
   } with {
     briefly "Processes subcontractor commands"

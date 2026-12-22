@@ -38,7 +38,7 @@ A row of scripts/folds/f42-decisions.tsv for (model, Entity, Event)
 overrides the rules: `model  Entity  Event  States  statements`. States is a
 comma list (the fold, with the command that yields it, goes to each) or `*`
 (where the fold already is). Statements are `;`-separated RIDDL with `{S}`
-for the state and `e.` for the event, plus two directives:
+for the state, `{R}` its record, `e.` the event (`{e}` the event itself), plus two directives:
   +Record.f: T       add optional/collection field f to Record (and `f =
                      empty` to every constructor of it)
   >f: T = expr       the event gains field f; the yield in the command that
@@ -395,7 +395,7 @@ def decided(ev, b, st):
         if x.startswith("+") or x.startswith(">"):
             continue
         rec = next((r for n, r, *_ in states_now() if n == st), "")
-        out.append(re.sub(r"\be\.", b + ".", x.replace("{S}", st).replace("{R}", rec)))
+        out.append(re.sub(r"\be\.", b + ".", x.replace("{S}", st).replace("{R}", rec).replace("{e}", b)))
     return out
 
 

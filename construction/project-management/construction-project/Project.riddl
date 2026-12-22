@@ -1,5 +1,5 @@
 // Construction Project - Project Entity
-entity Project as router is {
+event-sourced entity Project as router is {
   type ProjectCommand is one of {
     Project.ApproveProject or Project.StartProject or Project.AddTask or Project.UpdateTaskProgress or Project.CompleteMilestone or Project.SubmitChangeOrder or Project.ApproveChangeOrder or Project.UpdateBudget or Project.PutOnHold or Project.ResumeProject or Project.CompleteProject or Project.CancelProject
   } with {
@@ -58,7 +58,7 @@ entity Project as router is {
     }
   }
   // Commands
-  command ApproveProject is {
+  command ApproveProject yields event ProjectApproved is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -77,7 +77,7 @@ entity Project as router is {
       |Approves project to proceed.
     }
   }
-  command StartProject is {
+  command StartProject yields event ProjectStarted is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -96,7 +96,7 @@ entity Project as router is {
       |Marks project as started.
     }
   }
-  command AddTask is {
+  command AddTask yields event TaskAdded is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -115,7 +115,7 @@ entity Project as router is {
       |Adds a task to the project.
     }
   }
-  command UpdateTaskProgress is {
+  command UpdateTaskProgress yields event TaskProgressUpdated is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -140,7 +140,7 @@ entity Project as router is {
       |Updates task completion.
     }
   }
-  command CompleteMilestone is {
+  command CompleteMilestone yields event MilestoneCompleted is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -165,7 +165,7 @@ entity Project as router is {
       |Marks milestone as complete.
     }
   }
-  command SubmitChangeOrder is {
+  command SubmitChangeOrder yields event ChangeOrderSubmitted is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -184,7 +184,7 @@ entity Project as router is {
       |Submits a change order.
     }
   }
-  command ApproveChangeOrder is {
+  command ApproveChangeOrder yields event ChangeOrderApproved is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -209,7 +209,7 @@ entity Project as router is {
       |Approves a change order.
     }
   }
-  command UpdateBudget is {
+  command UpdateBudget yields event BudgetUpdated is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -234,7 +234,7 @@ entity Project as router is {
       |Updates project budget.
     }
   }
-  command PutOnHold is {
+  command PutOnHold yields event ProjectPutOnHold is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -253,7 +253,7 @@ entity Project as router is {
       |Puts project on hold.
     }
   }
-  command ResumeProject is {
+  command ResumeProject yields event ProjectResumed is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -266,7 +266,7 @@ entity Project as router is {
       |Resumes held project.
     }
   }
-  command CompleteProject is {
+  command CompleteProject yields event ProjectCompleted is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -297,7 +297,7 @@ entity Project as router is {
       |Marks project as complete.
     }
   }
-  command CancelProject is {
+  command CancelProject yields event ProjectCancelled is {
     projectId: ProjectId with {
       briefly "Project ID"
       described as {
@@ -605,6 +605,9 @@ entity Project as router is {
         |Completion time.
       }
     }
+    finalBudget: ProjectBudget with {
+      briefly "Final budget"
+    }
   } with {
     briefly "Project was completed"
     described as {
@@ -790,6 +793,24 @@ entity Project as router is {
         |Start time.
       }
     }
+    approvedChangeOrders: UUID* with {
+      briefly "approvedChangeOrders"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedMilestones: UUID* with {
+      briefly "completedMilestones"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    progressUpdates: TaskProgressUpdated* with {
+      briefly "progressUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "In progress project data"
     described as {
@@ -957,12 +978,28 @@ entity Project as router is {
         reply projectResult
       }
       on approveProject: command ApproveProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.ApprovedState with record Project.ApprovedProjectData(projectId = approveProject.projectId, stateValue = PlanningProjectData.stateValue, info = PlanningProjectData.info, budget = PlanningProjectData.budget, schedule = PlanningProjectData.schedule, tasks = PlanningProjectData.tasks, approvedAt = system.now)
-        tell event ProjectApproved(projectId = approveProject.projectId, approvedAt = system.now) to entity ProjectContext.Project
+        yield event ProjectApproved(projectId = approveProject.projectId, approvedAt = system.now)
       }
       on cancelProject: command CancelProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = cancelProject.projectId, reason = cancelProject.reason, stateValue = PlanningProjectData.stateValue, info = PlanningProjectData.info, cancelledAt = system.now)
-        tell event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now) to entity ProjectContext.Project
+        yield event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now)
+      }
+      on projectApproved: event ProjectApproved is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.ApprovedState with record Project.ApprovedProjectData(projectId = projectApproved.projectId, stateValue = ProjectStatus.Approved, info = PlanningProjectData.info, budget = PlanningProjectData.budget, schedule = PlanningProjectData.schedule, tasks = PlanningProjectData.tasks, approvedAt = projectApproved.approvedAt)
+      }
+      on projectCancelled: event ProjectCancelled is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = projectCancelled.projectId, reason = projectCancelled.reason, stateValue = ProjectStatus.Cancelled, info = PlanningProjectData.info, cancelledAt = projectCancelled.cancelledAt)
+      }
+      on updateBudget: command UpdateBudget is {
+        yield event BudgetUpdated(projectId = updateBudget.projectId, budget = updateBudget.budget, updatedAt = system.now)
+      }
+      on budgetUpdated: event BudgetUpdated is {
+        set field Project.PlanningState.budget to budgetUpdated.budget
+      }
+      on addTask: command AddTask is {
+        yield event TaskAdded(projectId = addTask.projectId, task = addTask.task, addedAt = system.now)
+      }
+      on taskAdded: event TaskAdded is {
+        append taskAdded.task to field Project.PlanningState.tasks
       }
     } with {
       briefly "PlanningState init handler"
@@ -979,12 +1016,28 @@ entity Project as router is {
   state ApprovedState of record Project.ApprovedProjectData is {
     initial handler ApprovedStateHandler is {
       on startProject: command StartProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.InProgressState with record Project.InProgressProjectData(projectId = startProject.projectId, stateValue = ApprovedProjectData.stateValue, info = ApprovedProjectData.info, budget = ApprovedProjectData.budget, schedule = ApprovedProjectData.schedule, tasks = ApprovedProjectData.tasks, changeOrders = empty, currentPhase = ProjectPhase.Preconstruction, startedAt = system.now)
-        tell event ProjectStarted(projectId = startProject.projectId, actualStart = startProject.actualStart, startedAt = system.now) to entity ProjectContext.Project
+        yield event ProjectStarted(projectId = startProject.projectId, actualStart = startProject.actualStart, startedAt = system.now)
       }
       on cancelProject: command CancelProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = cancelProject.projectId, reason = cancelProject.reason, stateValue = ApprovedProjectData.stateValue, info = ApprovedProjectData.info, cancelledAt = system.now)
-        tell event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now) to entity ProjectContext.Project
+        yield event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now)
+      }
+      on projectCancelled: event ProjectCancelled is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = projectCancelled.projectId, reason = projectCancelled.reason, stateValue = ProjectStatus.Cancelled, info = ApprovedProjectData.info, cancelledAt = projectCancelled.cancelledAt)
+      }
+      on projectStarted: event ProjectStarted is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.InProgressState with record Project.InProgressProjectData(projectId = projectStarted.projectId, stateValue = ProjectStatus.InProgress, info = ApprovedProjectData.info, budget = ApprovedProjectData.budget, schedule = ApprovedProjectData.schedule, tasks = ApprovedProjectData.tasks, changeOrders = empty, currentPhase = ProjectPhase.Preconstruction, startedAt = projectStarted.startedAt, approvedChangeOrders = empty, completedMilestones = empty, progressUpdates = empty)
+      }
+      on updateBudget: command UpdateBudget is {
+        yield event BudgetUpdated(projectId = updateBudget.projectId, budget = updateBudget.budget, updatedAt = system.now)
+      }
+      on budgetUpdated: event BudgetUpdated is {
+        set field Project.ApprovedState.budget to budgetUpdated.budget
+      }
+      on addTask: command AddTask is {
+        yield event TaskAdded(projectId = addTask.projectId, task = addTask.task, addedAt = system.now)
+      }
+      on taskAdded: event TaskAdded is {
+        append taskAdded.task to field Project.ApprovedState.tasks
       }
     } with {
       briefly "While ApprovedState"
@@ -1001,16 +1054,58 @@ entity Project as router is {
   state InProgressState of record Project.InProgressProjectData is {
     initial handler InProgressStateHandler is {
       on putOnHold: command PutOnHold is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.OnHoldState with record Project.OnHoldProjectData(projectId = putOnHold.projectId, reason = putOnHold.reason, stateValue = InProgressProjectData.stateValue, info = InProgressProjectData.info, heldAt = system.now, budget = InProgressProjectData.budget, schedule = InProgressProjectData.schedule, tasks = InProgressProjectData.tasks, changeOrders = InProgressProjectData.changeOrders, currentPhase = InProgressProjectData.currentPhase, startedAt = InProgressProjectData.startedAt)
-        tell event ProjectPutOnHold(projectId = putOnHold.projectId, reason = putOnHold.reason, heldAt = system.now) to entity ProjectContext.Project
+        yield event ProjectPutOnHold(projectId = putOnHold.projectId, reason = putOnHold.reason, heldAt = system.now)
       }
       on completeProject: command CompleteProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.CompletedState with record Project.CompletedProjectData(projectId = completeProject.projectId, actualEnd = completeProject.actualEnd, stateValue = InProgressProjectData.stateValue, info = InProgressProjectData.info, finalBudget = completeProject.finalBudget, completedAt = system.now)
-        tell event ProjectCompleted(projectId = completeProject.projectId, actualEnd = completeProject.actualEnd, completedAt = system.now) to entity ProjectContext.Project
+        yield event ProjectCompleted(projectId = completeProject.projectId, actualEnd = completeProject.actualEnd, completedAt = system.now, finalBudget = completeProject.finalBudget)
       }
       on cancelProject: command CancelProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = cancelProject.projectId, reason = cancelProject.reason, stateValue = InProgressProjectData.stateValue, info = InProgressProjectData.info, cancelledAt = system.now)
-        tell event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now) to entity ProjectContext.Project
+        yield event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now)
+      }
+      on projectCancelled: event ProjectCancelled is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = projectCancelled.projectId, reason = projectCancelled.reason, stateValue = ProjectStatus.Cancelled, info = InProgressProjectData.info, cancelledAt = projectCancelled.cancelledAt)
+      }
+      on projectPutOnHold: event ProjectPutOnHold is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.OnHoldState with record Project.OnHoldProjectData(projectId = projectPutOnHold.projectId, reason = projectPutOnHold.reason, stateValue = ProjectStatus.OnHold, info = InProgressProjectData.info, heldAt = projectPutOnHold.heldAt, budget = InProgressProjectData.budget, schedule = InProgressProjectData.schedule, tasks = InProgressProjectData.tasks, changeOrders = InProgressProjectData.changeOrders, currentPhase = InProgressProjectData.currentPhase, startedAt = InProgressProjectData.startedAt)
+      }
+      on projectCompleted: event ProjectCompleted is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.CompletedState with record Project.CompletedProjectData(projectId = projectCompleted.projectId, actualEnd = projectCompleted.actualEnd, stateValue = ProjectStatus.Completed, info = InProgressProjectData.info, finalBudget = projectCompleted.finalBudget, completedAt = projectCompleted.completedAt)
+      }
+      on updateBudget: command UpdateBudget is {
+        yield event BudgetUpdated(projectId = updateBudget.projectId, budget = updateBudget.budget, updatedAt = system.now)
+      }
+      on budgetUpdated: event BudgetUpdated is {
+        set field Project.InProgressState.budget to budgetUpdated.budget
+      }
+      on submitChangeOrder: command SubmitChangeOrder is {
+        yield event ChangeOrderSubmitted(projectId = submitChangeOrder.projectId, changeOrder = submitChangeOrder.changeOrder)
+      }
+      on changeOrderSubmitted: event ChangeOrderSubmitted is {
+        append changeOrderSubmitted.changeOrder to field Project.InProgressState.changeOrders
+      }
+      on addTask: command AddTask is {
+        yield event TaskAdded(projectId = addTask.projectId, task = addTask.task, addedAt = system.now)
+      }
+      on taskAdded: event TaskAdded is {
+        append taskAdded.task to field Project.InProgressState.tasks
+      }
+      on approveChangeOrder: command ApproveChangeOrder is {
+        yield event ChangeOrderApproved(projectId = approveChangeOrder.projectId, changeOrderId = approveChangeOrder.changeOrderId, approvedAt = system.now)
+      }
+      on changeOrderApproved: event ChangeOrderApproved is {
+        append changeOrderApproved.changeOrderId to field Project.InProgressState.approvedChangeOrders
+      }
+      on completeMilestone: command CompleteMilestone is {
+        yield event MilestoneCompleted(projectId = completeMilestone.projectId, milestoneId = completeMilestone.milestoneId, completedDate = completeMilestone.completedDate)
+      }
+      on milestoneCompleted: event MilestoneCompleted is {
+        append milestoneCompleted.milestoneId to field Project.InProgressState.completedMilestones
+      }
+      on updateTaskProgress: command UpdateTaskProgress is {
+        yield event TaskProgressUpdated(projectId = updateTaskProgress.projectId, taskId = updateTaskProgress.taskId, percentComplete = updateTaskProgress.percentComplete, updatedAt = system.now)
+      }
+      on taskProgressUpdated: event TaskProgressUpdated is {
+        append taskProgressUpdated to field Project.InProgressState.progressUpdates
       }
     } with {
       briefly "While InProgressState"
@@ -1027,12 +1122,16 @@ entity Project as router is {
   state OnHoldState of record Project.OnHoldProjectData is {
     initial handler OnHoldStateHandler is {
       on resumeProject: command ResumeProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.InProgressState with record Project.InProgressProjectData(projectId = resumeProject.projectId, stateValue = OnHoldProjectData.stateValue, info = OnHoldProjectData.info, budget = OnHoldProjectData.budget, schedule = OnHoldProjectData.schedule, tasks = OnHoldProjectData.tasks, changeOrders = OnHoldProjectData.changeOrders, currentPhase = OnHoldProjectData.currentPhase, startedAt = OnHoldProjectData.startedAt)
-        tell event ProjectResumed(projectId = resumeProject.projectId, resumedAt = system.now) to entity ProjectContext.Project
+        yield event ProjectResumed(projectId = resumeProject.projectId, resumedAt = system.now)
       }
       on cancelProject: command CancelProject is {
-        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = cancelProject.projectId, reason = cancelProject.reason, stateValue = OnHoldProjectData.stateValue, info = OnHoldProjectData.info, cancelledAt = system.now)
-        tell event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now) to entity ProjectContext.Project
+        yield event ProjectCancelled(projectId = cancelProject.projectId, reason = cancelProject.reason, cancelledAt = system.now)
+      }
+      on projectCancelled: event ProjectCancelled is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.CancelledState with record Project.CancelledProjectData(projectId = projectCancelled.projectId, reason = projectCancelled.reason, stateValue = ProjectStatus.Cancelled, info = OnHoldProjectData.info, cancelledAt = projectCancelled.cancelledAt)
+      }
+      on projectResumed: event ProjectResumed is {
+        morph entity ProjectContext.Project to state ProjectContext.Project.InProgressState with record Project.InProgressProjectData(projectId = projectResumed.projectId, stateValue = ProjectStatus.InProgress, info = OnHoldProjectData.info, budget = OnHoldProjectData.budget, schedule = OnHoldProjectData.schedule, tasks = OnHoldProjectData.tasks, changeOrders = OnHoldProjectData.changeOrders, currentPhase = OnHoldProjectData.currentPhase, startedAt = OnHoldProjectData.startedAt, approvedChangeOrders = empty, completedMilestones = empty, progressUpdates = empty)
       }
     } with {
       briefly "While OnHoldState"
@@ -1060,66 +1159,9 @@ entity Project as router is {
   }
   // Handler
   handler ProjectHandler is {
-    on init(info: type ProjectInfo, budget: type ProjectBudget, schedule: type ProjectSchedule) is {
-      morph entity ProjectContext.Project to state ProjectContext.Project.PlanningState with record Project.PlanningProjectData(projectId = self.id, info = info, budget = budget, schedule = schedule, stateValue = prompt("the state value of this planning project data"), tasks = prompt("the tasks of this planning project data"), createdAt = prompt("the created at of this planning project data"))
-      tell event ProjectCreated(projectId = self.id, info = info, createdAt = prompt("the created at of this project created")) to entity ProjectContext.Project
-    }
-    on addTask: command AddTask is {
-      tell event TaskAdded(projectId = addTask.projectId, task = addTask.task, addedAt = system.now) to entity ProjectContext.Project
-    }
-    on updateTaskProgress: command UpdateTaskProgress is {
-      tell event TaskProgressUpdated(projectId = updateTaskProgress.projectId, taskId = updateTaskProgress.taskId, percentComplete = updateTaskProgress.percentComplete, updatedAt = system.now) to entity ProjectContext.Project
-    }
-    on completeMilestone: command CompleteMilestone is {
-      tell event MilestoneCompleted(projectId = completeMilestone.projectId, milestoneId = completeMilestone.milestoneId, completedDate = completeMilestone.completedDate) to entity ProjectContext.Project
-    }
-    on submitChangeOrder: command SubmitChangeOrder is {
-      tell event ChangeOrderSubmitted(projectId = submitChangeOrder.projectId, changeOrder = submitChangeOrder.changeOrder) to entity ProjectContext.Project
-    }
-    on approveChangeOrder: command ApproveChangeOrder is {
-      tell event ChangeOrderApproved(projectId = approveChangeOrder.projectId, changeOrderId = approveChangeOrder.changeOrderId, approvedAt = system.now) to entity ProjectContext.Project
-    }
-    on updateBudget: command UpdateBudget is {
-      tell event BudgetUpdated(projectId = updateBudget.projectId, budget = updateBudget.budget, updatedAt = system.now) to entity ProjectContext.Project
-    }
-    on budgetUpdated: event BudgetUpdated is {
-      do "apply BudgetUpdated to the project so it can be persisted and replayed"
-    }
-    on changeOrderApproved: event ChangeOrderApproved is {
-      do "apply ChangeOrderApproved to the project so it can be persisted and replayed"
-    }
-    on changeOrderSubmitted: event ChangeOrderSubmitted is {
-      do "apply ChangeOrderSubmitted to the project so it can be persisted and replayed"
-    }
-    on milestoneCompleted: event MilestoneCompleted is {
-      do "apply MilestoneCompleted to the project so it can be persisted and replayed"
-    }
-    on projectApproved: event ProjectApproved is {
-      do "apply ProjectApproved to the project so it can be persisted and replayed"
-    }
-    on projectCancelled: event ProjectCancelled is {
-      do "apply ProjectCancelled to the project so it can be persisted and replayed"
-    }
-    on projectCompleted: event ProjectCompleted is {
-      do "apply ProjectCompleted to the project so it can be persisted and replayed"
-    }
-    on projectCreated: event ProjectCreated is {
-      do "apply ProjectCreated to the project so it can be persisted and replayed"
-    }
-    on projectPutOnHold: event ProjectPutOnHold is {
-      do "apply ProjectPutOnHold to the project so it can be persisted and replayed"
-    }
-    on projectResumed: event ProjectResumed is {
-      do "apply ProjectResumed to the project so it can be persisted and replayed"
-    }
-    on projectStarted: event ProjectStarted is {
-      do "apply ProjectStarted to the project so it can be persisted and replayed"
-    }
-    on taskAdded: event TaskAdded is {
-      do "apply TaskAdded to the project so it can be persisted and replayed"
-    }
-    on taskProgressUpdated: event TaskProgressUpdated is {
-      do "apply TaskProgressUpdated to the project so it can be persisted and replayed"
+    on init(info: type ProjectInfo, budget: type ProjectBudget, schedule: type ProjectSchedule, createdAt: TimeStamp) is {
+      morph entity ProjectContext.Project to state ProjectContext.Project.PlanningState with record Project.PlanningProjectData(projectId = self.id, info = info, budget = budget, schedule = schedule, stateValue = ProjectStatus.Planning, tasks = prompt("the tasks of this planning project data"), createdAt = createdAt)
+      send event ProjectCreated(projectId = self.id, info = info, createdAt = createdAt) to outlet ProjectContext.Project.ProjectEvents2
     }
   } with {
     briefly "Processes project commands"

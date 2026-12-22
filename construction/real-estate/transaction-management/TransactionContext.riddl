@@ -120,38 +120,38 @@ context TransactionContext as router is {
       forward getTransaction to outlet TransactionContext.TransactionQueriesOut
     }
     on initiateTransaction: command TransactionContext.InitiateTransaction is {
-      let newTransaction = create entity TransactionContext.Transaction(transactionType = initiateTransaction.transactionType, property = initiateTransaction.property, seller = initiateTransaction.seller)
+      let newTransaction = create entity TransactionContext.Transaction(transactionType = initiateTransaction.transactionType, property = initiateTransaction.property, seller = initiateTransaction.seller, initiatedAt = system.now)
       log newTransaction
     }
     on submitOffer: command Transaction.SubmitOffer is {
-      send submitOffer to outlet TransactionContext.TransactionCommandStreamOut
+      forward submitOffer to outlet TransactionContext.TransactionCommandStreamOut
     }
     on counterOffer: command Transaction.CounterOffer is {
-      send counterOffer to outlet TransactionContext.TransactionCommandStreamOut
+      forward counterOffer to outlet TransactionContext.TransactionCommandStreamOut
     }
     on acceptOffer: command Transaction.AcceptOffer is {
-      send acceptOffer to outlet TransactionContext.TransactionCommandStreamOut
+      forward acceptOffer to outlet TransactionContext.TransactionCommandStreamOut
     }
     on executeContract: command Transaction.ExecuteContract is {
-      send executeContract to outlet TransactionContext.TransactionCommandStreamOut
+      forward executeContract to outlet TransactionContext.TransactionCommandStreamOut
     }
     on satisfyContingency: command Transaction.SatisfyContingency is {
-      send satisfyContingency to outlet TransactionContext.TransactionCommandStreamOut
+      forward satisfyContingency to outlet TransactionContext.TransactionCommandStreamOut
     }
     on waiveContingency: command Transaction.WaiveContingency is {
-      send waiveContingency to outlet TransactionContext.TransactionCommandStreamOut
+      forward waiveContingency to outlet TransactionContext.TransactionCommandStreamOut
     }
     on enterEscrow: command Transaction.EnterEscrow is {
-      send enterEscrow to outlet TransactionContext.TransactionCommandStreamOut
+      forward enterEscrow to outlet TransactionContext.TransactionCommandStreamOut
     }
     on scheduleClosing: command Transaction.ScheduleClosing is {
-      send scheduleClosing to outlet TransactionContext.TransactionCommandStreamOut
+      forward scheduleClosing to outlet TransactionContext.TransactionCommandStreamOut
     }
     on completeClosing: command Transaction.CompleteClosing is {
-      send completeClosing to outlet TransactionContext.TransactionCommandStreamOut
+      forward completeClosing to outlet TransactionContext.TransactionCommandStreamOut
     }
     on cancelTransaction: command Transaction.CancelTransaction is {
-      send cancelTransaction to outlet TransactionContext.TransactionCommandStreamOut
+      forward cancelTransaction to outlet TransactionContext.TransactionCommandStreamOut
     }
     on transactionResult: result Transaction.TransactionResult is {
       send transactionResult to outlet TransactionContext.TransactionResultStreamOut
@@ -213,7 +213,8 @@ context TransactionContext as router is {
       |The model's side of the DocumentService conversation.
     }
   }
-  adaptor FromEscrowService from context EscrowService as flow is { 
+  adaptor FromEscrowService from context EscrowService as merge is { 
+    inlet TransactionAnswers is type TransactionEvent
     inlet FromEscrowServiceIn is type EscrowService.EscrowServiceEvent
     outlet FromEscrowServiceToTransactionContext is type TransactionContext.FromEscrowServiceCommand
     handler FromEscrowServiceHandler is {
@@ -224,6 +225,12 @@ context TransactionContext as router is {
       on fundsDisbursed: event EscrowService.FundsDisbursed is {
         let item0: type Transaction.CompleteClosing = prompt("translate the fundsDisbursed event into a CompleteClosing, funds reaching the parties is the last act of closing, so the closing is completed")
         send item0 to outlet TransactionContext.FromEscrowService.FromEscrowServiceToTransactionContext
+      }
+      on escrowEntered: event Transaction.EscrowEntered is {
+        log escrowEntered
+      }
+      on closingCompleted: event Transaction.ClosingCompleted is {
+        log closingCompleted
       }
       on other is {
         error "Unexpected message for adaptor FromEscrowService"
@@ -267,7 +274,8 @@ context TransactionContext as router is {
       |The model's side of the EscrowService conversation.
     }
   }
-  adaptor FromLenderService from context LenderService as flow is { 
+  adaptor FromLenderService from context LenderService as merge is { 
+    inlet TransactionAnswers is event Transaction.ContingencySatisfied
     inlet FromLenderServiceIn is type LenderService.LenderServiceEvent
     outlet FromLenderServiceToTransactionContext is command Transaction.SatisfyContingency
     handler FromLenderServiceHandler is {
@@ -278,6 +286,9 @@ context TransactionContext as router is {
       on loanApproved: event LenderService.LoanApproved is {
         let item0: type Transaction.SatisfyContingency = prompt("translate the loanApproved event into a SatisfyContingency, loan approval is what satisfies the financing contingency the offer was made subject to")
         send item0 to outlet TransactionContext.FromLenderService.FromLenderServiceToTransactionContext
+      }
+      on contingencySatisfied: event Transaction.ContingencySatisfied is {
+        log contingencySatisfied
       }
       on other is {
         error "Unexpected message for adaptor FromLenderService"
@@ -337,13 +348,17 @@ context TransactionContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromTitleService from context TitleService as flow is { 
+  adaptor FromTitleService from context TitleService as merge is { 
+    inlet TransactionAnswers is event Transaction.ContingencySatisfied
     inlet FromTitleServiceIn is event TitleService.TitleSearchCompleted
     outlet FromTitleServiceToTransactionContext is command Transaction.SatisfyContingency
     handler FromTitleServiceHandler is {
       on titleSearchCompleted: event TitleService.TitleSearchCompleted is {
         let item0: type Transaction.SatisfyContingency = prompt("translate the titleSearchCompleted event into a SatisfyContingency, a clear title search is what satisfies the title contingency")
         send item0 to outlet TransactionContext.FromTitleService.FromTitleServiceToTransactionContext
+      }
+      on contingencySatisfied: event Transaction.ContingencySatisfied is {
+        log contingencySatisfied
       }
       on other is {
         error "Unexpected message for adaptor FromTitleService"
@@ -1036,7 +1051,13 @@ context TransactionContext as router is {
       |persistence.
     }
   }
+  connector 'FromEscrowService Transaction Answers' is from outlet TransactionContext.TransactionEventSplit.TransactionEventSplitToFromEscrowService to inlet TransactionContext.FromEscrowService.TransactionAnswers
+  connector 'FromLenderService Transaction Answers' is from outlet TransactionContext.TransactionEventSplit.TransactionEventSplitToFromLenderService to inlet TransactionContext.FromLenderService.TransactionAnswers
+  connector 'FromTitleService Transaction Answers' is from outlet TransactionContext.TransactionEventSplit.TransactionEventSplitToFromTitleService to inlet TransactionContext.FromTitleService.TransactionAnswers
   streamlet TransactionEventSplit as split is {
+    outlet TransactionEventSplitToFromEscrowService is type TransactionEvent
+    outlet TransactionEventSplitToFromLenderService is event Transaction.ContingencySatisfied
+    outlet TransactionEventSplitToFromTitleService is event Transaction.ContingencySatisfied
     outlet TransactionEventSplitToToTitleService is type TransactionEvent
     outlet TransactionEventSplitToToNotificationService is type TransactionEvent
     outlet TransactionEventSplitToToEscrowService is type TransactionEvent
@@ -1065,12 +1086,15 @@ context TransactionContext as router is {
         send contractExecuted to outlet TransactionEventSplitToToDocumentService
       }
       on contingencySatisfied: event Transaction.ContingencySatisfied is {
+        send contingencySatisfied to outlet TransactionEventSplitToFromLenderService
+        send contingencySatisfied to outlet TransactionEventSplitToFromTitleService
         send contingencySatisfied to outlet TransactionEventSplitToTransactionAnalytics
       }
       on contingencyWaived: event Transaction.ContingencyWaived is {
         send contingencyWaived to outlet TransactionEventSplitToTransactionAnalytics
       }
       on escrowEntered: event Transaction.EscrowEntered is {
+        send escrowEntered to outlet TransactionEventSplitToFromEscrowService
         send escrowEntered to outlet TransactionEventSplitToTransactionAnalytics
         send escrowEntered to outlet TransactionEventSplitToToEscrowService
       }
@@ -1079,6 +1103,7 @@ context TransactionContext as router is {
         send closingScheduled to outlet TransactionEventSplitToToNotificationService
       }
       on closingCompleted: event Transaction.ClosingCompleted is {
+        send closingCompleted to outlet TransactionEventSplitToFromEscrowService
         send closingCompleted to outlet TransactionEventSplitToTransactionAnalytics
         send closingCompleted to outlet TransactionEventSplitToToNotificationService
         send closingCompleted to outlet TransactionEventSplitToToEscrowService

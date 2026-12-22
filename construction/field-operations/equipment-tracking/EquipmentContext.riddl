@@ -133,35 +133,35 @@ context EquipmentContext as router is {
       forward getEquipment to outlet EquipmentContext.EquipmentQueriesOut
     }
     on registerEquipment: command EquipmentContext.RegisterEquipment is {
-      let newEquipment = create entity EquipmentContext.Equipment(equipmentType = registerEquipment.equipmentType, name = registerEquipment.name, make = registerEquipment.make, model = registerEquipment.model, serialNumber = registerEquipment.serialNumber)
+      let newEquipment = create entity EquipmentContext.Equipment(equipmentType = registerEquipment.equipmentType, name = registerEquipment.name, make = registerEquipment.make, model = registerEquipment.model, serialNumber = registerEquipment.serialNumber, registeredAt = system.now)
       log newEquipment
     }
     on assignToSite: command Equipment.AssignToSite is {
-      send assignToSite to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward assignToSite to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on returnFromSite: command Equipment.ReturnFromSite is {
-      send returnFromSite to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward returnFromSite to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on updateLocation: command Equipment.UpdateLocation is {
-      send updateLocation to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward updateLocation to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on recordMeterReading: command Equipment.RecordMeterReading is {
-      send recordMeterReading to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward recordMeterReading to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on scheduleMaintenance: command Equipment.ScheduleMaintenance is {
-      send scheduleMaintenance to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward scheduleMaintenance to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on completeMaintenance: command Equipment.CompleteMaintenance is {
-      send completeMaintenance to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward completeMaintenance to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on markOutOfService: command Equipment.MarkOutOfService is {
-      send markOutOfService to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward markOutOfService to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on returnToService: command Equipment.ReturnToService is {
-      send returnToService to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward returnToService to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on disposeEquipment: command Equipment.DisposeEquipment is {
-      send disposeEquipment to outlet EquipmentContext.EquipmentCommandStreamOut
+      forward disposeEquipment to outlet EquipmentContext.EquipmentCommandStreamOut
     }
     on equipmentResult: result Equipment.EquipmentResult is {
       send equipmentResult to outlet EquipmentContext.EquipmentResultStreamOut
@@ -179,7 +179,8 @@ context EquipmentContext as router is {
   }
   connector 'EquipmentCommand Stream Intake' is from outlet EquipmentContext.EquipmentCommandStreamOut to inlet EquipmentContext.Equipment.EquipmentCommands
   connector 'EquipmentResult Stream Egress' is from outlet EquipmentContext.Equipment.EquipmentReplies to inlet EquipmentContext.EquipmentResultStreamIn
-  adaptor FromJobSiteService from context JobSiteService as flow is { 
+  adaptor FromJobSiteService from context JobSiteService as merge is { 
+    inlet EquipmentAnswers is event Equipment.EquipmentReturned
     inlet FromJobSiteServiceIn is type JobSiteService.JobSiteServiceEvent
     outlet FromJobSiteServiceToEquipmentContext is command Equipment.ReturnFromSite
     handler FromJobSiteServiceHandler is {
@@ -189,6 +190,9 @@ context EquipmentContext as router is {
       }
       on siteCreated: event JobSiteService.SiteCreated is {
         do "a new site is somewhere equipment can later go; nothing moves until it is assigned"
+      }
+      on equipmentReturned: event Equipment.EquipmentReturned is {
+        log equipmentReturned
       }
       on other is {
         error "Unexpected message for adaptor FromJobSiteService"
@@ -205,13 +209,17 @@ context EquipmentContext as router is {
       |The model's side of the JobSiteService conversation.
     }
   }
-  adaptor FromMaintenanceService from context MaintenanceService as flow is { 
+  adaptor FromMaintenanceService from context MaintenanceService as merge is { 
+    inlet EquipmentAnswers is event Equipment.MaintenanceCompleted
     inlet FromMaintenanceServiceIn is event MaintenanceService.WorkOrderCompleted
     outlet FromMaintenanceServiceToEquipmentContext is command Equipment.CompleteMaintenance
     handler FromMaintenanceServiceHandler is {
       on workOrderCompleted: event MaintenanceService.WorkOrderCompleted is {
         let item0: type Equipment.CompleteMaintenance = prompt("translate the workOrderCompleted event into a CompleteMaintenance, the work order finishing is what completes the equipment's maintenance")
         send item0 to outlet EquipmentContext.FromMaintenanceService.FromMaintenanceServiceToEquipmentContext
+      }
+      on maintenanceCompleted: event Equipment.MaintenanceCompleted is {
+        log maintenanceCompleted
       }
       on other is {
         error "Unexpected message for adaptor FromMaintenanceService"
@@ -264,7 +272,8 @@ context EquipmentContext as router is {
   connector 'GPSAdapter Intake' is from outlet EquipmentContext.GPSAdapter.GPSAdapterToEquipmentContext to inlet EquipmentContext.EquipmentContextFromGPSAdapter with {
     briefly "What GPSAdapter makes of that news, on its way in"
   }
-  adaptor GPSAdapter from context GPSTrackingService as flow is { 
+  adaptor GPSAdapter from context GPSTrackingService as merge is { 
+    inlet EquipmentAnswers is event Equipment.LocationUpdated
     inlet GPSAdapterIn is event GPSTrackingService.LocationPing
     outlet GPSAdapterToEquipmentContext is command Equipment.UpdateLocation
     handler GPSEvents is {
@@ -272,6 +281,9 @@ context EquipmentContext as router is {
         do "Update equipment location from GPS"
         let updateLocation: type Equipment.UpdateLocation = prompt("the equipment location this GPS ping reports")
         send updateLocation to outlet EquipmentContext.GPSAdapter.GPSAdapterToEquipmentContext
+      }
+      on locationUpdated: event Equipment.LocationUpdated is {
+        log locationUpdated
       }
       on other is {
         error "Unexpected message for adaptor GPSAdapter"
@@ -893,7 +905,13 @@ context EquipmentContext as router is {
       |persistence.
     }
   }
+  connector 'FromJobSiteService Equipment Answers' is from outlet EquipmentContext.EquipmentEventSplit.EquipmentEventSplitToFromJobSiteService to inlet EquipmentContext.FromJobSiteService.EquipmentAnswers
+  connector 'FromMaintenanceService Equipment Answers' is from outlet EquipmentContext.EquipmentEventSplit.EquipmentEventSplitToFromMaintenanceService to inlet EquipmentContext.FromMaintenanceService.EquipmentAnswers
+  connector 'GPSAdapter Equipment Answers' is from outlet EquipmentContext.EquipmentEventSplit.EquipmentEventSplitToGPSAdapter to inlet EquipmentContext.GPSAdapter.EquipmentAnswers
   streamlet EquipmentEventSplit as split is {
+    outlet EquipmentEventSplitToFromJobSiteService is event Equipment.EquipmentReturned
+    outlet EquipmentEventSplitToFromMaintenanceService is event Equipment.MaintenanceCompleted
+    outlet EquipmentEventSplitToGPSAdapter is event Equipment.LocationUpdated
     outlet EquipmentEventSplitToToNotificationService is type EquipmentEvent
     outlet EquipmentEventSplitToMaintenanceAdapter is type EquipmentEvent
     inlet EquipmentEventSplitIn is type EquipmentEvent
@@ -906,9 +924,11 @@ context EquipmentContext as router is {
         send equipmentAssigned to outlet EquipmentEventSplitToFleetAnalytics
       }
       on equipmentReturned: event Equipment.EquipmentReturned is {
+        send equipmentReturned to outlet EquipmentEventSplitToFromJobSiteService
         send equipmentReturned to outlet EquipmentEventSplitToFleetAnalytics
       }
       on locationUpdated: event Equipment.LocationUpdated is {
+        send locationUpdated to outlet EquipmentEventSplitToGPSAdapter
         send locationUpdated to outlet EquipmentEventSplitToFleetAnalytics
         send locationUpdated to outlet EquipmentEventSplitToToNotificationService
       }
@@ -920,6 +940,7 @@ context EquipmentContext as router is {
         send maintenanceScheduled to outlet EquipmentEventSplitToToNotificationService
       }
       on maintenanceCompleted: event Equipment.MaintenanceCompleted is {
+        send maintenanceCompleted to outlet EquipmentEventSplitToFromMaintenanceService
         send maintenanceCompleted to outlet EquipmentEventSplitToFleetAnalytics
       }
       on markedOutOfService: event Equipment.MarkedOutOfService is {
