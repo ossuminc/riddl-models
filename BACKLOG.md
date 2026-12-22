@@ -151,6 +151,42 @@ NOT a yielded event: `on init` takes the time as a parameter (the creating
 context passes `system.now`; init itself re-runs on replay), morphs, and
 `send`s the creation event, with no fold.
 
+**Conversion in progress (Reid: "convert the remaining", 2026-12-20;
+derived values "compute now", 2026-12-22).** Committed: pilot (3),
+`d4999fe0e` commerce (6), `24bff1482` construction (4). 113 to go, one
+commit per sector, every model at 0 of every severity before it lands.
+
+Per batch (all scripts run with `python3 -P`):
+1. the automated half is already in the tree for all 113 (dirty on
+   purpose; backup `target/f42-rest.patch`). To regenerate from HEAD: per
+   line of `target/f42-todo-rest.txt` run `scripts/folds/f42-mech.sh M E`
+   (~30 min for all), then `f42-folds.py M E`, then
+   `RIDDLC=~/.cache/riddlc/2.9.0/bin/riddlc scripts/yield-prompts/census.py
+   --apply --own <models>`
+2. `scripts/folds/model-warnings.py <models> > w.jsonl`, then
+   `f42-sheet.py w.jsonl M E` prints states, prose folds and findings
+3. write rows in `scripts/folds/f42-decisions.tsv` (format in
+   `f42-folds.py`'s header: placement states, statements, `+Rec.f: T?`,
+   `>f: T = c.x`, `Y:Ev.f` for a yield prompt) and rerun `f42-folds.py M
+   E`; fix the rest by hand (morph-after-morph, constructor faults,
+   `msg-yield-mismatch`)
+4. REVIEW the automatic statements in `target/f42-folds.log` for the
+   batch: same-name and same-type matches were wrong several times
+   (a register's openedAt over the store's; offers placed in escrow)
+5. `git stash push -- <every other converted model>`, `sh
+   target/f3/gates.sh`, commit by path, `git stash pop`
+
+Conventions settled in batches 1-2: progress on one element of a
+collection is an id set (`deliveredSubOrders: SubOrderId*`) or a log of
+the events (`progressUpdates: TaskProgressUpdated*`), not an element
+rebuild; a value type that must be constructed (`Money`) becomes a
+`record`; a command declares one `yields`, so a second outcome is a
+command the clause tells to its own entity; paused states take only what
+the domain says they take. Four models no longer parse after the
+mechanical half (Credential, Competency, Engagement, Ticket) and need
+reading first. Keep snapshots OUT of the repo tree: the build and the
+sweep scan everything with a `.conf`.
+
 **Same family: 6 do-nothing `on other` clauses** (grep, 2026-11-11), in
 medication-dispensing `DispensingContext.riddl:936`, supply-chain
 `SupplyContext.riddl:878`, and radiology-workflow `RadiologyContext.riddl`

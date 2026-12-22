@@ -9,12 +9,17 @@ Development journal for active work on the riddl-models repository.
 `~/.cache/riddlc/2.9.0/bin/riddlc`; pass it as `RIDDLC` for manual runs.
 `../bin/riddlc` is `2.8.6-12-832a4388`, the commit 2.9.0 was cut from.
 
-**In flight** (Reid's order, 2026-12-19): #4 and #8 DONE. #42 SURVEYED and
-STOPPED at a design checkpoint: converting its 126 lifecycle entities is
-not mechanical (BACKLOG #42 lists the blockers and three options); waiting
-on Reid. Next after that: #40/F7 `query one`, #44 F2/F5/F6, #30, #9, #34,
-#23, #29, re-measure #1. Decisions taken while Reid was AFK are listed in
-this NOTEBOOK's 2026-12-19 entry for his review. Run
+**In flight: #42, converting the 126 lifecycle entities** (Reid chose
+the pilot, then "convert the rest", 2026-12-19/20; and "compute derived
+values now", 2026-12-22). Done and committed: the pilot (3), batch 1
+commerce (6), batch 2 construction (4). **113 entities in 113 models
+remain, and the tree is DIRTY on purpose**: those models hold the
+regenerable automated half (mech + f42-folds + census), uncommitted
+because each still needs hand decisions. Backup:
+`target/f42-rest.patch`. The method, the lists (`target/f42-todo-rest.txt`,
+`target/f42-rest2.txt`) and how to regenerate from scratch are in BACKLOG
+#42 "Conversion in progress". Next after #42: #40/F7 `query one`, #44
+F2/F5/F6, #30, #9, #34, #23, #29, re-measure #1. Run
 `/ossuminc-skills:check-tasks` at the start of the next session.
 
 **Standing rules:**
@@ -69,6 +74,35 @@ Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
 **Run `/ossuminc-skills:check-tasks` in the new session.**
 
 ---
+
+## 2026-12-22 — #42: the pilot, then 13 entities converted, and what it cost
+
+The pilot (LearnerEnrollment, JobSite, Bid) said 2-3 minutes an entity.
+That was true of the pilot and wrong as an estimate: none of its three
+had yield prompts, and the rest of the corpus has 300. Commerce's six
+took most of a context. **A pilot measures only the classes its sample
+contains; check the sample's blocker mix against the population's before
+quoting a per-unit cost.**
+
+What turned out mechanical: answer wiring (an existing ruling and tool),
+morph-after-morph (`colocate-folds.py`), status fields (by enumerator),
+creation (init takes the time; creators pass `system.now`), and about
+350 folds stated from the event against the state record. What did not:
+about 480 folds and 150 derived yield values, and the automatic
+statements themselves need review. Same-name and same-type matching put
+a register's open time over the store's, a credit limit into the
+requested limit, and offers into escrow. The rules were tightened (a
+type match must share a word; placement needs more than a timestamp),
+and the review step stays.
+
+Language facts learned: an event type is usable as a field type (a log of
+events); `sum of removing from xs where k == v as x by expr` composes;
+`all of xs as x where p` is the predicate; a `type X is {}` cannot be
+constructed, so a value that must be computed (`Money`) becomes a
+`record`; a command declares one `yields`, so a second outcome is a
+command its clause tells to its own entity. And `python3 -P` is required
+for anything in `scripts/folds/`: its `collections.py` shadows the
+stdlib module.
 
 ## 2026-12-19 — F3's last 33 closed; the backlog ranked
 
