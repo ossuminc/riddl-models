@@ -12,8 +12,8 @@ Development journal for active work on the riddl-models repository.
 **In flight: #42, converting the 126 lifecycle entities** (Reid chose
 the pilot, then "convert the rest", 2026-12-19/20; and "compute derived
 values now", 2026-12-22). Done and committed: the pilot (3) and six
-sector batches through natural-resources (81 entities in all, listed
-in BACKLOG #42). **45 entities in 45 models remain
+sector batches through investment (105 entities in all, listed in
+BACKLOG #42). **21 entities in 21 models remain
 (`target/f42-rest2.txt`), and the tree is DIRTY on purpose**:
 those models hold the
 regenerable automated half (mech + f42-folds + census), uncommitted

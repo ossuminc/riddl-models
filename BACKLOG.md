@@ -157,10 +157,11 @@ derived values "compute now", 2026-12-22).** Committed: pilot (3),
 education (6), `b1dda557a` engineering (7), `a81bf2a75` entertainment (8),
 `8aa38d171` finance (7), `208eb71f2` healthcare (10), `809b65895` and
 `1ae31458e` manufacturing (10), `a8757eb79` marketing (10), `b050bcaa3`
-natural-resources (10); explicit states back-filled in `76e692dd0` and
-`f0341a6de`. 45 to go (`target/f42-rest2.txt`), one commit per sector,
-every model at 0 of every severity before it lands. Sectors left:
-logistics 9, telecommunications 8, investment 7, technology 7,
+natural-resources (10), `eb2ce711a` logistics (9), `b5e1ee758`
+telecommunications (8), `684942e6f` investment (7); explicit states
+back-filled in `76e692dd0` and `f0341a6de`. 21 to go
+(`target/f42-rest2.txt`), one commit per sector, every model at 0 of
+every severity before it lands. Sectors left: technology 7,
 professional-services 6, utilities 5, hospitality 1, insurance 1,
 transportation 1.
 
@@ -213,7 +214,12 @@ the domain says they take. Batches 3-6 added:
   leaves a path with no yield; carry the value on the command and
   `require` that it matches state (Training `RegisterTrainee`)
 - narrowing matches the exact path: guard `playoff.currentRound`, not
-  `playoff`
+  `playoff`; and only the STATEMENT form narrows (`when x != empty then
+  <statements> end`); a value-form `when` does not, even in its then
+  branch, so branch on an optional at statement level (UsageRecord)
+- a command that yielded success or failure on a prompt (AnalyticsReport,
+  ClientReport) yields success, is refused without its inputs, and gets
+  a separate Fail command with an operator input
 The automatic statements were wrong in nearly every batch: a set of
 the OLD value (`fromQuality`, `oldStatus`, `oldPricing`), a remove
 by a key every element shares (all sessions removed on one cancelled
