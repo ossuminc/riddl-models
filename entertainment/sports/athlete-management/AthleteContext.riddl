@@ -1,5 +1,6 @@
 // Athlete Management - Athlete Context
 context AthleteContext as router is {
+  inlet AthleteAnswers is event Athlete.AthleteReinstated
   command RegisterAthlete is {
     profile: AthleteProfile with {
       briefly "Profile"
@@ -128,6 +129,9 @@ context AthleteContext as router is {
       forward transferAthlete to outlet AthleteContext.AthleteCommandStreamOut
     }
     on suspendAthlete: command Athlete.SuspendAthlete is {
+      when suspendAthlete.suspendedUntil != empty then
+        send command Athlete.ReinstateAthlete(athleteId = suspendAthlete.athleteId) to outlet AthleteContext.AthleteCommandStreamOut at suspendAthlete.suspendedUntil otherwise system.now
+      end
       forward suspendAthlete to outlet AthleteContext.AthleteCommandStreamOut
     }
     on retireAthlete: command Athlete.RetireAthlete is {
@@ -135,6 +139,9 @@ context AthleteContext as router is {
     }
     on athleteResult: result Athlete.AthleteResult is {
       send athleteResult to outlet AthleteContext.AthleteResultStreamOut
+    }
+    on athleteReinstated: event Athlete.AthleteReinstated is {
+      log athleteReinstated
     }
     on other is {
       error "Unexpected message at the AthleteContext boundary"
@@ -187,6 +194,9 @@ context AthleteContext as router is {
       }
       on athleteSuspended: event Athlete.AthleteSuspended is {
         log athleteSuspended
+      }
+      on athleteReinstated: event Athlete.AthleteReinstated is {
+        log athleteReinstated
       }
       on other is {
         error "Unexpected message for adaptor ToLeagueRegistry"
@@ -258,7 +268,7 @@ context AthleteContext as router is {
   include "types.riddl"
   include "Athlete.riddl"
   type AthleteRepositoryCommand is one of {
-    AthleteContext.AthleteRepository.PersistAthleteRegistered or AthleteContext.AthleteRepository.PersistAthleteRetired or AthleteContext.AthleteRepository.PersistAthleteSuspended or AthleteContext.AthleteRepository.PersistAthleteTransferred or AthleteContext.AthleteRepository.PersistContractSigned or AthleteContext.AthleteRepository.PersistInjuryCleared or AthleteContext.AthleteRepository.PersistInjuryRecorded or AthleteContext.AthleteRepository.PersistPerformanceRecorded or AthleteContext.AthleteRepository.PersistTrainingProgramAssigned
+    AthleteContext.AthleteRepository.PersistAthleteRegistered or AthleteContext.AthleteRepository.PersistAthleteRetired or AthleteContext.AthleteRepository.PersistAthleteSuspended or AthleteContext.AthleteRepository.PersistAthleteReinstated or AthleteContext.AthleteRepository.PersistAthleteTransferred or AthleteContext.AthleteRepository.PersistContractSigned or AthleteContext.AthleteRepository.PersistInjuryCleared or AthleteContext.AthleteRepository.PersistInjuryRecorded or AthleteContext.AthleteRepository.PersistPerformanceRecorded or AthleteContext.AthleteRepository.PersistTrainingProgramAssigned
   } with {
     briefly "Anything that writes AthleteRepository"
     described as {
@@ -297,6 +307,27 @@ context AthleteContext as router is {
       briefly "Persist AthleteSuspended"
       described as {
         |Instructs this repository to apply AthleteSuspended to the stored row. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
+    command PersistAthleteReinstated is {
+      athleteId: AthleteId with {
+        briefly "Row addressed"
+        described as {
+          |Which stored row AthleteReinstated applies to.
+        }
+      }
+      reinstatedAt: TimeStamp? with {
+        briefly "Reinstateed at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist AthleteReinstated"
+      described as {
+        |Instructs this repository to apply AthleteReinstated to the stored row. A
         |persistence command, not a domain command: it declares no `yields`
         |because storing a row records no new entity state.
       }
@@ -537,6 +568,12 @@ context AthleteContext as router is {
           |As the persisting projector last wrote it.
         }
       }
+      reinstatedAt: TimeStamp? with {
+        briefly "Reinstated at"
+        described as {
+          |As the persisting projector last wrote it.
+        }
+      }
       newTeamId: TeamId? with {
         briefly "New team id"
         described as {
@@ -641,6 +678,9 @@ context AthleteContext as router is {
     handler AthletePersistence is {
       on persistAthleteSuspended: command PersistAthleteSuspended is {
         update AthleteData.athletes set reason = persistAthleteSuspended.reason, suspendedAt = persistAthleteSuspended.suspendedAt where athleteId == persistAthleteSuspended.athleteId
+      }
+      on persistAthleteReinstated: command PersistAthleteReinstated is {
+        update AthleteData.athletes set reinstatedAt = persistAthleteReinstated.reinstatedAt where athleteId == persistAthleteReinstated.athleteId
       }
       on persistAthleteTransferred: command PersistAthleteTransferred is {
         update AthleteData.athletes set newTeamId = persistAthleteTransferred.newTeamId, transferredAt = persistAthleteTransferred.transferredAt where athleteId == persistAthleteTransferred.athleteId
@@ -748,6 +788,10 @@ context AthleteContext as router is {
         tell command AthleteContext.AthleteRepository.PersistAthleteSuspended(athleteId = athleteSuspended.athleteId, reason = athleteSuspended.reason, suspendedAt = athleteSuspended.suspendedAt) to repository AthleteContext.AthleteRepository
         do "apply AthleteSuspended to the AthleteMetrics projection"
       }
+      on athleteReinstated: event Athlete.AthleteReinstated is {
+        tell command AthleteContext.AthleteRepository.PersistAthleteReinstated(athleteId = athleteReinstated.athleteId, reinstatedAt = athleteReinstated.reinstatedAt) to repository AthleteContext.AthleteRepository
+        do "apply AthleteReinstated to the AthleteMetrics projection"
+      }
       on athleteTransferred: event Athlete.AthleteTransferred is {
         tell command AthleteContext.AthleteRepository.PersistAthleteTransferred(athleteId = athleteTransferred.athleteId, newTeamId = athleteTransferred.newTeamId, transferredAt = athleteTransferred.transferredAt) to repository AthleteContext.AthleteRepository
         do "apply AthleteTransferred to the AthleteMetrics projection"
@@ -790,7 +834,9 @@ context AthleteContext as router is {
       |Athlete and roster analytics.
     }
   }
+  connector 'AthleteContext Athlete Answers' is from outlet AthleteContext.AthleteEventSplit.AthleteEventSplitToAthleteContext to inlet AthleteContext.AthleteAnswers
   streamlet AthleteEventSplit as split is {
+    outlet AthleteEventSplitToAthleteContext is event Athlete.AthleteReinstated
     outlet AthleteEventSplitToToMedicalSystem is type AthleteEvent
     outlet AthleteEventSplitToToLeagueRegistry is type AthleteEvent
     inlet AthleteEventSplitIn is type AthleteEvent
@@ -822,6 +868,11 @@ context AthleteContext as router is {
       on athleteSuspended: event Athlete.AthleteSuspended is {
         send athleteSuspended to outlet AthleteEventSplitToToLeagueRegistry
         send athleteSuspended to outlet AthleteEventSplitToAthleteMetrics
+      }
+      on athleteReinstated: event Athlete.AthleteReinstated is {
+        send athleteReinstated to outlet AthleteEventSplitToAthleteContext
+        send athleteReinstated to outlet AthleteEventSplitToToLeagueRegistry
+        send athleteReinstated to outlet AthleteEventSplitToAthleteMetrics
       }
       on athleteRetired: event Athlete.AthleteRetired is {
         send athleteRetired to outlet AthleteEventSplitToAthleteMetrics

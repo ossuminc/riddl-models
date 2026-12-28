@@ -1,7 +1,7 @@
 // Athlete Management - Athlete Entity
 event-sourced entity Athlete as router is {
   type AthleteCommand is one of {
-    Athlete.SignContract or Athlete.RecordInjury or Athlete.ClearInjury or Athlete.RecordPerformance or Athlete.AssignTrainingProgram or Athlete.TransferAthlete or Athlete.SuspendAthlete or Athlete.RetireAthlete or Athlete.RecordMedicalHistory
+    Athlete.SignContract or Athlete.RecordInjury or Athlete.ClearInjury or Athlete.RecordPerformance or Athlete.AssignTrainingProgram or Athlete.TransferAthlete or Athlete.SuspendAthlete or Athlete.ReinstateAthlete or Athlete.RetireAthlete or Athlete.RecordMedicalHistory
   } with {
     briefly "Athlete command alternation"
     described as {
@@ -168,7 +168,7 @@ event-sourced entity Athlete as router is {
         |Suspension reason.
       }
     }
-    suspendedUntil: Date? with {
+    suspendedUntil: TimeStamp? with {
       briefly "Until"
       described as {
         |Suspension end date.
@@ -178,6 +178,19 @@ event-sourced entity Athlete as router is {
     briefly "Suspend athlete"
     described as {
       |Suspends athlete from competition.
+    }
+  }
+  command ReinstateAthlete yields event AthleteReinstated is {
+    athleteId: AthleteId with {
+      briefly "Athlete ID"
+      described as {
+        |Athlete identifier.
+      }
+    }
+  } with {
+    briefly "Reinstate athlete"
+    described as {
+      |Reinstates athlete from competition.
     }
   }
   command RetireAthlete yields event AthleteRetired is {
@@ -425,6 +438,25 @@ event-sourced entity Athlete as router is {
       |Emitted when an athlete is suspended.
     }
   }
+  event AthleteReinstated is {
+    athleteId: AthleteId with {
+      briefly "Athlete"
+      described as {
+        |Athlete ID.
+      }
+    }
+    reinstatedAt: TimeStamp with {
+      briefly "Reinstateed"
+      described as {
+        |Reinstatement time.
+      }
+    }
+  } with {
+    briefly "Athlete reinstated"
+    described as {
+      |Emitted when an athlete is reinstated.
+    }
+  }
   event AthleteRetired is {
     athleteId: AthleteId with {
       briefly "Athlete"
@@ -531,6 +563,79 @@ event-sourced entity Athlete as router is {
         |Registration time.
       }
     }
+    clearedInjuries: InjuryId* with {
+      briefly "clearedInjuries"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    medicalHistory: MedicalHistoryRecorded? with {
+      briefly "medicalHistory"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "Active athlete state"
+    described as {
+      |State for an active athlete.
+    }
+  }
+  record SuspendedStateData is {
+    athleteId: AthleteId with {
+      briefly "Athlete"
+      described as {
+        |Athlete ID.
+      }
+    }
+    profile: AthleteProfile with {
+      briefly "Profile"
+      described as {
+        |Athlete profile.
+      }
+    }
+    teamId: TeamId with {
+      briefly "Team"
+      described as {
+        |Current team.
+      }
+    }
+    athleteStatus: AthleteStatus with {
+      briefly "Status"
+      described as {
+        |Athlete status.
+      }
+    }
+    currentContract: ContractInfo? with {
+      briefly "Contract"
+      described as {
+        |Current contract.
+      }
+    }
+    injuries: InjuryRecord* with {
+      briefly "Injuries"
+      described as {
+        |Injury history.
+      }
+    }
+    performanceStats: PerformanceStat* with {
+      briefly "Stats"
+      described as {
+        |Performance history.
+      }
+    }
+    trainingPrograms: TrainingProgram* with {
+      briefly "Programs"
+      described as {
+        |Training programs.
+      }
+    }
+    registeredAt: TimeStamp with {
+      briefly "Registered"
+      described as {
+        |Registration time.
+      }
+    }
     suspensionReason: String(1,500)? with {
       briefly "suspensionReason"
       described as {
@@ -550,9 +655,9 @@ event-sourced entity Athlete as router is {
       }
     }
   } with {
-    briefly "Active athlete state"
+    briefly "SuspendedState data"
     described as {
-      |State for an active athlete.
+      |The athlete while it is in SuspendedState.
     }
   }
   record RetiredStateData is {
@@ -648,8 +753,7 @@ event-sourced entity Athlete as router is {
         yield event AthleteSuspended(athleteId = suspendAthlete.athleteId, reason = suspendAthlete.reason, suspendedAt = system.now)
       }
       on athleteSuspended: event AthleteSuspended is {
-        set field Athlete.ActiveState.athleteStatus to AthleteStatus.Suspended
-        set field Athlete.ActiveState.suspensionReason to athleteSuspended.reason
+        morph entity AthleteContext.Athlete to state AthleteContext.Athlete.SuspendedState with record Athlete.SuspendedStateData(athleteId = ActiveStateData.athleteId, profile = ActiveStateData.profile, teamId = ActiveStateData.teamId, athleteStatus = AthleteStatus.Suspended, currentContract = ActiveStateData.currentContract, injuries = ActiveStateData.injuries, performanceStats = ActiveStateData.performanceStats, trainingPrograms = ActiveStateData.trainingPrograms, registeredAt = ActiveStateData.registeredAt, suspensionReason = athleteSuspended.reason, clearedInjuries = ActiveStateData.clearedInjuries, medicalHistory = ActiveStateData.medicalHistory)
       }
       on transferAthlete: command TransferAthlete is {
         yield event AthleteTransferred(athleteId = transferAthlete.athleteId, newTeamId = transferAthlete.newTeamId, transferredAt = system.now)
@@ -681,6 +785,32 @@ event-sourced entity Athlete as router is {
       |Athlete is active.
     }
   }
+  state SuspendedState of record Athlete.SuspendedStateData is {
+    initial handler SuspendedStateHandler is {
+      on reinstateAthlete: command ReinstateAthlete is {
+        yield event AthleteReinstated(athleteId = reinstateAthlete.athleteId, reinstatedAt = system.now)
+      }
+      on athleteReinstated: event AthleteReinstated is {
+        morph entity AthleteContext.Athlete to state AthleteContext.Athlete.ActiveState with record Athlete.ActiveStateData(athleteId = SuspendedStateData.athleteId, profile = SuspendedStateData.profile, teamId = SuspendedStateData.teamId, athleteStatus = AthleteStatus.Active, currentContract = SuspendedStateData.currentContract, injuries = SuspendedStateData.injuries, performanceStats = SuspendedStateData.performanceStats, trainingPrograms = SuspendedStateData.trainingPrograms, registeredAt = SuspendedStateData.registeredAt, clearedInjuries = SuspendedStateData.clearedInjuries, medicalHistory = SuspendedStateData.medicalHistory)
+      }
+      on retireAthlete: command RetireAthlete is {
+        yield event AthleteRetired(athleteId = retireAthlete.athleteId, retiredAt = system.now)
+      }
+      on athleteRetired: event AthleteRetired is {
+        morph entity AthleteContext.Athlete to state AthleteContext.Athlete.RetiredState with record Athlete.RetiredStateData(athleteId = athleteRetired.athleteId, profile = SuspendedStateData.profile, retiredAt = athleteRetired.retiredAt, careerStats = empty)
+      }
+    } with {
+      briefly "While SuspendedState"
+      described as {
+        |The commands and folds accepted while the athlete is in SuspendedState.
+      }
+    }
+  } with {
+    briefly "SuspendedState state"
+    described as {
+      |Entered from ActiveState by AthleteSuspended; it holds everything ActiveState held, so AthleteReinstated restores it.
+    }
+  }
   state RetiredState of record Athlete.RetiredStateData with {
     briefly "Retired state"
     described as {
@@ -689,7 +819,7 @@ event-sourced entity Athlete as router is {
   }
   handler AthleteHandler is {
     on init(profile: type AthleteProfile, teamId: type TeamId, registeredAt: TimeStamp) is {
-      morph entity AthleteContext.Athlete to state AthleteContext.Athlete.ActiveState with record Athlete.ActiveStateData(athleteId = self.id, profile = profile, teamId = teamId, athleteStatus = AthleteStatus.Active, currentContract = empty, injuries = empty, performanceStats = empty, trainingPrograms = empty, registeredAt = registeredAt, suspensionReason = empty, clearedInjuries = empty, medicalHistory = empty)
+      morph entity AthleteContext.Athlete to state AthleteContext.Athlete.ActiveState with record Athlete.ActiveStateData(athleteId = self.id, profile = profile, teamId = teamId, athleteStatus = AthleteStatus.Active, currentContract = empty, injuries = empty, performanceStats = empty, trainingPrograms = empty, registeredAt = registeredAt, clearedInjuries = empty, medicalHistory = empty)
       send event AthleteRegistered(athleteId = self.id, profile = profile, registeredAt = registeredAt) to outlet AthleteContext.Athlete.AthleteEvents2
     }
     on getAthlete: query GetAthlete is {
