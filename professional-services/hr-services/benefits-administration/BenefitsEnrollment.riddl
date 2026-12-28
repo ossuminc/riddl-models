@@ -1,5 +1,5 @@
 // Benefits Administration - BenefitsEnrollment Entity
-entity BenefitsEnrollment as router is {
+event-sourced entity BenefitsEnrollment as router is {
   type BenefitsEnrollmentCommand is one of {
     BenefitsEnrollment.SelectPlan or BenefitsEnrollment.AddDependent or BenefitsEnrollment.RemoveDependent or BenefitsEnrollment.SubmitEnrollment or BenefitsEnrollment.ApproveEnrollment or BenefitsEnrollment.DenyEnrollment or BenefitsEnrollment.RecordLifeEvent or BenefitsEnrollment.InitiateCobra or BenefitsEnrollment.TerminateEnrollment or BenefitsEnrollment.RecordCompensationBasis or BenefitsEnrollment.RecordPlanTerms
   } with {
@@ -57,7 +57,7 @@ entity BenefitsEnrollment as router is {
       |Result carrying the requested BenefitsEnrollment data.
     }
   }
-  command SelectPlan is {
+  command SelectPlan yields event PlanSelected is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -76,7 +76,7 @@ entity BenefitsEnrollment as router is {
       |Selects a benefits plan for the enrollment.
     }
   }
-  command AddDependent is {
+  command AddDependent yields event DependentAdded is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -95,7 +95,7 @@ entity BenefitsEnrollment as router is {
       |Adds a dependent to the enrollment.
     }
   }
-  command RemoveDependent is {
+  command RemoveDependent yields event DependentRemoved is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -114,7 +114,7 @@ entity BenefitsEnrollment as router is {
       |Removes a dependent from the enrollment.
     }
   }
-  command SubmitEnrollment is {
+  command SubmitEnrollment yields event EnrollmentSubmitted is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -133,7 +133,7 @@ entity BenefitsEnrollment as router is {
       |Submits enrollment elections for approval.
     }
   }
-  command ApproveEnrollment is {
+  command ApproveEnrollment yields event EnrollmentApproved is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -152,7 +152,7 @@ entity BenefitsEnrollment as router is {
       |Approves enrollment elections.
     }
   }
-  command DenyEnrollment is {
+  command DenyEnrollment yields event EnrollmentDenied is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -171,7 +171,7 @@ entity BenefitsEnrollment as router is {
       |Denies enrollment elections.
     }
   }
-  command RecordLifeEvent is {
+  command RecordLifeEvent yields event LifeEventRecorded is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -190,7 +190,7 @@ entity BenefitsEnrollment as router is {
       |Records a qualifying life event for mid-year changes.
     }
   }
-  command InitiateCobra is {
+  command InitiateCobra yields event CobraInitiated is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -209,7 +209,7 @@ entity BenefitsEnrollment as router is {
       |Initiates COBRA continuation coverage.
     }
   }
-  command TerminateEnrollment is {
+  command TerminateEnrollment yields event EnrollmentTerminated is {
     enrollmentId: EnrollmentId with {
       briefly "Enrollment ID"
       described as {
@@ -234,7 +234,7 @@ entity BenefitsEnrollment as router is {
       |Terminates benefits enrollment.
     }
   }
-  command RecordCompensationBasis is {
+  command RecordCompensationBasis yields event CompensationBasisRecorded is {
     enrollmentId: EnrollmentId with {
       briefly "benefits enrollment addressed"
       described as {
@@ -259,7 +259,7 @@ entity BenefitsEnrollment as router is {
       |Carries an answer obtained from an external service into the benefits enrollment.
     }
   }
-  command RecordPlanTerms is {
+  command RecordPlanTerms yields event PlanTermsRecorded is {
     enrollmentId: EnrollmentId with {
       briefly "benefits enrollment addressed"
       described as {
@@ -653,10 +653,53 @@ entity BenefitsEnrollment as router is {
         |Creation time.
       }
     }
+    approvedBy: String(3,100)? with {
+      briefly "approvedBy"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    compensationBasis: CompensationBasisRecorded? with {
+      briefly "compensationBasis"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    planTerms: PlanTermsRecorded? with {
+      briefly "planTerms"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active enrollment state"
     described as {
       |State for an active benefits enrollment.
+    }
+  }
+  record DeniedEnrollmentData is {
+    enrollmentId: EnrollmentId with {
+      briefly "Enrollment"
+      described as {
+        |Enrollment ID.
+      }
+    }
+    denialReason: String(3,500) with {
+      briefly "denialReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    deniedAt: TimeStamp with {
+      briefly "deniedAt"
+      described as {
+        |When EnrollmentDenied happened.
+      }
+    }
+  } with {
+    briefly "DeniedEnrollment data"
+    described as {
+      |The benefitsenrollment while it is in DeniedEnrollment.
     }
   }
   record TerminatedEnrollmentData is {
@@ -703,8 +746,71 @@ entity BenefitsEnrollment as router is {
         reply benefitsEnrollmentResult
       }
       on terminateEnrollment: command TerminateEnrollment is {
-        morph entity BenefitsContext.BenefitsEnrollment to state BenefitsContext.BenefitsEnrollment.TerminatedEnrollment with record BenefitsEnrollment.TerminatedEnrollmentData(enrollmentId = terminateEnrollment.enrollmentId, terminationDate = terminateEnrollment.terminationDate, reason = terminateEnrollment.reason, employeeId = ActiveEnrollmentData.employeeId, terminatedAt = system.now)
-        tell event EnrollmentTerminated(enrollmentId = terminateEnrollment.enrollmentId, terminationDate = terminateEnrollment.terminationDate, reason = terminateEnrollment.reason, terminatedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
+        yield event EnrollmentTerminated(enrollmentId = terminateEnrollment.enrollmentId, terminationDate = terminateEnrollment.terminationDate, reason = terminateEnrollment.reason, terminatedAt = system.now)
+      }
+      on enrollmentTerminated: event EnrollmentTerminated is {
+        morph entity BenefitsContext.BenefitsEnrollment to state BenefitsContext.BenefitsEnrollment.TerminatedEnrollment with record BenefitsEnrollment.TerminatedEnrollmentData(enrollmentId = enrollmentTerminated.enrollmentId, terminationDate = enrollmentTerminated.terminationDate, reason = enrollmentTerminated.reason, employeeId = ActiveEnrollmentData.employeeId, terminatedAt = enrollmentTerminated.terminatedAt)
+      }
+      on initiateCobra: command InitiateCobra is {
+        yield event CobraInitiated(enrollmentId = initiateCobra.enrollmentId, cobraInfo = initiateCobra.cobraInfo, initiatedAt = system.now)
+      }
+      on cobraInitiated: event CobraInitiated is {
+        set field BenefitsEnrollment.ActiveEnrollment.updatedCobraInfo to cobraInitiated.cobraInfo
+      }
+      on addDependent: command AddDependent is {
+        yield event DependentAdded(enrollmentId = addDependent.enrollmentId, dependent = addDependent.dependent, addedAt = system.now)
+      }
+      on dependentAdded: event DependentAdded is {
+        append dependentAdded.dependent to field BenefitsEnrollment.ActiveEnrollment.dependents
+      }
+      on removeDependent: command RemoveDependent is {
+        yield event DependentRemoved(enrollmentId = removeDependent.enrollmentId, dependentId = removeDependent.dependentId, removedAt = system.now)
+      }
+      on dependentRemoved: event DependentRemoved is {
+        remove from field BenefitsEnrollment.ActiveEnrollment.dependents where dependentId == dependentRemoved.dependentId
+      }
+      on recordLifeEvent: command RecordLifeEvent is {
+        yield event LifeEventRecorded(enrollmentId = recordLifeEvent.enrollmentId, lifeEvent = recordLifeEvent.lifeEvent, recordedAt = system.now)
+      }
+      on lifeEventRecorded: event LifeEventRecorded is {
+        append lifeEventRecorded.lifeEvent to field BenefitsEnrollment.ActiveEnrollment.lifeEvents
+      }
+      on selectPlan: command SelectPlan is {
+        yield event PlanSelected(enrollmentId = selectPlan.enrollmentId, election = selectPlan.election, selectedAt = system.now)
+      }
+      on planSelected: event PlanSelected is {
+        append planSelected.election to field BenefitsEnrollment.ActiveEnrollment.updatedElections
+      }
+      on approveEnrollment: command ApproveEnrollment is {
+        yield event EnrollmentApproved(enrollmentId = approveEnrollment.enrollmentId, approvedBy = approveEnrollment.approvedBy, approvedAt = system.now)
+      }
+      on enrollmentApproved: event EnrollmentApproved is {
+        set field BenefitsEnrollment.ActiveEnrollment.approvedBy to enrollmentApproved.approvedBy
+        set field BenefitsEnrollment.ActiveEnrollment.status to EnrollmentStatus.Approved
+      }
+      on denyEnrollment: command DenyEnrollment is {
+        yield event EnrollmentDenied(enrollmentId = denyEnrollment.enrollmentId, reason = denyEnrollment.reason, deniedAt = system.now)
+      }
+      on enrollmentDenied: event EnrollmentDenied is {
+        morph entity BenefitsContext.BenefitsEnrollment to state BenefitsContext.BenefitsEnrollment.DeniedEnrollment with record BenefitsEnrollment.DeniedEnrollmentData(enrollmentId = ActiveEnrollmentData.enrollmentId, denialReason = enrollmentDenied.reason, deniedAt = enrollmentDenied.deniedAt)
+      }
+      on submitEnrollment: command SubmitEnrollment is {
+        yield event EnrollmentSubmitted(enrollmentId = submitEnrollment.enrollmentId, submittedAt = submitEnrollment.submittedAt)
+      }
+      on enrollmentSubmitted: event EnrollmentSubmitted is {
+        set field BenefitsEnrollment.ActiveEnrollment.status to EnrollmentStatus.Submitted
+      }
+      on recordCompensationBasis: command RecordCompensationBasis is {
+        yield event CompensationBasisRecorded(enrollmentId = recordCompensationBasis.enrollmentId, annualSalary = recordCompensationBasis.annualSalary, payFrequency = recordCompensationBasis.payFrequency, recordedAt = system.now)
+      }
+      on compensationBasisRecorded: event CompensationBasisRecorded is {
+        set field BenefitsEnrollment.ActiveEnrollment.compensationBasis to compensationBasisRecorded
+      }
+      on recordPlanTerms: command RecordPlanTerms is {
+        yield event PlanTermsRecorded(enrollmentId = recordPlanTerms.enrollmentId, premiumSchedule = recordPlanTerms.premiumSchedule, networkProviders = recordPlanTerms.networkProviders, recordedAt = system.now)
+      }
+      on planTermsRecorded: event PlanTermsRecorded is {
+        set field BenefitsEnrollment.ActiveEnrollment.planTerms to planTermsRecorded
       }
     } with {
       briefly "ActiveEnrollment initialization"
@@ -719,6 +825,12 @@ entity BenefitsEnrollment as router is {
       |The active enrollment of the BenefitsEnrollment entity, carrying ActiveEnrollmentData.
     }
   }
+  state DeniedEnrollment of record BenefitsEnrollment.DeniedEnrollmentData with {
+    briefly "DeniedEnrollment state"
+    described as {
+      |Entered from ActiveEnrollment by EnrollmentDenied. Nothing is accepted here.
+    }
+  }
   state TerminatedEnrollment of record BenefitsEnrollment.TerminatedEnrollmentData with {
     briefly "Terminated enrollment"
     described as {
@@ -726,75 +838,9 @@ entity BenefitsEnrollment as router is {
     }
   }
   handler BenefitsEnrollmentHandler is {
-    on init(employeeId: type EmployeeId, planYear: type Year) is {
-      morph entity BenefitsContext.BenefitsEnrollment to state BenefitsContext.BenefitsEnrollment.ActiveEnrollment with record BenefitsEnrollment.ActiveEnrollmentData(enrollmentId = self.id, employeeId = employeeId, planYear = planYear, status = prompt("the status of this active enrollment data"), updatedElections = empty, dependents = empty, lifeEvents = empty, updatedCobraInfo = empty, createdAt = prompt("the created at of this active enrollment data"))
-      tell event EnrollmentCreated(enrollmentId = self.id, employeeId = employeeId, createdAt = prompt("the created at of this enrollment created")) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on selectPlan: command SelectPlan is {
-      tell event PlanSelected(enrollmentId = selectPlan.enrollmentId, election = selectPlan.election, selectedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on addDependent: command AddDependent is {
-      tell event DependentAdded(enrollmentId = addDependent.enrollmentId, dependent = addDependent.dependent, addedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on removeDependent: command RemoveDependent is {
-      tell event DependentRemoved(enrollmentId = removeDependent.enrollmentId, dependentId = removeDependent.dependentId, removedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on submitEnrollment: command SubmitEnrollment is {
-      tell event EnrollmentSubmitted(enrollmentId = submitEnrollment.enrollmentId, submittedAt = submitEnrollment.submittedAt) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on approveEnrollment: command ApproveEnrollment is {
-      tell event EnrollmentApproved(enrollmentId = approveEnrollment.enrollmentId, approvedBy = approveEnrollment.approvedBy, approvedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on denyEnrollment: command DenyEnrollment is {
-      tell event EnrollmentDenied(enrollmentId = denyEnrollment.enrollmentId, reason = denyEnrollment.reason, deniedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on recordLifeEvent: command RecordLifeEvent is {
-      tell event LifeEventRecorded(enrollmentId = recordLifeEvent.enrollmentId, lifeEvent = recordLifeEvent.lifeEvent, recordedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on initiateCobra: command InitiateCobra is {
-      tell event CobraInitiated(enrollmentId = initiateCobra.enrollmentId, cobraInfo = initiateCobra.cobraInfo, initiatedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on recordCompensationBasis: command RecordCompensationBasis is {
-      tell event CompensationBasisRecorded(enrollmentId = recordCompensationBasis.enrollmentId, annualSalary = recordCompensationBasis.annualSalary, payFrequency = recordCompensationBasis.payFrequency, recordedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on recordPlanTerms: command RecordPlanTerms is {
-      tell event PlanTermsRecorded(enrollmentId = recordPlanTerms.enrollmentId, premiumSchedule = recordPlanTerms.premiumSchedule, networkProviders = recordPlanTerms.networkProviders, recordedAt = system.now) to entity BenefitsContext.BenefitsEnrollment
-    }
-    on cobraInitiated: event CobraInitiated is {
-      do "apply CobraInitiated to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on dependentAdded: event DependentAdded is {
-      do "apply DependentAdded to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on dependentRemoved: event DependentRemoved is {
-      do "apply DependentRemoved to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on enrollmentApproved: event EnrollmentApproved is {
-      do "apply EnrollmentApproved to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on enrollmentCreated: event EnrollmentCreated is {
-      do "apply EnrollmentCreated to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on enrollmentDenied: event EnrollmentDenied is {
-      do "apply EnrollmentDenied to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on enrollmentSubmitted: event EnrollmentSubmitted is {
-      do "apply EnrollmentSubmitted to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on enrollmentTerminated: event EnrollmentTerminated is {
-      do "apply EnrollmentTerminated to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on lifeEventRecorded: event LifeEventRecorded is {
-      do "apply LifeEventRecorded to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on planSelected: event PlanSelected is {
-      do "apply PlanSelected to the benefitsEnrollment so it can be persisted and replayed"
-    }
-    on compensationBasisRecorded: event CompensationBasisRecorded is {
-      do "apply CompensationBasisRecorded to the benefits enrollment so it can be persisted and replayed"
-    }
-    on planTermsRecorded: event PlanTermsRecorded is {
-      do "apply PlanTermsRecorded to the benefits enrollment so it can be persisted and replayed"
+    on init(employeeId: type EmployeeId, planYear: type Year, createdAt: TimeStamp) is {
+      morph entity BenefitsContext.BenefitsEnrollment to state BenefitsContext.BenefitsEnrollment.ActiveEnrollment with record BenefitsEnrollment.ActiveEnrollmentData(enrollmentId = self.id, employeeId = employeeId, planYear = planYear, status = EnrollmentStatus.Active, updatedElections = empty, dependents = empty, lifeEvents = empty, updatedCobraInfo = empty, createdAt = createdAt, approvedBy = empty, compensationBasis = empty, planTerms = empty)
+      send event EnrollmentCreated(enrollmentId = self.id, employeeId = employeeId, createdAt = createdAt) to outlet BenefitsContext.BenefitsEnrollment.BenefitsEnrollmentEvents2
     }
   } with {
     briefly "Processes enrollment commands"

@@ -114,53 +114,53 @@ context ContractContext as router is {
       forward getContract to outlet ContractContext.ContractQueriesOut
     }
     on createContract: command ContractContext.CreateContract is {
-      let newContract = create entity ContractContext.Contract(contractInfo = createContract.contractInfo, templateId = createContract.templateId)
+      let newContract = create entity ContractContext.Contract(contractInfo = createContract.contractInfo, templateId = createContract.templateId, createdAt = system.now)
       log newContract
     }
     on submitForReview: command Contract.SubmitForReview is {
-      send submitForReview to outlet ContractContext.ContractCommandStreamOut
+      forward submitForReview to outlet ContractContext.ContractCommandStreamOut
     }
     on addReviewComment: command Contract.AddReviewComment is {
-      send addReviewComment to outlet ContractContext.ContractCommandStreamOut
+      forward addReviewComment to outlet ContractContext.ContractCommandStreamOut
     }
     on submitRedline: command Contract.SubmitRedline is {
-      send submitRedline to outlet ContractContext.ContractCommandStreamOut
+      forward submitRedline to outlet ContractContext.ContractCommandStreamOut
     }
     on acceptRedline: command Contract.AcceptRedline is {
-      send acceptRedline to outlet ContractContext.ContractCommandStreamOut
+      forward acceptRedline to outlet ContractContext.ContractCommandStreamOut
     }
     on rejectRedline: command Contract.RejectRedline is {
-      send rejectRedline to outlet ContractContext.ContractCommandStreamOut
+      forward rejectRedline to outlet ContractContext.ContractCommandStreamOut
     }
     on requestApproval: command Contract.RequestApproval is {
-      send requestApproval to outlet ContractContext.ContractCommandStreamOut
+      forward requestApproval to outlet ContractContext.ContractCommandStreamOut
     }
     on recordApproval: command Contract.RecordApproval is {
-      send recordApproval to outlet ContractContext.ContractCommandStreamOut
+      forward recordApproval to outlet ContractContext.ContractCommandStreamOut
     }
     on sendForSignature: command Contract.SendForSignature is {
-      send sendForSignature to outlet ContractContext.ContractCommandStreamOut
+      forward sendForSignature to outlet ContractContext.ContractCommandStreamOut
     }
     on recordSignature: command Contract.RecordSignature is {
-      send recordSignature to outlet ContractContext.ContractCommandStreamOut
+      forward recordSignature to outlet ContractContext.ContractCommandStreamOut
     }
     on activateContract: command Contract.ActivateContract is {
-      send activateContract to outlet ContractContext.ContractCommandStreamOut
+      forward activateContract to outlet ContractContext.ContractCommandStreamOut
     }
     on addObligation: command Contract.AddObligation is {
-      send addObligation to outlet ContractContext.ContractCommandStreamOut
+      forward addObligation to outlet ContractContext.ContractCommandStreamOut
     }
     on fulfillObligation: command Contract.FulfillObligation is {
-      send fulfillObligation to outlet ContractContext.ContractCommandStreamOut
+      forward fulfillObligation to outlet ContractContext.ContractCommandStreamOut
     }
     on renewContract: command Contract.RenewContract is {
-      send renewContract to outlet ContractContext.ContractCommandStreamOut
+      forward renewContract to outlet ContractContext.ContractCommandStreamOut
     }
     on expireContract: command Contract.ExpireContract is {
-      send expireContract to outlet ContractContext.ContractCommandStreamOut
+      forward expireContract to outlet ContractContext.ContractCommandStreamOut
     }
     on terminateContract: command Contract.TerminateContract is {
-      send terminateContract to outlet ContractContext.ContractCommandStreamOut
+      forward terminateContract to outlet ContractContext.ContractCommandStreamOut
     }
     on contractResult: result Contract.ContractResult is {
       send contractResult to outlet ContractContext.ContractResultStreamOut
@@ -221,6 +221,9 @@ context ContractContext as router is {
           send command Contract.SubmitRedline(contractId = redlineSubmitted.contractId, changes = prompt("the changes marked against version askAnswer.latestVersion")) to outlet ContractContext.ToDocumentRepository.ToDocumentRepositoryToContractContext
         end
       }
+      on reviewCommentAdded: event Contract.ReviewCommentAdded is {
+        log reviewCommentAdded
+      }
       on other is {
         error "Unexpected message for adaptor ToDocumentRepository"
       }
@@ -236,7 +239,8 @@ context ContractContext as router is {
       |The model's side of the DocumentRepository conversation.
     }
   }
-  adaptor FromESignatureService from context ESignatureService as flow is { 
+  adaptor FromESignatureService from context ESignatureService as merge is { 
+    inlet ContractAnswers is event Contract.SignatureRecorded
     inlet FromESignatureServiceIn is type ESignatureService.ESignatureServiceEvent
     outlet FromESignatureServiceToContractContext is command Contract.RecordSignature
     handler FromESignatureServiceHandler is {
@@ -245,6 +249,9 @@ context ContractContext as router is {
       }
       on envelopeSigned: event ESignatureService.EnvelopeSigned is {
         send command Contract.RecordSignature(contractId = envelopeSigned.contractId, signature = envelopeSigned.signature) to outlet ContractContext.FromESignatureService.FromESignatureServiceToContractContext
+      }
+      on signatureRecorded: event Contract.SignatureRecorded is {
+        log signatureRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromESignatureService"
@@ -277,6 +284,9 @@ context ContractContext as router is {
         when askAnswer.pendingSignatories == empty then
           send command Contract.ActivateContract(contractId = signatureRecorded.contractId, activatedAt = prompt("now"), signatures = prompt("the signatures for this ActivateContract")) to outlet ContractContext.ToESignatureService.ToESignatureServiceToContractContext
         end
+      }
+      on contractActivated: event Contract.ContractActivated is {
+        log contractActivated
       }
       on other is {
         error "Unexpected message for adaptor ToESignatureService"
@@ -1114,7 +1124,9 @@ context ContractContext as router is {
       |persistence.
     }
   }
+  connector 'FromESignatureService Contract Answers' is from outlet ContractContext.ContractEventSplit.ContractEventSplitToFromESignatureService to inlet ContractContext.FromESignatureService.ContractAnswers
   streamlet ContractEventSplit as split is {
+    outlet ContractEventSplitToFromESignatureService is event Contract.SignatureRecorded
     outlet ContractEventSplitToToESignatureService is type ContractEvent
     outlet ContractEventSplitToToDocumentRepository is type ContractEvent
     inlet ContractEventSplitIn is type ContractEvent
@@ -1129,6 +1141,7 @@ context ContractContext as router is {
         send contractSubmittedForReview to outlet ContractEventSplitToToDocumentRepository
       }
       on reviewCommentAdded: event Contract.ReviewCommentAdded is {
+        send reviewCommentAdded to outlet ContractEventSplitToToDocumentRepository
         send reviewCommentAdded to outlet ContractEventSplitToContractMetrics
       }
       on redlineSubmitted: event Contract.RedlineSubmitted is {
@@ -1152,10 +1165,12 @@ context ContractContext as router is {
         send contractSentForSignature to outlet ContractEventSplitToToESignatureService
       }
       on signatureRecorded: event Contract.SignatureRecorded is {
+        send signatureRecorded to outlet ContractEventSplitToFromESignatureService
         send signatureRecorded to outlet ContractEventSplitToContractMetrics
         send signatureRecorded to outlet ContractEventSplitToToESignatureService
       }
       on contractActivated: event Contract.ContractActivated is {
+        send contractActivated to outlet ContractEventSplitToToESignatureService
         send contractActivated to outlet ContractEventSplitToContractMetrics
       }
       on obligationAdded: event Contract.ObligationAdded is {

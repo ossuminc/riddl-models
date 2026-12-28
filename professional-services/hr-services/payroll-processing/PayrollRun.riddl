@@ -1,5 +1,5 @@
 // Payroll Processing - PayrollRun Entity
-entity PayrollRun as router is {
+event-sourced entity PayrollRun as router is {
   type PayrollRunCommand is one of {
     PayrollRun.CalculatePayroll or PayrollRun.AddTimeEntry or PayrollRun.ApplyDeduction or PayrollRun.CalculateTaxes or PayrollRun.SubmitForApproval or PayrollRun.ApprovePayroll or PayrollRun.ProcessPayments or PayrollRun.CompletePayroll or PayrollRun.VoidPayroll
   } with {
@@ -57,7 +57,7 @@ entity PayrollRun as router is {
       |Result carrying the requested PayrollRun data.
     }
   }
-  command CalculatePayroll is {
+  command CalculatePayroll yields event PayrollCalculated is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -70,7 +70,7 @@ entity PayrollRun as router is {
       |Calculates earnings and deductions.
     }
   }
-  command AddTimeEntry is {
+  command AddTimeEntry yields event TimeEntryAdded is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -95,7 +95,7 @@ entity PayrollRun as router is {
       |Adds time/earnings entry.
     }
   }
-  command ApplyDeduction is {
+  command ApplyDeduction yields event DeductionApplied is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -120,7 +120,7 @@ entity PayrollRun as router is {
       |Applies a deduction.
     }
   }
-  command CalculateTaxes is {
+  command CalculateTaxes yields event TaxesCalculated is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -133,7 +133,7 @@ entity PayrollRun as router is {
       |Calculates tax withholdings.
     }
   }
-  command SubmitForApproval is {
+  command SubmitForApproval yields event PayrollSubmittedForApproval is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -152,7 +152,7 @@ entity PayrollRun as router is {
       |Submits payroll for approval.
     }
   }
-  command ApprovePayroll is {
+  command ApprovePayroll yields event PayrollApproved is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -177,7 +177,7 @@ entity PayrollRun as router is {
       |Approves payroll run.
     }
   }
-  command ProcessPayments is {
+  command ProcessPayments yields event PaymentsProcessed is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -190,7 +190,7 @@ entity PayrollRun as router is {
       |Processes employee payments.
     }
   }
-  command CompletePayroll is {
+  command CompletePayroll yields event PayrollCompleted is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -209,7 +209,7 @@ entity PayrollRun as router is {
       |Marks payroll as completed.
     }
   }
-  command VoidPayroll is {
+  command VoidPayroll yields event PayrollVoided is {
     runId: PayrollRunId with {
       briefly "Run ID"
       described as {
@@ -541,10 +541,59 @@ entity PayrollRun as router is {
         |Initiation time.
       }
     }
+    timeEntries: TimeEntryAdded* with {
+      briefly "timeEntries"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    deductionsApplied: DeductionApplied* with {
+      briefly "deductionsApplied"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    totalTaxes: Decimal(15,2)? with {
+      briefly "totalTaxes"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    approvedBy: String(1,100)? with {
+      briefly "approvedBy"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active payroll state"
     described as {
       |State for active payroll run.
+    }
+  }
+  record VoidedStateData is {
+    runId: PayrollRunId with {
+      briefly "Run"
+      described as {
+        |Run ID.
+      }
+    }
+    voidReason: String(1,500) with {
+      briefly "voidReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    voidedAt: TimeStamp with {
+      briefly "voidedAt"
+      described as {
+        |When PayrollVoided happened.
+      }
+    }
+  } with {
+    briefly "VoidedState data"
+    described as {
+      |The payrollrun while it is in VoidedState.
     }
   }
   record CompletedStateData is {
@@ -588,15 +637,63 @@ entity PayrollRun as router is {
         when ActiveStateData.updatedTotals == empty then
           error "payroll cannot complete before it is calculated"
         else
-          morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.CompletedState with record PayrollRun.CompletedStateData(runId = completePayroll.runId, completedAt = completePayroll.completedAt, payPeriod = ActiveStateData.payPeriod, totals = ActiveStateData.updatedTotals)
-          tell event PayrollCompleted(runId = completePayroll.runId, completedAt = completePayroll.completedAt, totals = prompt("the totals of this payroll completed")) to entity PayrollContext.PayrollRun
+          yield event PayrollCompleted(runId = completePayroll.runId, completedAt = completePayroll.completedAt, totals = ActiveStateData.updatedTotals)
         end
       }
       on payrollCalculated: event PayrollCalculated is {
         set field PayrollRun.ActiveState.updatedTotals to payrollCalculated.totals
       }
       on calculatePayroll: command CalculatePayroll is {
-        tell event PayrollCalculated(runId = calculatePayroll.runId, totals = prompt("the totals of this payroll calculated"), calculatedAt = system.now) to entity PayrollContext.PayrollRun
+        yield event PayrollCalculated(runId = calculatePayroll.runId, totals = record PayrollTotals(totalGross = sum of ActiveStateData.payStubs as stub by stub.grossPay, totalDeductions = sum of ActiveStateData.payStubs as stub by sum of stub.deductions as line by line.deductionAmount, totalTaxes = sum of ActiveStateData.payStubs as stub by sum of stub.taxes as tax by tax.taxAmount, totalNet = sum of ActiveStateData.payStubs as stub by stub.netPay, employeeCount = count of ActiveStateData.payStubs), calculatedAt = system.now)
+      }
+      on payrollCompleted: event PayrollCompleted is {
+        when ActiveStateData.updatedTotals != empty then
+          morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.CompletedState with record PayrollRun.CompletedStateData(runId = payrollCompleted.runId, completedAt = payrollCompleted.completedAt, payPeriod = ActiveStateData.payPeriod, totals = ActiveStateData.updatedTotals)
+        end
+      }
+      on applyDeduction: command ApplyDeduction is {
+        yield event DeductionApplied(runId = applyDeduction.runId, employeeId = applyDeduction.employeeId, deduction = applyDeduction.deduction, appliedAt = system.now)
+      }
+      on deductionApplied: event DeductionApplied is {
+        append deductionApplied to field PayrollRun.ActiveState.deductionsApplied
+      }
+      on processPayments: command ProcessPayments is {
+        yield event PaymentsProcessed(runId = processPayments.runId, totalAmount = sum of ActiveStateData.payStubs as stub by stub.netPay, employeeCount = count of ActiveStateData.payStubs, processedAt = system.now)
+      }
+      on paymentsProcessed: event PaymentsProcessed is {
+        set field PayrollRun.ActiveState.status to PayrollStatus.Paid
+      }
+      on approvePayroll: command ApprovePayroll is {
+        yield event PayrollApproved(runId = approvePayroll.runId, approvedBy = approvePayroll.approvedBy, approvedAt = approvePayroll.approvedAt)
+      }
+      on payrollApproved: event PayrollApproved is {
+        set field PayrollRun.ActiveState.approvedBy to payrollApproved.approvedBy
+        set field PayrollRun.ActiveState.status to PayrollStatus.Approved
+      }
+      on submitForApproval: command SubmitForApproval is {
+        yield event PayrollSubmittedForApproval(runId = submitForApproval.runId, submittedBy = submitForApproval.submittedBy, submittedAt = system.now)
+      }
+      on payrollSubmittedForApproval: event PayrollSubmittedForApproval is {
+        set field PayrollRun.ActiveState.status to PayrollStatus.PendingApproval
+      }
+      on voidPayroll: command VoidPayroll is {
+        yield event PayrollVoided(runId = voidPayroll.runId, reason = voidPayroll.reason, voidedAt = system.now)
+      }
+      on payrollVoided: event PayrollVoided is {
+        morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.VoidedState with record PayrollRun.VoidedStateData(runId = ActiveStateData.runId, voidReason = payrollVoided.reason, voidedAt = payrollVoided.voidedAt)
+      }
+      on calculateTaxes: command CalculateTaxes is {
+        yield event TaxesCalculated(runId = calculateTaxes.runId, totalTaxes = sum of ActiveStateData.payStubs as stub by sum of stub.taxes as tax by tax.taxAmount, calculatedAt = system.now)
+      }
+      on taxesCalculated: event TaxesCalculated is {
+        set field PayrollRun.ActiveState.totalTaxes to taxesCalculated.totalTaxes
+        set field PayrollRun.ActiveState.status to PayrollStatus.Processing
+      }
+      on addTimeEntry: command AddTimeEntry is {
+        yield event TimeEntryAdded(runId = addTimeEntry.runId, employeeId = addTimeEntry.employeeId, earningsEntry = addTimeEntry.earningsEntry, addedAt = system.now)
+      }
+      on timeEntryAdded: event TimeEntryAdded is {
+        append timeEntryAdded to field PayrollRun.ActiveState.timeEntries
       }
     } with {
       briefly "ActiveState initialization"
@@ -611,6 +708,12 @@ entity PayrollRun as router is {
       |The active state of the PayrollRun entity, carrying ActiveStateData.
     }
   }
+  state VoidedState of record PayrollRun.VoidedStateData with {
+    briefly "VoidedState state"
+    described as {
+      |Entered from ActiveState by PayrollVoided. Nothing is accepted here.
+    }
+  }
   state CompletedState of record PayrollRun.CompletedStateData with {
     briefly "Completed state"
     described as {
@@ -618,57 +721,9 @@ entity PayrollRun as router is {
     }
   }
   handler PayrollRunHandler is {
-    on init(payPeriod: type PayPeriod) is {
-      morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.ActiveState with record PayrollRun.ActiveStateData(runId = self.id, payPeriod = payPeriod, status = prompt("the status of this active state data"), payStubs = empty, updatedTotals = empty, initiatedAt = prompt("the initiated at of this active state data"))
-      tell event PayrollInitiated(runId = self.id, payPeriod = payPeriod, employeeCount = prompt("the employee count of this payroll initiated"), initiatedAt = prompt("the initiated at of this payroll initiated")) to entity PayrollContext.PayrollRun
-    }
-    on addTimeEntry: command AddTimeEntry is {
-      tell event TimeEntryAdded(runId = addTimeEntry.runId, employeeId = addTimeEntry.employeeId, earningsEntry = addTimeEntry.earningsEntry, addedAt = system.now) to entity PayrollContext.PayrollRun
-    }
-    on applyDeduction: command ApplyDeduction is {
-      tell event DeductionApplied(runId = applyDeduction.runId, employeeId = applyDeduction.employeeId, deduction = applyDeduction.deduction, appliedAt = system.now) to entity PayrollContext.PayrollRun
-    }
-    on calculateTaxes: command CalculateTaxes is {
-      tell event TaxesCalculated(runId = calculateTaxes.runId, totalTaxes = prompt("the total taxes of this taxes calculated"), calculatedAt = system.now) to entity PayrollContext.PayrollRun
-    }
-    on submitForApproval: command SubmitForApproval is {
-      tell event PayrollSubmittedForApproval(runId = submitForApproval.runId, submittedBy = submitForApproval.submittedBy, submittedAt = system.now) to entity PayrollContext.PayrollRun
-    }
-    on approvePayroll: command ApprovePayroll is {
-      tell event PayrollApproved(runId = approvePayroll.runId, approvedBy = approvePayroll.approvedBy, approvedAt = approvePayroll.approvedAt) to entity PayrollContext.PayrollRun
-    }
-    on processPayments: command ProcessPayments is {
-      tell event PaymentsProcessed(runId = processPayments.runId, totalAmount = prompt("the total amount of this payments processed"), employeeCount = prompt("the employee count of this payments processed"), processedAt = system.now) to entity PayrollContext.PayrollRun
-    }
-    on voidPayroll: command VoidPayroll is {
-      tell event PayrollVoided(runId = voidPayroll.runId, reason = voidPayroll.reason, voidedAt = system.now) to entity PayrollContext.PayrollRun
-    }
-    on deductionApplied: event DeductionApplied is {
-      do "apply DeductionApplied to the payrollRun so it can be persisted and replayed"
-    }
-    on paymentsProcessed: event PaymentsProcessed is {
-      do "apply PaymentsProcessed to the payrollRun so it can be persisted and replayed"
-    }
-    on payrollApproved: event PayrollApproved is {
-      do "apply PayrollApproved to the payrollRun so it can be persisted and replayed"
-    }
-    on payrollCompleted: event PayrollCompleted is {
-      do "apply PayrollCompleted to the payrollRun so it can be persisted and replayed"
-    }
-    on payrollInitiated: event PayrollInitiated is {
-      do "apply PayrollInitiated to the payrollRun so it can be persisted and replayed"
-    }
-    on payrollSubmittedForApproval: event PayrollSubmittedForApproval is {
-      do "apply PayrollSubmittedForApproval to the payrollRun so it can be persisted and replayed"
-    }
-    on payrollVoided: event PayrollVoided is {
-      do "apply PayrollVoided to the payrollRun so it can be persisted and replayed"
-    }
-    on taxesCalculated: event TaxesCalculated is {
-      do "apply TaxesCalculated to the payrollRun so it can be persisted and replayed"
-    }
-    on timeEntryAdded: event TimeEntryAdded is {
-      do "apply TimeEntryAdded to the payrollRun so it can be persisted and replayed"
+    on init(payPeriod: type PayPeriod, initiatedAt: TimeStamp) is {
+      morph entity PayrollContext.PayrollRun to state PayrollContext.PayrollRun.ActiveState with record PayrollRun.ActiveStateData(runId = self.id, payPeriod = payPeriod, status = prompt("the status of this active state data"), payStubs = empty, updatedTotals = empty, initiatedAt = initiatedAt, timeEntries = empty, deductionsApplied = empty, totalTaxes = empty, approvedBy = empty)
+      send event PayrollInitiated(runId = self.id, payPeriod = payPeriod, employeeCount = prompt("the employee count of this payroll initiated"), initiatedAt = initiatedAt) to outlet PayrollContext.PayrollRun.PayrollRunEvents2
     }
   } with {
     briefly "Processes payroll commands"

@@ -120,35 +120,35 @@ context PayrollContext as router is {
       forward getPayrollRun to outlet PayrollContext.PayrollRunQueriesOut
     }
     on initiatePayroll: command PayrollContext.InitiatePayroll is {
-      let newPayrollRun = create entity PayrollContext.PayrollRun(payPeriod = initiatePayroll.payPeriod)
+      let newPayrollRun = create entity PayrollContext.PayrollRun(payPeriod = initiatePayroll.payPeriod, initiatedAt = system.now)
       log newPayrollRun
     }
     on calculatePayroll: command PayrollRun.CalculatePayroll is {
-      send calculatePayroll to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward calculatePayroll to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on addTimeEntry: command PayrollRun.AddTimeEntry is {
-      send addTimeEntry to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward addTimeEntry to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on applyDeduction: command PayrollRun.ApplyDeduction is {
-      send applyDeduction to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward applyDeduction to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on calculateTaxes: command PayrollRun.CalculateTaxes is {
-      send calculateTaxes to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward calculateTaxes to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on submitForApproval: command PayrollRun.SubmitForApproval is {
-      send submitForApproval to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward submitForApproval to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on approvePayroll: command PayrollRun.ApprovePayroll is {
-      send approvePayroll to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward approvePayroll to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on processPayments: command PayrollRun.ProcessPayments is {
-      send processPayments to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward processPayments to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on completePayroll: command PayrollRun.CompletePayroll is {
-      send completePayroll to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward completePayroll to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on voidPayroll: command PayrollRun.VoidPayroll is {
-      send voidPayroll to outlet PayrollContext.PayrollRunCommandStreamOut
+      forward voidPayroll to outlet PayrollContext.PayrollRunCommandStreamOut
     }
     on payrollRunResult: result PayrollRun.PayrollRunResult is {
       send payrollRunResult to outlet PayrollContext.PayrollRunResultStreamOut
@@ -166,7 +166,8 @@ context PayrollContext as router is {
   }
   connector 'PayrollRunCommand Stream Intake' is from outlet PayrollContext.PayrollRunCommandStreamOut to inlet PayrollContext.PayrollRun.PayrollRunCommands
   connector 'PayrollRunResult Stream Egress' is from outlet PayrollContext.PayrollRun.PayrollRunReplies to inlet PayrollContext.PayrollRunResultStreamIn
-  adaptor FromBankingService from context BankingService as flow is { 
+  adaptor FromBankingService from context BankingService as merge is { 
+    inlet PayrollRunAnswers is event PayrollRun.PayrollCompleted
     inlet FromBankingServiceIn is type BankingService.BankingServiceEvent
     outlet FromBankingServiceToPayrollContext is command PayrollRun.CompletePayroll
     handler FromBankingServiceHandler is {
@@ -176,6 +177,9 @@ context PayrollContext as router is {
       }
       on aCHBatchSubmitted: event BankingService.ACHBatchSubmitted is {
         do "the bank has the batch; approving the payroll was recorded here"
+      }
+      on payrollCompleted: event PayrollRun.PayrollCompleted is {
+        log payrollCompleted
       }
       on other is {
         error "Unexpected message for adaptor FromBankingService"
@@ -279,6 +283,9 @@ context PayrollContext as router is {
           send command PayrollRun.ApplyDeduction(runId = payrollCalculated.runId, employeeId = askAnswer.employeeId, deduction = prompt("the standing deduction in askAnswer.deductions")) to outlet PayrollContext.ToHRISSystem.ToHRISSystemToPayrollContext
         end
       }
+      on deductionApplied: event PayrollRun.DeductionApplied is {
+        log deductionApplied
+      }
       on other is {
         error "Unexpected message for adaptor ToHRISSystem"
       }
@@ -310,6 +317,9 @@ context PayrollContext as router is {
         send item0 to outlet PayrollContext.ToTaxService.ToTaxServiceOut
         let item1: type TaxService.CalculateStateTax = prompt("translate the payrollCalculated event into a CalculateStateTax, and what state withholding is computed on")
         send item1 to outlet PayrollContext.ToTaxService.ToTaxServiceOut
+      }
+      on taxesCalculated: event PayrollRun.TaxesCalculated is {
+        log taxesCalculated
       }
       on other is {
         error "Unexpected message for adaptor ToTaxService"
@@ -1008,7 +1018,9 @@ context PayrollContext as router is {
       |persistence.
     }
   }
+  connector 'FromBankingService PayrollRun Answers' is from outlet PayrollContext.PayrollRunEventSplit.PayrollRunEventSplitToFromBankingService to inlet PayrollContext.FromBankingService.PayrollRunAnswers
   streamlet PayrollRunEventSplit as split is {
+    outlet PayrollRunEventSplitToFromBankingService is event PayrollRun.PayrollCompleted
     outlet PayrollRunEventSplitToToTimeTracking is type PayrollRunEvent
     outlet PayrollRunEventSplitToToTaxService is type PayrollRunEvent
     outlet PayrollRunEventSplitToToHRISSystem is type PayrollRunEvent
@@ -1031,9 +1043,11 @@ context PayrollContext as router is {
         send timeEntryAdded to outlet PayrollRunEventSplitToToTimeTracking
       }
       on deductionApplied: event PayrollRun.DeductionApplied is {
+        send deductionApplied to outlet PayrollRunEventSplitToToHRISSystem
         send deductionApplied to outlet PayrollRunEventSplitToPayrollAnalytics
       }
       on taxesCalculated: event PayrollRun.TaxesCalculated is {
+        send taxesCalculated to outlet PayrollRunEventSplitToToTaxService
         send taxesCalculated to outlet PayrollRunEventSplitToPayrollAnalytics
       }
       on payrollSubmittedForApproval: event PayrollRun.PayrollSubmittedForApproval is {
@@ -1048,6 +1062,7 @@ context PayrollContext as router is {
         send paymentsProcessed to outlet PayrollRunEventSplitToPayrollAnalytics
       }
       on payrollCompleted: event PayrollRun.PayrollCompleted is {
+        send payrollCompleted to outlet PayrollRunEventSplitToFromBankingService
         send payrollCompleted to outlet PayrollRunEventSplitToPayrollAnalytics
       }
       on payrollVoided: event PayrollRun.PayrollVoided is {
