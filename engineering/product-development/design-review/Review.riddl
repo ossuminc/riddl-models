@@ -1,5 +1,5 @@
 // Design Review - Review Entity
-entity Review as router is {
+event-sourced entity Review as router is {
   type ReviewCommand is one of {
     Review.AssignReviewer or Review.StartReview or Review.AddComment or Review.RespondToComment or Review.ResolveComment or Review.RecordDecision or Review.RequestRevision or Review.SubmitRevision or Review.FinalizeReview or Review.CancelReview
   } with {
@@ -58,7 +58,7 @@ entity Review as router is {
     }
   }
   // Commands
-  command AssignReviewer is {
+  command AssignReviewer yields event ReviewerAssigned is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -77,7 +77,7 @@ entity Review as router is {
       |Assigns a reviewer to the review.
     }
   }
-  command StartReview is {
+  command StartReview yields event ReviewStarted is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -102,7 +102,7 @@ entity Review as router is {
       |Begins the review process.
     }
   }
-  command AddComment is {
+  command AddComment yields event CommentAdded is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -121,7 +121,7 @@ entity Review as router is {
       |Adds a reviewer comment.
     }
   }
-  command RespondToComment is {
+  command RespondToComment yields event CommentResponded is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -146,7 +146,7 @@ entity Review as router is {
       |Responds to a review comment.
     }
   }
-  command ResolveComment is {
+  command ResolveComment yields event CommentResolved is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -171,7 +171,7 @@ entity Review as router is {
       |Resolves a review comment.
     }
   }
-  command RecordDecision is {
+  command RecordDecision yields event DecisionRecorded is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -190,7 +190,7 @@ entity Review as router is {
       |Records a reviewer decision.
     }
   }
-  command RequestRevision is {
+  command RequestRevision yields event RevisionRequested is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -215,7 +215,7 @@ entity Review as router is {
       |Requests design revision.
     }
   }
-  command SubmitRevision is {
+  command SubmitRevision yields event RevisionSubmitted is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -246,7 +246,7 @@ entity Review as router is {
       |Submits revised design.
     }
   }
-  command FinalizeReview is {
+  command FinalizeReview yields event ReviewFinalized is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -277,7 +277,7 @@ entity Review as router is {
       |Completes the review process.
     }
   }
-  command CancelReview is {
+  command CancelReview yields event ReviewCancelled is {
     reviewId: ReviewId with {
       briefly "Review ID"
       described as {
@@ -371,6 +371,9 @@ entity Review as router is {
       described as {
         |Start time.
       }
+    }
+    reviewers: ReviewerAssignment+ with {
+      briefly "Reviewers"
     }
   } with {
     briefly "Review was started"
@@ -546,6 +549,12 @@ entity Review as router is {
         |Submission time.
       }
     }
+    documents: DesignDocument+ with {
+      briefly "documents"
+      described as {
+        |What the command supplied for documents.
+      }
+    }
   } with {
     briefly "Revision was submitted"
     described as {
@@ -695,6 +704,24 @@ entity Review as router is {
         |Start time.
       }
     }
+    commentResponses: CommentResponded* with {
+      briefly "commentResponses"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    resolutions: CommentResolved* with {
+      briefly "resolutions"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    revisionReason: String(1,2000)? with {
+      briefly "revisionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state data"
     described as {
@@ -789,12 +816,16 @@ entity Review as router is {
         reply reviewResult
       }
       on startReview: command StartReview is {
-        morph entity ReviewContext.Review to state ReviewContext.Review.ActiveState with record Review.ActiveStateData(reviewId = startReview.reviewId, info = DraftStateData.info, reviewStatus = ReviewStatus.UnderReview, documents = DraftStateData.documents, reviewers = startReview.reviewers, comments = empty, decisions = empty, revisionCount = 0, startedAt = system.now)
-        tell event ReviewStarted(reviewId = startReview.reviewId, startedBy = startReview.startedBy, startedAt = system.now) to entity ReviewContext.Review
+        yield event ReviewStarted(reviewId = startReview.reviewId, startedBy = startReview.startedBy, startedAt = system.now, reviewers = startReview.reviewers)
       }
       on cancelReview: command CancelReview is {
-        morph entity ReviewContext.Review to state ReviewContext.Review.CancelledState with record Review.CancelledStateData(reviewId = cancelReview.reviewId, reason = cancelReview.reason, info = DraftStateData.info, cancelledAt = system.now)
-        tell event ReviewCancelled(reviewId = cancelReview.reviewId, reason = cancelReview.reason, cancelledAt = system.now) to entity ReviewContext.Review
+        yield event ReviewCancelled(reviewId = cancelReview.reviewId, reason = cancelReview.reason, cancelledAt = system.now)
+      }
+      on reviewStarted: event ReviewStarted is {
+        morph entity ReviewContext.Review to state ReviewContext.Review.ActiveState with record Review.ActiveStateData(reviewId = reviewStarted.reviewId, info = DraftStateData.info, reviewStatus = ReviewStatus.UnderReview, documents = DraftStateData.documents, reviewers = reviewStarted.reviewers, comments = empty, decisions = empty, revisionCount = 0, startedAt = reviewStarted.startedAt, commentResponses = empty, resolutions = empty, revisionReason = empty)
+      }
+      on reviewCancelled: event ReviewCancelled is {
+        morph entity ReviewContext.Review to state ReviewContext.Review.CancelledState with record Review.CancelledStateData(reviewId = reviewCancelled.reviewId, reason = reviewCancelled.reason, info = DraftStateData.info, cancelledAt = reviewCancelled.cancelledAt)
       }
     } with {
       briefly "DraftState init handler"
@@ -811,12 +842,62 @@ entity Review as router is {
   state ActiveState of record Review.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on finalizeReview: command FinalizeReview is {
-        morph entity ReviewContext.Review to state ReviewContext.Review.CompletedState with record Review.CompletedStateData(reviewId = finalizeReview.reviewId, outcome = finalizeReview.outcome, summary = finalizeReview.summary, info = ActiveStateData.info, comments = ActiveStateData.comments, decisions = ActiveStateData.decisions, finalizedAt = system.now)
-        tell event ReviewFinalized(reviewId = finalizeReview.reviewId, outcome = finalizeReview.outcome, summary = finalizeReview.summary, finalizedAt = system.now) to entity ReviewContext.Review
+        yield event ReviewFinalized(reviewId = finalizeReview.reviewId, outcome = finalizeReview.outcome, summary = finalizeReview.summary, finalizedAt = system.now)
       }
       on cancelReview: command CancelReview is {
-        morph entity ReviewContext.Review to state ReviewContext.Review.CancelledState with record Review.CancelledStateData(reviewId = cancelReview.reviewId, reason = cancelReview.reason, info = ActiveStateData.info, cancelledAt = system.now)
-        tell event ReviewCancelled(reviewId = cancelReview.reviewId, reason = cancelReview.reason, cancelledAt = system.now) to entity ReviewContext.Review
+        yield event ReviewCancelled(reviewId = cancelReview.reviewId, reason = cancelReview.reason, cancelledAt = system.now)
+      }
+      on reviewCancelled: event ReviewCancelled is {
+        morph entity ReviewContext.Review to state ReviewContext.Review.CancelledState with record Review.CancelledStateData(reviewId = reviewCancelled.reviewId, reason = reviewCancelled.reason, info = ActiveStateData.info, cancelledAt = reviewCancelled.cancelledAt)
+      }
+      on reviewFinalized: event ReviewFinalized is {
+        morph entity ReviewContext.Review to state ReviewContext.Review.CompletedState with record Review.CompletedStateData(reviewId = reviewFinalized.reviewId, outcome = reviewFinalized.outcome, summary = reviewFinalized.summary, info = ActiveStateData.info, comments = ActiveStateData.comments, decisions = ActiveStateData.decisions, finalizedAt = reviewFinalized.finalizedAt)
+      }
+      on addComment: command AddComment is {
+        yield event CommentAdded(reviewId = addComment.reviewId, comment = addComment.comment, addedAt = system.now)
+      }
+      on commentAdded: event CommentAdded is {
+        append commentAdded.comment to field Review.ActiveState.comments
+      }
+      on resolveComment: command ResolveComment is {
+        yield event CommentResolved(reviewId = resolveComment.reviewId, commentId = resolveComment.commentId, status = resolveComment.status, resolvedAt = system.now)
+      }
+      on commentResolved: event CommentResolved is {
+        append commentResolved to field Review.ActiveState.resolutions
+      }
+      on recordDecision: command RecordDecision is {
+        yield event DecisionRecorded(reviewId = recordDecision.reviewId, decision = recordDecision.decision, recordedAt = system.now)
+      }
+      on decisionRecorded: event DecisionRecorded is {
+        append decisionRecorded.decision to field Review.ActiveState.decisions
+      }
+      on assignReviewer: command AssignReviewer is {
+        yield event ReviewerAssigned(reviewId = assignReviewer.reviewId, assignment = assignReviewer.assignment, assignedAt = system.now)
+      }
+      on reviewerAssigned: event ReviewerAssigned is {
+        append reviewerAssigned.assignment to field Review.ActiveState.reviewers
+      }
+      on respondToComment: command RespondToComment is {
+        yield event CommentResponded(reviewId = respondToComment.reviewId, commentId = respondToComment.commentId, response = respondToComment.response, respondedAt = system.now)
+      }
+      on commentResponded: event CommentResponded is {
+        append commentResponded to field Review.ActiveState.commentResponses
+      }
+      on requestRevision: command RequestRevision is {
+        yield event RevisionRequested(reviewId = requestRevision.reviewId, requestedBy = requestRevision.requestedBy, reason = requestRevision.reason, requestedAt = system.now)
+      }
+      on revisionRequested: event RevisionRequested is {
+        set field Review.ActiveState.reviewStatus to ReviewStatus.NeedsRevision
+        set field Review.ActiveState.revisionReason to revisionRequested.reason
+      }
+      on submitRevision: command SubmitRevision is {
+        yield event RevisionSubmitted(reviewId = submitRevision.reviewId, newVersion = submitRevision.newVersion, changes = submitRevision.changes, submittedAt = system.now, documents = submitRevision.documents)
+      }
+      on revisionSubmitted: event RevisionSubmitted is {
+        set field Review.ActiveState.documents to revisionSubmitted.documents
+        set field Review.ActiveState.revisionCount to ActiveStateData.revisionCount + 1
+        set field Review.ActiveState.reviewStatus to ReviewStatus.UnderReview
+        set field Review.ActiveState.revisionReason to empty
       }
     } with {
       briefly "While ActiveState"
@@ -844,63 +925,9 @@ entity Review as router is {
   }
   // Handler
   handler ReviewHandler is {
-    on init(info: type ReviewInfo, documents: type DesignDocument+) is {
-      morph entity ReviewContext.Review to state ReviewContext.Review.DraftState with record Review.DraftStateData(reviewId = self.id, info = info, documents = documents, createdAt = prompt("the created at of this draft state data"))
-      tell event ReviewSubmitted(reviewId = self.id, info = info, documents = documents, submittedAt = prompt("the submitted at of this review submitted")) to entity ReviewContext.Review
-    }
-    on assignReviewer: command AssignReviewer is {
-      tell event ReviewerAssigned(reviewId = assignReviewer.reviewId, assignment = assignReviewer.assignment, assignedAt = system.now) to entity ReviewContext.Review
-    }
-    on addComment: command AddComment is {
-      tell event CommentAdded(reviewId = addComment.reviewId, comment = addComment.comment, addedAt = system.now) to entity ReviewContext.Review
-    }
-    on respondToComment: command RespondToComment is {
-      tell event CommentResponded(reviewId = respondToComment.reviewId, commentId = respondToComment.commentId, response = respondToComment.response, respondedAt = system.now) to entity ReviewContext.Review
-    }
-    on resolveComment: command ResolveComment is {
-      tell event CommentResolved(reviewId = resolveComment.reviewId, commentId = resolveComment.commentId, status = resolveComment.status, resolvedAt = system.now) to entity ReviewContext.Review
-    }
-    on recordDecision: command RecordDecision is {
-      tell event DecisionRecorded(reviewId = recordDecision.reviewId, decision = recordDecision.decision, recordedAt = system.now) to entity ReviewContext.Review
-    }
-    on requestRevision: command RequestRevision is {
-      tell event RevisionRequested(reviewId = requestRevision.reviewId, requestedBy = requestRevision.requestedBy, reason = requestRevision.reason, requestedAt = system.now) to entity ReviewContext.Review
-    }
-    on submitRevision: command SubmitRevision is {
-      tell event RevisionSubmitted(reviewId = submitRevision.reviewId, newVersion = submitRevision.newVersion, changes = submitRevision.changes, submittedAt = system.now) to entity ReviewContext.Review
-    }
-    on commentAdded: event CommentAdded is {
-      do "apply CommentAdded to the review so it can be persisted and replayed"
-    }
-    on commentResolved: event CommentResolved is {
-      do "apply CommentResolved to the review so it can be persisted and replayed"
-    }
-    on commentResponded: event CommentResponded is {
-      do "apply CommentResponded to the review so it can be persisted and replayed"
-    }
-    on decisionRecorded: event DecisionRecorded is {
-      do "apply DecisionRecorded to the review so it can be persisted and replayed"
-    }
-    on reviewCancelled: event ReviewCancelled is {
-      do "apply ReviewCancelled to the review so it can be persisted and replayed"
-    }
-    on reviewFinalized: event ReviewFinalized is {
-      do "apply ReviewFinalized to the review so it can be persisted and replayed"
-    }
-    on reviewStarted: event ReviewStarted is {
-      do "apply ReviewStarted to the review so it can be persisted and replayed"
-    }
-    on reviewSubmitted: event ReviewSubmitted is {
-      do "apply ReviewSubmitted to the review so it can be persisted and replayed"
-    }
-    on reviewerAssigned: event ReviewerAssigned is {
-      do "apply ReviewerAssigned to the review so it can be persisted and replayed"
-    }
-    on revisionRequested: event RevisionRequested is {
-      do "apply RevisionRequested to the review so it can be persisted and replayed"
-    }
-    on revisionSubmitted: event RevisionSubmitted is {
-      do "apply RevisionSubmitted to the review so it can be persisted and replayed"
+    on init(info: type ReviewInfo, documents: type DesignDocument+, submittedAt: TimeStamp) is {
+      morph entity ReviewContext.Review to state ReviewContext.Review.DraftState with record Review.DraftStateData(reviewId = self.id, info = info, documents = documents, createdAt = submittedAt)
+      send event ReviewSubmitted(reviewId = self.id, info = info, documents = documents, submittedAt = submittedAt) to outlet ReviewContext.Review.ReviewEvents2
     }
   } with {
     briefly "Processes review commands"

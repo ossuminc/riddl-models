@@ -1,7 +1,7 @@
 // Prototype Management - Prototype Entity
-entity Prototype as router is {
+event-sourced entity Prototype as router is {
   type PrototypeCommand is one of {
-    Prototype.UpdatePrototype or Prototype.StartBuild or Prototype.UpdateBuildStatus or Prototype.ReceiveComponent or Prototype.CreateTestPlan or Prototype.ExecuteTest or Prototype.RecordTestResult or Prototype.ValidatePrototype or Prototype.RetirePrototype
+    Prototype.UpdatePrototype or Prototype.StartBuild or Prototype.UpdateBuildStatus or Prototype.RecordTestFailure or Prototype.ReceiveComponent or Prototype.CreateTestPlan or Prototype.ExecuteTest or Prototype.RecordTestResult or Prototype.ValidatePrototype or Prototype.RetirePrototype
   } with {
     briefly "Prototype command alternation"
     described as {
@@ -58,7 +58,7 @@ entity Prototype as router is {
     }
   }
   // Commands
-  command UpdatePrototype is {
+  command UpdatePrototype yields event PrototypeUpdated is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -77,7 +77,7 @@ entity Prototype as router is {
       |Updates prototype details.
     }
   }
-  command StartBuild is {
+  command StartBuild yields event BuildStarted is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -96,7 +96,7 @@ entity Prototype as router is {
       |Starts new prototype build.
     }
   }
-  command UpdateBuildStatus is {
+  command UpdateBuildStatus yields event BuildStatusUpdated is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -127,7 +127,7 @@ entity Prototype as router is {
       |Updates build status.
     }
   }
-  command ReceiveComponent is {
+  command ReceiveComponent yields event ComponentReceived is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -152,7 +152,7 @@ entity Prototype as router is {
       |Records component receipt.
     }
   }
-  command CreateTestPlan is {
+  command CreateTestPlan yields event TestPlanCreated is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -171,7 +171,7 @@ entity Prototype as router is {
       |Creates prototype test plan.
     }
   }
-  command ExecuteTest is {
+  command ExecuteTest yields event TestExecuted is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -190,7 +190,7 @@ entity Prototype as router is {
       |Starts test execution.
     }
   }
-  command RecordTestResult is {
+  command RecordTestResult yields event TestResultRecorded is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -215,7 +215,7 @@ entity Prototype as router is {
       |Records test result.
     }
   }
-  command ValidatePrototype is {
+  command ValidatePrototype yields event PrototypeValidated is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -240,7 +240,7 @@ entity Prototype as router is {
       |Marks prototype as validated.
     }
   }
-  command RetirePrototype is {
+  command RetirePrototype yields event PrototypeRetired is {
     prototypeId: PrototypeId with {
       briefly "Prototype ID"
       described as {
@@ -447,6 +447,26 @@ entity Prototype as router is {
       |Emitted when test starts.
     }
   }
+  command RecordTestFailure yields event TestFailed is {
+    prototypeId: PrototypeId with {
+      briefly "Prototype"
+      described as {
+        |Prototype whose test failed.
+      }
+    }
+    testId: TestId with {
+      briefly "Test"
+      described as {
+        |Test that failed.
+      }
+    }
+  } with {
+    briefly "Record a test failure"
+    described as {
+      |Told by the prototype to itself when a recorded result did not pass,
+      |so the failure is its own event alongside TestResultRecorded.
+    }
+  }
   event TestFailed is {
     prototypeId: PrototypeId with {
       briefly "Prototype"
@@ -599,6 +619,30 @@ entity Prototype as router is {
         |Creation time.
       }
     }
+    buildStatusUpdates: BuildStatusUpdated* with {
+      briefly "buildStatusUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    receivedComponents: ComponentReceived* with {
+      briefly "receivedComponents"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    testResults: TestResultRecorded* with {
+      briefly "testResults"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    failedTests: TestId* with {
+      briefly "failedTests"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Development state data"
     described as {
@@ -646,6 +690,30 @@ entity Prototype as router is {
       briefly "Validated"
       described as {
         |Validation time.
+      }
+    }
+    buildStatusUpdates: BuildStatusUpdated* with {
+      briefly "buildStatusUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    receivedComponents: ComponentReceived* with {
+      briefly "receivedComponents"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    testResults: TestResultRecorded* with {
+      briefly "testResults"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    failedTests: TestId* with {
+      briefly "failedTests"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -696,19 +764,70 @@ entity Prototype as router is {
         when DevelopmentStateData.currentTestPlan == empty then
           error "a prototype cannot be validated before it has a test plan"
         else
-          morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.ValidatedState with record Prototype.ValidatedStateData(prototypeId = validatePrototype.prototypeId, info = DevelopmentStateData.info, builds = DevelopmentStateData.builds, testPlan = DevelopmentStateData.currentTestPlan, testExecutions = DevelopmentStateData.testExecutions, validationSummary = validatePrototype.summary, validatedAt = system.now)
-          tell event PrototypeValidated(prototypeId = validatePrototype.prototypeId, validatedBy = validatePrototype.validatedBy, summary = validatePrototype.summary, validatedAt = system.now) to entity PrototypeContext.Prototype
+          yield event PrototypeValidated(prototypeId = validatePrototype.prototypeId, validatedBy = validatePrototype.validatedBy, summary = validatePrototype.summary, validatedAt = system.now)
         end
       }
       on retirePrototype: command RetirePrototype is {
-        morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.RetiredState with record Prototype.RetiredStateData(prototypeId = retirePrototype.prototypeId, reason = retirePrototype.reason, info = DevelopmentStateData.info, retiredAt = system.now)
-        tell event PrototypeRetired(prototypeId = retirePrototype.prototypeId, reason = retirePrototype.reason, retiredAt = system.now) to entity PrototypeContext.Prototype
+        yield event PrototypeRetired(prototypeId = retirePrototype.prototypeId, reason = retirePrototype.reason, retiredAt = system.now)
       }
       on testPlanCreated: event TestPlanCreated is {
         set field Prototype.DevelopmentState.currentTestPlan to testPlanCreated.plan
       }
       on createTestPlan: command CreateTestPlan is {
-        tell event TestPlanCreated(prototypeId = createTestPlan.prototypeId, plan = createTestPlan.plan, createdAt = system.now) to entity PrototypeContext.Prototype
+        yield event TestPlanCreated(prototypeId = createTestPlan.prototypeId, plan = createTestPlan.plan, createdAt = system.now)
+      }
+      on prototypeValidated: event PrototypeValidated is {
+        when DevelopmentStateData.currentTestPlan != empty then
+          morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.ValidatedState with record Prototype.ValidatedStateData(prototypeId = prototypeValidated.prototypeId, info = DevelopmentStateData.info, builds = DevelopmentStateData.builds, testPlan = DevelopmentStateData.currentTestPlan, testExecutions = DevelopmentStateData.testExecutions, validationSummary = prototypeValidated.summary, validatedAt = prototypeValidated.validatedAt, buildStatusUpdates = empty, receivedComponents = empty, testResults = empty, failedTests = empty)
+        end
+      }
+      on prototypeRetired: event PrototypeRetired is {
+        morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.RetiredState with record Prototype.RetiredStateData(prototypeId = prototypeRetired.prototypeId, reason = prototypeRetired.reason, info = DevelopmentStateData.info, retiredAt = prototypeRetired.retiredAt)
+      }
+      on startBuild: command StartBuild is {
+        yield event BuildStarted(prototypeId = startBuild.prototypeId, build = startBuild.build, startedAt = system.now)
+      }
+      on buildStarted: event BuildStarted is {
+        append buildStarted.build to field Prototype.DevelopmentState.builds
+      }
+      on updatePrototype: command UpdatePrototype is {
+        yield event PrototypeUpdated(prototypeId = updatePrototype.prototypeId, info = updatePrototype.info, updatedAt = system.now)
+      }
+      on prototypeUpdated: event PrototypeUpdated is {
+        set field Prototype.DevelopmentState.info to prototypeUpdated.info
+      }
+      on executeTest: command ExecuteTest is {
+        yield event TestExecuted(prototypeId = executeTest.prototypeId, execution = executeTest.execution, executedAt = system.now)
+      }
+      on testExecuted: event TestExecuted is {
+        append testExecuted.execution to field Prototype.DevelopmentState.testExecutions
+      }
+      on updateBuildStatus: command UpdateBuildStatus is {
+        yield event BuildStatusUpdated(prototypeId = updateBuildStatus.prototypeId, buildId = updateBuildStatus.buildId, status = updateBuildStatus.status, updatedAt = system.now)
+      }
+      on buildStatusUpdated: event BuildStatusUpdated is {
+        append buildStatusUpdated to field Prototype.DevelopmentState.buildStatusUpdates
+      }
+      on receiveComponent: command ReceiveComponent is {
+        yield event ComponentReceived(prototypeId = receiveComponent.prototypeId, buildId = receiveComponent.buildId, componentId = receiveComponent.componentId, receivedAt = system.now)
+      }
+      on componentReceived: event ComponentReceived is {
+        append componentReceived to field Prototype.DevelopmentState.receivedComponents
+      }
+      on recordTestResult: command RecordTestResult is {
+        yield event TestResultRecorded(prototypeId = recordTestResult.prototypeId, testId = recordTestResult.testId, result = recordTestResult.result, recordedAt = system.now)
+        when not recordTestResult.result.passed then
+          tell command RecordTestFailure(prototypeId = recordTestResult.prototypeId, testId = recordTestResult.testId) to entity PrototypeContext.Prototype
+        end
+      }
+      on testResultRecorded: event TestResultRecorded is {
+        append testResultRecorded to field Prototype.DevelopmentState.testResults
+      }
+      on recordTestFailure: command RecordTestFailure is {
+        yield event TestFailed(prototypeId = recordTestFailure.prototypeId, testId = recordTestFailure.testId)
+      }
+      on testFailed: event TestFailed is {
+        append testFailed.testId to field Prototype.DevelopmentState.failedTests
       }
     } with {
       briefly "DevelopmentState init handler"
@@ -725,8 +844,55 @@ entity Prototype as router is {
   state ValidatedState of record Prototype.ValidatedStateData is {
     initial handler ValidatedStateHandler is {
       on retirePrototype: command RetirePrototype is {
-        morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.RetiredState with record Prototype.RetiredStateData(prototypeId = retirePrototype.prototypeId, reason = retirePrototype.reason, info = ValidatedStateData.info, retiredAt = system.now)
-        tell event PrototypeRetired(prototypeId = retirePrototype.prototypeId, reason = retirePrototype.reason, retiredAt = system.now) to entity PrototypeContext.Prototype
+        yield event PrototypeRetired(prototypeId = retirePrototype.prototypeId, reason = retirePrototype.reason, retiredAt = system.now)
+      }
+      on prototypeRetired: event PrototypeRetired is {
+        morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.RetiredState with record Prototype.RetiredStateData(prototypeId = prototypeRetired.prototypeId, reason = prototypeRetired.reason, info = ValidatedStateData.info, retiredAt = prototypeRetired.retiredAt)
+      }
+      on startBuild: command StartBuild is {
+        yield event BuildStarted(prototypeId = startBuild.prototypeId, build = startBuild.build, startedAt = system.now)
+      }
+      on buildStarted: event BuildStarted is {
+        append buildStarted.build to field Prototype.ValidatedState.builds
+      }
+      on updatePrototype: command UpdatePrototype is {
+        yield event PrototypeUpdated(prototypeId = updatePrototype.prototypeId, info = updatePrototype.info, updatedAt = system.now)
+      }
+      on prototypeUpdated: event PrototypeUpdated is {
+        set field Prototype.ValidatedState.info to prototypeUpdated.info
+      }
+      on executeTest: command ExecuteTest is {
+        yield event TestExecuted(prototypeId = executeTest.prototypeId, execution = executeTest.execution, executedAt = system.now)
+      }
+      on testExecuted: event TestExecuted is {
+        append testExecuted.execution to field Prototype.ValidatedState.testExecutions
+      }
+      on updateBuildStatus: command UpdateBuildStatus is {
+        yield event BuildStatusUpdated(prototypeId = updateBuildStatus.prototypeId, buildId = updateBuildStatus.buildId, status = updateBuildStatus.status, updatedAt = system.now)
+      }
+      on buildStatusUpdated: event BuildStatusUpdated is {
+        append buildStatusUpdated to field Prototype.ValidatedState.buildStatusUpdates
+      }
+      on receiveComponent: command ReceiveComponent is {
+        yield event ComponentReceived(prototypeId = receiveComponent.prototypeId, buildId = receiveComponent.buildId, componentId = receiveComponent.componentId, receivedAt = system.now)
+      }
+      on componentReceived: event ComponentReceived is {
+        append componentReceived to field Prototype.ValidatedState.receivedComponents
+      }
+      on recordTestResult: command RecordTestResult is {
+        yield event TestResultRecorded(prototypeId = recordTestResult.prototypeId, testId = recordTestResult.testId, result = recordTestResult.result, recordedAt = system.now)
+        when not recordTestResult.result.passed then
+          tell command RecordTestFailure(prototypeId = recordTestResult.prototypeId, testId = recordTestResult.testId) to entity PrototypeContext.Prototype
+        end
+      }
+      on testResultRecorded: event TestResultRecorded is {
+        append testResultRecorded to field Prototype.ValidatedState.testResults
+      }
+      on recordTestFailure: command RecordTestFailure is {
+        yield event TestFailed(prototypeId = recordTestFailure.prototypeId, testId = recordTestFailure.testId)
+      }
+      on testFailed: event TestFailed is {
+        append testFailed.testId to field Prototype.ValidatedState.failedTests
       }
     } with {
       briefly "While ValidatedState"
@@ -748,60 +914,9 @@ entity Prototype as router is {
   }
   // Handler
   handler PrototypeHandler is {
-    on init(info: type PrototypeInfo) is {
-      morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.DevelopmentState with record Prototype.DevelopmentStateData(prototypeId = self.id, info = info, prototypeStatus = prompt("the prototype status of this development state data"), builds = prompt("the builds of this development state data"), currentTestPlan = empty, testExecutions = prompt("the test executions of this development state data"), createdAt = prompt("the created at of this development state data"))
-      tell event PrototypeCreated(prototypeId = self.id, info = info, createdAt = prompt("the created at of this prototype created")) to entity PrototypeContext.Prototype
-    }
-    on updatePrototype: command UpdatePrototype is {
-      tell event PrototypeUpdated(prototypeId = updatePrototype.prototypeId, info = updatePrototype.info, updatedAt = system.now) to entity PrototypeContext.Prototype
-    }
-    on startBuild: command StartBuild is {
-      tell event BuildStarted(prototypeId = startBuild.prototypeId, build = startBuild.build, startedAt = system.now) to entity PrototypeContext.Prototype
-    }
-    on updateBuildStatus: command UpdateBuildStatus is {
-      tell event BuildStatusUpdated(prototypeId = updateBuildStatus.prototypeId, buildId = updateBuildStatus.buildId, status = updateBuildStatus.status, updatedAt = system.now) to entity PrototypeContext.Prototype
-    }
-    on receiveComponent: command ReceiveComponent is {
-      tell event ComponentReceived(prototypeId = receiveComponent.prototypeId, buildId = receiveComponent.buildId, componentId = receiveComponent.componentId, receivedAt = system.now) to entity PrototypeContext.Prototype
-    }
-    on executeTest: command ExecuteTest is {
-      tell event TestExecuted(prototypeId = executeTest.prototypeId, execution = executeTest.execution, executedAt = system.now) to entity PrototypeContext.Prototype
-    }
-    on recordTestResult: command RecordTestResult is {
-      tell event TestResultRecorded(prototypeId = recordTestResult.prototypeId, testId = recordTestResult.testId, result = recordTestResult.result, recordedAt = system.now) to entity PrototypeContext.Prototype
-      when prompt("the recorded result is a failure") then
-        tell event TestFailed(prototypeId = recordTestResult.prototypeId, testId = recordTestResult.testId) to entity PrototypeContext.Prototype
-      end
-    }
-    on buildStarted: event BuildStarted is {
-      do "apply BuildStarted to the prototype so it can be persisted and replayed"
-    }
-    on buildStatusUpdated: event BuildStatusUpdated is {
-      do "apply BuildStatusUpdated to the prototype so it can be persisted and replayed"
-    }
-    on componentReceived: event ComponentReceived is {
-      do "apply ComponentReceived to the prototype so it can be persisted and replayed"
-    }
-    on prototypeCreated: event PrototypeCreated is {
-      do "apply PrototypeCreated to the prototype so it can be persisted and replayed"
-    }
-    on prototypeRetired: event PrototypeRetired is {
-      do "apply PrototypeRetired to the prototype so it can be persisted and replayed"
-    }
-    on prototypeUpdated: event PrototypeUpdated is {
-      do "apply PrototypeUpdated to the prototype so it can be persisted and replayed"
-    }
-    on prototypeValidated: event PrototypeValidated is {
-      do "apply PrototypeValidated to the prototype so it can be persisted and replayed"
-    }
-    on testExecuted: event TestExecuted is {
-      do "apply TestExecuted to the prototype so it can be persisted and replayed"
-    }
-    on testResultRecorded: event TestResultRecorded is {
-      do "apply TestResultRecorded to the prototype so it can be persisted and replayed"
-    }
-    on testFailed: event TestFailed is {
-      do "apply TestFailed to the prototype so it can be persisted and replayed"
+    on init(info: type PrototypeInfo, createdAt: TimeStamp) is {
+      morph entity PrototypeContext.Prototype to state PrototypeContext.Prototype.DevelopmentState with record Prototype.DevelopmentStateData(prototypeId = self.id, info = info, prototypeStatus = PrototypeStatus.InDevelopment, builds = prompt("the builds of this development state data"), currentTestPlan = empty, testExecutions = prompt("the test executions of this development state data"), createdAt = createdAt, buildStatusUpdates = empty, receivedComponents = empty, testResults = empty, failedTests = empty)
+      send event PrototypeCreated(prototypeId = self.id, info = info, createdAt = createdAt) to outlet PrototypeContext.Prototype.PrototypeEvents2
     }
   } with {
     briefly "Processes prototype commands"

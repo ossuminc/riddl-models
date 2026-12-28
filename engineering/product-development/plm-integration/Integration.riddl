@@ -1,5 +1,5 @@
 // PLM Integration - Integration Entity
-entity Integration as router is {
+event-sourced entity Integration as router is {
   type IntegrationCommand is one of {
     Integration.UpdateIntegration or Integration.EnableIntegration or Integration.DisableIntegration or Integration.RegisterSystem or Integration.TestConnection or Integration.SyncProduct or Integration.StartSyncJob or Integration.CancelSyncJob or Integration.CompleteSyncJob or Integration.ProcessChangeEvent or Integration.UpdateFieldMapping
   } with {
@@ -58,7 +58,7 @@ entity Integration as router is {
     }
   }
   // Commands
-  command UpdateIntegration is {
+  command UpdateIntegration yields event IntegrationUpdated is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -77,7 +77,7 @@ entity Integration as router is {
       |Updates integration configuration.
     }
   }
-  command EnableIntegration is {
+  command EnableIntegration yields event IntegrationEnabled is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -90,7 +90,7 @@ entity Integration as router is {
       |Enables integration for syncing.
     }
   }
-  command DisableIntegration is {
+  command DisableIntegration yields event IntegrationDisabled is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -109,7 +109,7 @@ entity Integration as router is {
       |Disables integration temporarily.
     }
   }
-  command RegisterSystem is {
+  command RegisterSystem yields event SystemRegistered is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -128,7 +128,7 @@ entity Integration as router is {
       |Registers connected system.
     }
   }
-  command TestConnection is {
+  command TestConnection yields event ConnectionTested is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -141,13 +141,25 @@ entity Integration as router is {
         |System to test.
       }
     }
+    success: Boolean with {
+      briefly "Succeeded"
+      described as {
+        |Whether the test that was run reached the system.
+      }
+    }
+    latencyMs: Natural with {
+      briefly "Latency"
+      described as {
+        |The round trip the test measured, in milliseconds.
+      }
+    }
   } with {
     briefly "Test connection"
     described as {
       |Tests system connectivity.
     }
   }
-  command SyncProduct is {
+  command SyncProduct yields event ProductSynced is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -160,13 +172,19 @@ entity Integration as router is {
         |Product to sync.
       }
     }
+    success: Boolean with {
+      briefly "Succeeded"
+      described as {
+        |Whether the product reached the target system.
+      }
+    }
   } with {
     briefly "Sync product"
     described as {
       |Synchronizes specific product.
     }
   }
-  command StartSyncJob is {
+  command StartSyncJob yields event SyncJobStarted is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -179,13 +197,19 @@ entity Integration as router is {
         |Entity types to sync.
       }
     }
+    jobId: SyncJobId with {
+      briefly "Job ID"
+      described as {
+        |The identifier the caller mints for the new job.
+      }
+    }
   } with {
     briefly "Start sync job"
     described as {
       |Starts synchronization job.
     }
   }
-  command CancelSyncJob is {
+  command CancelSyncJob yields event SyncJobCancelled is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -204,7 +228,7 @@ entity Integration as router is {
       |Cancels running sync job.
     }
   }
-  command CompleteSyncJob is {
+  command CompleteSyncJob yields event SyncJobCompleted is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -217,6 +241,18 @@ entity Integration as router is {
         |Job that finished.
       }
     }
+    recordsProcessed: Natural with {
+      briefly "Processed"
+      described as {
+        |How many records the job processed.
+      }
+    }
+    recordsFailed: Whole with {
+      briefly "Failed"
+      described as {
+        |How many records the job failed on.
+      }
+    }
   } with {
     briefly "Complete sync job"
     described as {
@@ -224,7 +260,7 @@ entity Integration as router is {
       |system returns the product the job fetched.
     }
   }
-  command ProcessChangeEvent is {
+  command ProcessChangeEvent yields event ChangeEventProcessed is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -243,7 +279,7 @@ entity Integration as router is {
       |Processes data change event.
     }
   }
-  command UpdateFieldMapping is {
+  command UpdateFieldMapping yields event FieldMappingUpdated is {
     integrationId: IntegrationId with {
       briefly "Integration ID"
       described as {
@@ -644,6 +680,12 @@ entity Integration as router is {
         |Creation time.
       }
     }
+    connectionTests: ConnectionTested* with {
+      briefly "connectionTests"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Configured state data"
     described as {
@@ -685,6 +727,36 @@ entity Integration as router is {
       briefly "Enabled"
       described as {
         |Enable time.
+      }
+    }
+    connectionTests: ConnectionTested* with {
+      briefly "connectionTests"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    productSyncs: ProductSynced* with {
+      briefly "productSyncs"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    processedChanges: ChangeEventProcessed* with {
+      briefly "processedChanges"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledJobs: SyncJobId* with {
+      briefly "cancelledJobs"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedJobs: SyncJobCompleted* with {
+      briefly "completedJobs"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -744,8 +816,37 @@ entity Integration as router is {
         reply integrationResult
       }
       on enableIntegration: command EnableIntegration is {
-        morph entity IntegrationContext.Integration to state IntegrationContext.Integration.ActiveState with record Integration.ActiveStateData(integrationId = enableIntegration.integrationId, config = ConfiguredStateData.config, systems = ConfiguredStateData.systems, syncJobs = ConfiguredStateData.syncJobs, lastSyncAt = empty, enabledAt = system.now)
-        tell event IntegrationEnabled(integrationId = enableIntegration.integrationId, enabledAt = system.now) to entity IntegrationContext.Integration
+        yield event IntegrationEnabled(integrationId = enableIntegration.integrationId, enabledAt = system.now)
+      }
+      on integrationEnabled: event IntegrationEnabled is {
+        morph entity IntegrationContext.Integration to state IntegrationContext.Integration.ActiveState with record Integration.ActiveStateData(integrationId = integrationEnabled.integrationId, config = ConfiguredStateData.config, systems = ConfiguredStateData.systems, syncJobs = ConfiguredStateData.syncJobs, lastSyncAt = empty, enabledAt = integrationEnabled.enabledAt, connectionTests = empty, productSyncs = empty, processedChanges = empty, cancelledJobs = empty, completedJobs = empty)
+      }
+      on updateIntegration: command UpdateIntegration is {
+        yield event IntegrationUpdated(integrationId = updateIntegration.integrationId, config = updateIntegration.config, updatedAt = system.now)
+      }
+      on integrationUpdated: event IntegrationUpdated is {
+        set field Integration.ConfiguredState.config to integrationUpdated.config
+      }
+      on registerSystem: command RegisterSystem is {
+        yield event SystemRegistered(system = registerSystem.system, integrationId = registerSystem.integrationId, registeredAt = system.now)
+      }
+      on systemRegistered: event SystemRegistered is {
+        append systemRegistered.system to field Integration.ConfiguredState.systems
+      }
+      on testConnection: command TestConnection is {
+        yield event ConnectionTested(systemId = testConnection.systemId, integrationId = testConnection.integrationId, success = testConnection.success, latencyMs = testConnection.latencyMs, testedAt = system.now)
+      }
+      on connectionTested: event ConnectionTested is {
+        append connectionTested to field Integration.ConfiguredState.connectionTests
+      }
+      on updateFieldMapping: command UpdateFieldMapping is {
+        foreach sourceValue, targetValue in field UpdateFieldMapping.valueMap {
+          do "record that sourceValue translates to targetValue for this field"
+        }
+        yield event FieldMappingUpdated(integrationId = updateFieldMapping.integrationId, mapping = updateFieldMapping.mapping, updatedAt = system.now)
+      }
+      on fieldMappingUpdated: event FieldMappingUpdated is {
+        set field Integration.ConfiguredState.config to record IntegrationConfig(integrationId = ConfiguredStateData.config.integrationId, name = ConfiguredStateData.config.name, sourceSystemId = ConfiguredStateData.config.sourceSystemId, targetSystemId = ConfiguredStateData.config.targetSystemId, integrationType = ConfiguredStateData.config.integrationType, entityTypes = ConfiguredStateData.config.entityTypes, mappings = appending fieldMappingUpdated.mapping to (removing from ConfiguredStateData.config.mappings where sourceField == fieldMappingUpdated.mapping.sourceField), schedule = ConfiguredStateData.config.schedule, enabled = ConfiguredStateData.config.enabled)
       }
     } with {
       briefly "ConfiguredState init handler"
@@ -762,8 +863,68 @@ entity Integration as router is {
   state ActiveState of record Integration.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on disableIntegration: command DisableIntegration is {
-        morph entity IntegrationContext.Integration to state IntegrationContext.Integration.DisabledState with record Integration.DisabledStateData(integrationId = disableIntegration.integrationId, reason = disableIntegration.reason, config = ActiveStateData.config, disabledAt = system.now, systems = ActiveStateData.systems, syncJobs = ActiveStateData.syncJobs)
-        tell event IntegrationDisabled(integrationId = disableIntegration.integrationId, reason = disableIntegration.reason, disabledAt = system.now) to entity IntegrationContext.Integration
+        yield event IntegrationDisabled(integrationId = disableIntegration.integrationId, reason = disableIntegration.reason, disabledAt = system.now)
+      }
+      on integrationDisabled: event IntegrationDisabled is {
+        morph entity IntegrationContext.Integration to state IntegrationContext.Integration.DisabledState with record Integration.DisabledStateData(integrationId = integrationDisabled.integrationId, reason = integrationDisabled.reason, config = ActiveStateData.config, disabledAt = integrationDisabled.disabledAt, systems = ActiveStateData.systems, syncJobs = ActiveStateData.syncJobs)
+      }
+      on updateIntegration: command UpdateIntegration is {
+        yield event IntegrationUpdated(integrationId = updateIntegration.integrationId, config = updateIntegration.config, updatedAt = system.now)
+      }
+      on integrationUpdated: event IntegrationUpdated is {
+        set field Integration.ActiveState.config to integrationUpdated.config
+      }
+      on startSyncJob: command StartSyncJob is {
+        yield event SyncJobStarted(integrationId = startSyncJob.integrationId, job = record SyncJob(jobId = startSyncJob.jobId, integrationId = startSyncJob.integrationId, status = SyncStatus.InProgress, startedAt = system.now, completedAt = empty, recordsProcessed = 0, recordsFailed = 0, errors = empty), startedAt = system.now)
+      }
+      on syncJobStarted: event SyncJobStarted is {
+        append syncJobStarted.job to field Integration.ActiveState.syncJobs
+      }
+      on registerSystem: command RegisterSystem is {
+        yield event SystemRegistered(system = registerSystem.system, integrationId = registerSystem.integrationId, registeredAt = system.now)
+      }
+      on systemRegistered: event SystemRegistered is {
+        append systemRegistered.system to field Integration.ActiveState.systems
+      }
+      on processChangeEvent: command ProcessChangeEvent is {
+        yield event ChangeEventProcessed(event = processChangeEvent.event, integrationId = processChangeEvent.integrationId, processedAt = system.now)
+      }
+      on changeEventProcessed: event ChangeEventProcessed is {
+        append changeEventProcessed to field Integration.ActiveState.processedChanges
+      }
+      on testConnection: command TestConnection is {
+        yield event ConnectionTested(systemId = testConnection.systemId, integrationId = testConnection.integrationId, success = testConnection.success, latencyMs = testConnection.latencyMs, testedAt = system.now)
+      }
+      on connectionTested: event ConnectionTested is {
+        append connectionTested to field Integration.ActiveState.connectionTests
+      }
+      on updateFieldMapping: command UpdateFieldMapping is {
+        foreach sourceValue, targetValue in field UpdateFieldMapping.valueMap {
+          do "record that sourceValue translates to targetValue for this field"
+        }
+        yield event FieldMappingUpdated(integrationId = updateFieldMapping.integrationId, mapping = updateFieldMapping.mapping, updatedAt = system.now)
+      }
+      on fieldMappingUpdated: event FieldMappingUpdated is {
+        set field Integration.ActiveState.config to record IntegrationConfig(integrationId = ActiveStateData.config.integrationId, name = ActiveStateData.config.name, sourceSystemId = ActiveStateData.config.sourceSystemId, targetSystemId = ActiveStateData.config.targetSystemId, integrationType = ActiveStateData.config.integrationType, entityTypes = ActiveStateData.config.entityTypes, mappings = appending fieldMappingUpdated.mapping to (removing from ActiveStateData.config.mappings where sourceField == fieldMappingUpdated.mapping.sourceField), schedule = ActiveStateData.config.schedule, enabled = ActiveStateData.config.enabled)
+      }
+      on syncProduct: command SyncProduct is {
+        yield event ProductSynced(integrationId = syncProduct.integrationId, productId = syncProduct.productId, success = syncProduct.success, syncedAt = system.now)
+      }
+      on productSynced: event ProductSynced is {
+        append productSynced to field Integration.ActiveState.productSyncs
+      }
+      on cancelSyncJob: command CancelSyncJob is {
+        yield event SyncJobCancelled(jobId = cancelSyncJob.jobId, integrationId = cancelSyncJob.integrationId, cancelledAt = system.now)
+      }
+      on syncJobCancelled: event SyncJobCancelled is {
+        append syncJobCancelled.jobId to field Integration.ActiveState.cancelledJobs
+      }
+      on completeSyncJob: command CompleteSyncJob is {
+        yield event SyncJobCompleted(integrationId = completeSyncJob.integrationId, jobId = completeSyncJob.jobId, status = when completeSyncJob.recordsFailed == 0 then SyncStatus.Completed else SyncStatus.PartialSuccess end, recordsProcessed = completeSyncJob.recordsProcessed, recordsFailed = completeSyncJob.recordsFailed, jobCompletedAt = system.now)
+      }
+      on syncJobCompleted: event SyncJobCompleted is {
+        append syncJobCompleted to field Integration.ActiveState.completedJobs
+        set field Integration.ActiveState.lastSyncAt to syncJobCompleted.jobCompletedAt
       }
     } with {
       briefly "While ActiveState"
@@ -780,8 +941,31 @@ entity Integration as router is {
   state DisabledState of record Integration.DisabledStateData is {
     initial handler DisabledStateHandler is {
       on enableIntegration: command EnableIntegration is {
-        morph entity IntegrationContext.Integration to state IntegrationContext.Integration.ActiveState with record Integration.ActiveStateData(integrationId = enableIntegration.integrationId, config = DisabledStateData.config, systems = DisabledStateData.systems, syncJobs = DisabledStateData.syncJobs, lastSyncAt = empty, enabledAt = system.now)
-        tell event IntegrationEnabled(integrationId = enableIntegration.integrationId, enabledAt = system.now) to entity IntegrationContext.Integration
+        yield event IntegrationEnabled(integrationId = enableIntegration.integrationId, enabledAt = system.now)
+      }
+      on integrationEnabled: event IntegrationEnabled is {
+        morph entity IntegrationContext.Integration to state IntegrationContext.Integration.ActiveState with record Integration.ActiveStateData(integrationId = integrationEnabled.integrationId, config = DisabledStateData.config, systems = DisabledStateData.systems, syncJobs = DisabledStateData.syncJobs, lastSyncAt = empty, enabledAt = integrationEnabled.enabledAt, connectionTests = empty, productSyncs = empty, processedChanges = empty, cancelledJobs = empty, completedJobs = empty)
+      }
+      on updateIntegration: command UpdateIntegration is {
+        yield event IntegrationUpdated(integrationId = updateIntegration.integrationId, config = updateIntegration.config, updatedAt = system.now)
+      }
+      on integrationUpdated: event IntegrationUpdated is {
+        set field Integration.DisabledState.config to integrationUpdated.config
+      }
+      on registerSystem: command RegisterSystem is {
+        yield event SystemRegistered(system = registerSystem.system, integrationId = registerSystem.integrationId, registeredAt = system.now)
+      }
+      on systemRegistered: event SystemRegistered is {
+        append systemRegistered.system to field Integration.DisabledState.systems
+      }
+      on updateFieldMapping: command UpdateFieldMapping is {
+        foreach sourceValue, targetValue in field UpdateFieldMapping.valueMap {
+          do "record that sourceValue translates to targetValue for this field"
+        }
+        yield event FieldMappingUpdated(integrationId = updateFieldMapping.integrationId, mapping = updateFieldMapping.mapping, updatedAt = system.now)
+      }
+      on fieldMappingUpdated: event FieldMappingUpdated is {
+        set field Integration.DisabledState.config to record IntegrationConfig(integrationId = DisabledStateData.config.integrationId, name = DisabledStateData.config.name, sourceSystemId = DisabledStateData.config.sourceSystemId, targetSystemId = DisabledStateData.config.targetSystemId, integrationType = DisabledStateData.config.integrationType, entityTypes = DisabledStateData.config.entityTypes, mappings = appending fieldMappingUpdated.mapping to (removing from DisabledStateData.config.mappings where sourceField == fieldMappingUpdated.mapping.sourceField), schedule = DisabledStateData.config.schedule, enabled = DisabledStateData.config.enabled)
       }
     } with {
       briefly "While DisabledState"
@@ -797,76 +981,9 @@ entity Integration as router is {
   }
   // Handler
   handler IntegrationHandler is {
-    on init(config: type IntegrationConfig) is {
-      morph entity IntegrationContext.Integration to state IntegrationContext.Integration.ConfiguredState with record Integration.ConfiguredStateData(integrationId = self.id, config = config, systems = prompt("the systems of this configured state data"), syncJobs = prompt("the sync jobs of this configured state data"), createdAt = prompt("the created at of this configured state data"))
-      tell event IntegrationCreated(integrationId = self.id, config = config, createdAt = prompt("the created at of this integration created")) to entity IntegrationContext.Integration
-    }
-    on updateIntegration: command UpdateIntegration is {
-      tell event IntegrationUpdated(integrationId = updateIntegration.integrationId, config = updateIntegration.config, updatedAt = system.now) to entity IntegrationContext.Integration
-    }
-    on registerSystem: command RegisterSystem is {
-      tell event SystemRegistered(system = registerSystem.system, integrationId = prompt("the integration id of this system registered"), registeredAt = system.now) to entity IntegrationContext.Integration
-    }
-    on testConnection: command TestConnection is {
-      tell event ConnectionTested(systemId = testConnection.systemId, integrationId = prompt("the integration id of this connection tested"), success = prompt("the success of this connection tested"), latencyMs = prompt("the latency ms of this connection tested"), testedAt = system.now) to entity IntegrationContext.Integration
-    }
-    on syncProduct: command SyncProduct is {
-      tell event ProductSynced(integrationId = syncProduct.integrationId, productId = syncProduct.productId, success = prompt("the success of this product synced"), syncedAt = system.now) to entity IntegrationContext.Integration
-    }
-    on command StartSyncJob is {
-      let syncJobStarted: type SyncJobStarted = prompt("the sync job started that results from start sync job")
-      tell syncJobStarted to entity IntegrationContext.Integration
-    }
-    on cancelSyncJob: command CancelSyncJob is {
-      tell event SyncJobCancelled(jobId = cancelSyncJob.jobId, integrationId = prompt("the integration id of this sync job cancelled"), cancelledAt = system.now) to entity IntegrationContext.Integration
-    }
-    on completeSyncJob: command CompleteSyncJob is {
-      tell event SyncJobCompleted(integrationId = completeSyncJob.integrationId, jobId = completeSyncJob.jobId, status = Completed, recordsProcessed = prompt("how many records the job processed"), recordsFailed = prompt("how many records the job failed on"), jobCompletedAt = system.now) to entity IntegrationContext.Integration
-    }
-    on processChangeEvent: command ProcessChangeEvent is {
-      tell event ChangeEventProcessed(event = processChangeEvent.event, integrationId = prompt("the integration id of this change event processed"), processedAt = system.now) to entity IntegrationContext.Integration
-    }
-    on updateFieldMapping: command UpdateFieldMapping is {
-      foreach sourceValue, targetValue in field UpdateFieldMapping.valueMap {
-        do "record that sourceValue translates to targetValue for this field"
-      }
-      tell event FieldMappingUpdated(integrationId = updateFieldMapping.integrationId, mapping = updateFieldMapping.mapping, updatedAt = system.now) to entity IntegrationContext.Integration
-    }
-    on changeEventProcessed: event ChangeEventProcessed is {
-      do "apply ChangeEventProcessed to the integration so it can be persisted and replayed"
-    }
-    on connectionTested: event ConnectionTested is {
-      do "apply ConnectionTested to the integration so it can be persisted and replayed"
-    }
-    on fieldMappingUpdated: event FieldMappingUpdated is {
-      do "apply FieldMappingUpdated to the integration so it can be persisted and replayed"
-    }
-    on integrationCreated: event IntegrationCreated is {
-      do "apply IntegrationCreated to the integration so it can be persisted and replayed"
-    }
-    on integrationDisabled: event IntegrationDisabled is {
-      do "apply IntegrationDisabled to the integration so it can be persisted and replayed"
-    }
-    on integrationEnabled: event IntegrationEnabled is {
-      do "apply IntegrationEnabled to the integration so it can be persisted and replayed"
-    }
-    on integrationUpdated: event IntegrationUpdated is {
-      do "apply IntegrationUpdated to the integration so it can be persisted and replayed"
-    }
-    on productSynced: event ProductSynced is {
-      do "apply ProductSynced to the integration so it can be persisted and replayed"
-    }
-    on syncJobCancelled: event SyncJobCancelled is {
-      do "apply SyncJobCancelled to the integration so it can be persisted and replayed"
-    }
-    on syncJobCompleted: event SyncJobCompleted is {
-      do "apply SyncJobCompleted to the integration so it can be persisted and replayed"
-    }
-    on syncJobStarted: event SyncJobStarted is {
-      do "apply SyncJobStarted to the integration so it can be persisted and replayed"
-    }
-    on systemRegistered: event SystemRegistered is {
-      do "apply SystemRegistered to the integration so it can be persisted and replayed"
+    on init(config: type IntegrationConfig, createdAt: TimeStamp) is {
+      morph entity IntegrationContext.Integration to state IntegrationContext.Integration.ConfiguredState with record Integration.ConfiguredStateData(integrationId = self.id, config = config, systems = prompt("the systems of this configured state data"), syncJobs = prompt("the sync jobs of this configured state data"), createdAt = createdAt, connectionTests = empty)
+      send event IntegrationCreated(integrationId = self.id, config = config, createdAt = createdAt) to outlet IntegrationContext.Integration.IntegrationEvents2
     }
   } with {
     briefly "Processes integration commands"

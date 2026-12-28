@@ -109,38 +109,38 @@ context ReviewContext as router is {
       forward getReview to outlet ReviewContext.ReviewQueriesOut
     }
     on submitReview: command ReviewContext.SubmitReview is {
-      let newReview = create entity ReviewContext.Review(info = submitReview.info, documents = submitReview.documents)
+      let newReview = create entity ReviewContext.Review(info = submitReview.info, documents = submitReview.documents, submittedAt = system.now)
       log newReview
     }
     on assignReviewer: command Review.AssignReviewer is {
-      send assignReviewer to outlet ReviewContext.ReviewCommandStreamOut
+      forward assignReviewer to outlet ReviewContext.ReviewCommandStreamOut
     }
     on startReview: command Review.StartReview is {
-      send startReview to outlet ReviewContext.ReviewCommandStreamOut
+      forward startReview to outlet ReviewContext.ReviewCommandStreamOut
     }
     on addComment: command Review.AddComment is {
-      send addComment to outlet ReviewContext.ReviewCommandStreamOut
+      forward addComment to outlet ReviewContext.ReviewCommandStreamOut
     }
     on respondToComment: command Review.RespondToComment is {
-      send respondToComment to outlet ReviewContext.ReviewCommandStreamOut
+      forward respondToComment to outlet ReviewContext.ReviewCommandStreamOut
     }
     on resolveComment: command Review.ResolveComment is {
-      send resolveComment to outlet ReviewContext.ReviewCommandStreamOut
+      forward resolveComment to outlet ReviewContext.ReviewCommandStreamOut
     }
     on recordDecision: command Review.RecordDecision is {
-      send recordDecision to outlet ReviewContext.ReviewCommandStreamOut
+      forward recordDecision to outlet ReviewContext.ReviewCommandStreamOut
     }
     on requestRevision: command Review.RequestRevision is {
-      send requestRevision to outlet ReviewContext.ReviewCommandStreamOut
+      forward requestRevision to outlet ReviewContext.ReviewCommandStreamOut
     }
     on submitRevision: command Review.SubmitRevision is {
-      send submitRevision to outlet ReviewContext.ReviewCommandStreamOut
+      forward submitRevision to outlet ReviewContext.ReviewCommandStreamOut
     }
     on finalizeReview: command Review.FinalizeReview is {
-      send finalizeReview to outlet ReviewContext.ReviewCommandStreamOut
+      forward finalizeReview to outlet ReviewContext.ReviewCommandStreamOut
     }
     on cancelReview: command Review.CancelReview is {
-      send cancelReview to outlet ReviewContext.ReviewCommandStreamOut
+      forward cancelReview to outlet ReviewContext.ReviewCommandStreamOut
     }
     on reviewResult: result Review.ReviewResult is {
       send reviewResult to outlet ReviewContext.ReviewResultStreamOut
@@ -241,7 +241,8 @@ context ReviewContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromPLMService from context PLMService as flow is { 
+  adaptor FromPLMService from context PLMService as merge is { 
+    inlet ReviewAnswers is event Review.ReviewStarted
     inlet FromPLMServiceIn is type PLMService.PLMServiceEvent
     outlet FromPLMServiceToReviewContext is command Review.StartReview
     handler FromPLMServiceHandler is {
@@ -251,6 +252,9 @@ context ReviewContext as router is {
       }
       on designUpdated: event PLMService.DesignUpdated is {
         do "the design moved upstream; whether the review must look again is the reviewer's call"
+      }
+      on reviewStarted: event Review.ReviewStarted is {
+        log reviewStarted
       }
       on other is {
         error "Unexpected message for adaptor FromPLMService"
@@ -278,6 +282,9 @@ context ReviewContext as router is {
         do "a submitted review needing reviewers with the right discipline to be found"
         send command Review.AssignReviewer(reviewId = reviewSubmitted.reviewId, assignment = prompt("an assignment of one of askAnswer.availableReviewers with the discipline the review needs")) to outlet ReviewContext.ToUserDirectoryService.ToUserDirectoryServiceToReviewContext
       }
+      on reviewerAssigned: event Review.ReviewerAssigned is {
+        log reviewerAssigned
+      }
       on other is {
         error "Unexpected message for adaptor ToUserDirectoryService"
       }
@@ -293,13 +300,17 @@ context ReviewContext as router is {
       |The model's side of the UserDirectoryService conversation.
     }
   }
-  adaptor FromWorkflowService from context WorkflowService as flow is { 
+  adaptor FromWorkflowService from context WorkflowService as merge is { 
+    inlet ReviewAnswers is event Review.ReviewFinalized
     inlet FromWorkflowServiceIn is event WorkflowService.WorkflowCompleted
     outlet FromWorkflowServiceToReviewContext is command Review.FinalizeReview
     handler FromWorkflowServiceHandler is {
       on workflowCompleted: event WorkflowService.WorkflowCompleted is {
         let item0: type Review.FinalizeReview = prompt("translate the workflowCompleted event into a FinalizeReview, the approval workflow finishing is what finalises the review it was run for")
         send item0 to outlet ReviewContext.FromWorkflowService.FromWorkflowServiceToReviewContext
+      }
+      on reviewFinalized: event Review.ReviewFinalized is {
+        log reviewFinalized
       }
       on other is {
         error "Unexpected message for adaptor FromWorkflowService"
@@ -1058,7 +1069,11 @@ context ReviewContext as router is {
       |persistence.
     }
   }
+  connector 'FromPLMService Review Answers' is from outlet ReviewContext.ReviewEventSplit.ReviewEventSplitToFromPLMService to inlet ReviewContext.FromPLMService.ReviewAnswers
+  connector 'FromWorkflowService Review Answers' is from outlet ReviewContext.ReviewEventSplit.ReviewEventSplitToFromWorkflowService to inlet ReviewContext.FromWorkflowService.ReviewAnswers
   streamlet ReviewEventSplit as split is {
+    outlet ReviewEventSplitToFromPLMService is event Review.ReviewStarted
+    outlet ReviewEventSplitToFromWorkflowService is event Review.ReviewFinalized
     outlet ReviewEventSplitToToWorkflowService is type ReviewEvent
     outlet ReviewEventSplitToToUserDirectoryService is type ReviewEvent
     outlet ReviewEventSplitToToNotificationService is type ReviewEvent
@@ -1072,11 +1087,13 @@ context ReviewContext as router is {
         send reviewSubmitted to outlet ReviewEventSplitToToUserDirectoryService
       }
       on reviewerAssigned: event Review.ReviewerAssigned is {
+        send reviewerAssigned to outlet ReviewEventSplitToToUserDirectoryService
         send reviewerAssigned to outlet ReviewEventSplitToReviewAnalytics
         send reviewerAssigned to outlet ReviewEventSplitToToNotificationService
         send reviewerAssigned to outlet ReviewEventSplitToToDocumentService
       }
       on reviewStarted: event Review.ReviewStarted is {
+        send reviewStarted to outlet ReviewEventSplitToFromPLMService
         send reviewStarted to outlet ReviewEventSplitToReviewAnalytics
       }
       on commentAdded: event Review.CommentAdded is {
@@ -1100,6 +1117,7 @@ context ReviewContext as router is {
         send revisionSubmitted to outlet ReviewEventSplitToReviewAnalytics
       }
       on reviewFinalized: event Review.ReviewFinalized is {
+        send reviewFinalized to outlet ReviewEventSplitToFromWorkflowService
         send reviewFinalized to outlet ReviewEventSplitToReviewAnalytics
         send reviewFinalized to outlet ReviewEventSplitToToNotificationService
       }

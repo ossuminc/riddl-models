@@ -1,5 +1,5 @@
 // Design Review - Submittal Entity
-entity Submittal as router is {
+event-sourced entity Submittal as router is {
   type SubmittalCommand is one of {
     Submittal.UpdateSubmittal or Submittal.SubmitForReview or Submittal.AssignReviewer or Submittal.RemoveReviewer or Submittal.AddComment or Submittal.ResolveComment or Submittal.SubmitRevision or Submittal.RecordApproval or Submittal.RejectSubmittal or Submittal.WithdrawSubmittal or Submittal.AddMilestone or Submittal.SignOffMilestone or Submittal.RecordReviewerDetails
   } with {
@@ -58,7 +58,7 @@ entity Submittal as router is {
     }
   }
   // Commands
-  command UpdateSubmittal is {
+  command UpdateSubmittal yields event SubmittalUpdated is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -77,7 +77,7 @@ entity Submittal as router is {
       |Updates submittal details.
     }
   }
-  command SubmitForReview is {
+  command SubmitForReview yields event SubmittalSubmitted is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -96,7 +96,7 @@ entity Submittal as router is {
       |Submits the design for review.
     }
   }
-  command AssignReviewer is {
+  command AssignReviewer yields event ReviewerAssigned is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -115,7 +115,7 @@ entity Submittal as router is {
       |Assigns a reviewer to the submittal.
     }
   }
-  command RemoveReviewer is {
+  command RemoveReviewer yields event ReviewerRemoved is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -134,7 +134,7 @@ entity Submittal as router is {
       |Removes a reviewer from the submittal.
     }
   }
-  command AddComment is {
+  command AddComment yields event CommentAdded is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -153,7 +153,7 @@ entity Submittal as router is {
       |Adds a review comment to the submittal.
     }
   }
-  command ResolveComment is {
+  command ResolveComment yields event CommentResolved is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -184,7 +184,7 @@ entity Submittal as router is {
       |Resolves a review comment.
     }
   }
-  command SubmitRevision is {
+  command SubmitRevision yields event RevisionSubmitted is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -203,7 +203,7 @@ entity Submittal as router is {
       |Submits a revised version of the design.
     }
   }
-  command RecordApproval is {
+  command RecordApproval yields event ApprovalRecorded is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -222,7 +222,7 @@ entity Submittal as router is {
       |Records an approval decision.
     }
   }
-  command RejectSubmittal is {
+  command RejectSubmittal yields event SubmittalRejected is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -247,7 +247,7 @@ entity Submittal as router is {
       |Rejects the design submittal.
     }
   }
-  command WithdrawSubmittal is {
+  command WithdrawSubmittal yields event SubmittalWithdrawn is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -266,7 +266,7 @@ entity Submittal as router is {
       |Withdraws the submittal from review.
     }
   }
-  command AddMilestone is {
+  command AddMilestone yields event MilestoneAdded is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -285,7 +285,7 @@ entity Submittal as router is {
       |Adds a design milestone.
     }
   }
-  command SignOffMilestone is {
+  command SignOffMilestone yields event MilestoneSignedOff is {
     submittalId: SubmittalId with {
       briefly "Submittal ID"
       described as {
@@ -310,7 +310,7 @@ entity Submittal as router is {
       |Signs off on a design milestone.
     }
   }
-  command RecordReviewerDetails is {
+  command RecordReviewerDetails yields event ReviewerDetailsRecorded is {
     submittalId: SubmittalId with {
       briefly "submittal addressed"
       described as {
@@ -404,6 +404,9 @@ entity Submittal as router is {
       described as {
         |Submission time.
       }
+    }
+    reviews: ReviewAssignment+ with {
+      briefly "Reviews"
     }
   } with {
     briefly "Submittal was submitted for review"
@@ -566,6 +569,9 @@ entity Submittal as router is {
       described as {
         |Record time.
       }
+    }
+    approvedAt: TimeStamp with {
+      briefly "Approved at"
     }
   } with {
     briefly "Approval was recorded"
@@ -803,6 +809,18 @@ entity Submittal as router is {
         |Submission time.
       }
     }
+    signedOffMilestones: MilestoneId* with {
+      briefly "signedOffMilestones"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    reviewerDetails: ReviewerDetailsRecorded* with {
+      briefly "reviewerDetails"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "In-review state data"
     described as {
@@ -928,12 +946,28 @@ entity Submittal as router is {
         reply submittalResult
       }
       on submitForReview: command SubmitForReview is {
-        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.InReviewState with record Submittal.InReviewStateData(submittalId = submitForReview.submittalId, info = DraftStateData.info, submittalStatus = SubmittalStatus.InReview, reviews = submitForReview.reviews, comments = empty, revisions = empty, milestones = DraftStateData.milestones, submittedAt = system.now)
-        tell event SubmittalSubmitted(submittalId = submitForReview.submittalId, submittedAt = system.now) to entity DesignReviewContext.Submittal
+        yield event SubmittalSubmitted(submittalId = submitForReview.submittalId, submittedAt = system.now, reviews = submitForReview.reviews)
       }
       on withdrawSubmittal: command WithdrawSubmittal is {
-        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.WithdrawnState with record Submittal.WithdrawnStateData(submittalId = withdrawSubmittal.submittalId, reason = withdrawSubmittal.reason, info = DraftStateData.info, withdrawnAt = system.now)
-        tell event SubmittalWithdrawn(submittalId = withdrawSubmittal.submittalId, reason = withdrawSubmittal.reason, withdrawnAt = system.now) to entity DesignReviewContext.Submittal
+        yield event SubmittalWithdrawn(submittalId = withdrawSubmittal.submittalId, reason = withdrawSubmittal.reason, withdrawnAt = system.now)
+      }
+      on submittalSubmitted: event SubmittalSubmitted is {
+        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.InReviewState with record Submittal.InReviewStateData(submittalId = submittalSubmitted.submittalId, info = DraftStateData.info, submittalStatus = SubmittalStatus.InReview, reviews = submittalSubmitted.reviews, comments = empty, revisions = empty, milestones = DraftStateData.milestones, submittedAt = submittalSubmitted.submittedAt, signedOffMilestones = empty, reviewerDetails = empty)
+      }
+      on submittalWithdrawn: event SubmittalWithdrawn is {
+        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.WithdrawnState with record Submittal.WithdrawnStateData(submittalId = submittalWithdrawn.submittalId, reason = submittalWithdrawn.reason, info = DraftStateData.info, withdrawnAt = submittalWithdrawn.withdrawnAt)
+      }
+      on addMilestone: command AddMilestone is {
+        yield event MilestoneAdded(submittalId = addMilestone.submittalId, milestone = addMilestone.milestone, addedAt = system.now)
+      }
+      on milestoneAdded: event MilestoneAdded is {
+        append milestoneAdded.milestone to field Submittal.DraftState.milestones
+      }
+      on updateSubmittal: command UpdateSubmittal is {
+        yield event SubmittalUpdated(submittalId = updateSubmittal.submittalId, info = updateSubmittal.info, updatedAt = system.now)
+      }
+      on submittalUpdated: event SubmittalUpdated is {
+        set field Submittal.DraftState.info to submittalUpdated.info
       }
     } with {
       briefly "DraftState init handler"
@@ -950,16 +984,76 @@ entity Submittal as router is {
   state InReviewState of record Submittal.InReviewStateData is {
     initial handler InReviewStateHandler is {
       on recordApproval: command RecordApproval is {
-        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.ApprovedState with record Submittal.ApprovedStateData(submittalId = recordApproval.submittalId, info = InReviewStateData.info, approvals = appending recordApproval.approval to empty ApprovalRecordLog, revisions = InReviewStateData.revisions, milestones = InReviewStateData.milestones, approvedAt = system.now)
-        tell event ApprovalRecorded(submittalId = recordApproval.submittalId, approval = recordApproval.approval, recordedAt = system.now) to entity DesignReviewContext.Submittal
+        yield event ApprovalRecorded(submittalId = recordApproval.submittalId, approval = recordApproval.approval, recordedAt = system.now, approvedAt = system.now)
       }
       on rejectSubmittal: command RejectSubmittal is {
-        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.RejectedState with record Submittal.RejectedStateData(submittalId = rejectSubmittal.submittalId, reason = rejectSubmittal.reason, rejectedBy = rejectSubmittal.rejectedBy, info = InReviewStateData.info, rejectedAt = system.now)
-        tell event SubmittalRejected(submittalId = rejectSubmittal.submittalId, reason = rejectSubmittal.reason, rejectedBy = rejectSubmittal.rejectedBy, rejectedAt = system.now) to entity DesignReviewContext.Submittal
+        yield event SubmittalRejected(submittalId = rejectSubmittal.submittalId, reason = rejectSubmittal.reason, rejectedBy = rejectSubmittal.rejectedBy, rejectedAt = system.now)
       }
       on withdrawSubmittal: command WithdrawSubmittal is {
-        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.WithdrawnState with record Submittal.WithdrawnStateData(submittalId = withdrawSubmittal.submittalId, reason = withdrawSubmittal.reason, info = InReviewStateData.info, withdrawnAt = system.now)
-        tell event SubmittalWithdrawn(submittalId = withdrawSubmittal.submittalId, reason = withdrawSubmittal.reason, withdrawnAt = system.now) to entity DesignReviewContext.Submittal
+        yield event SubmittalWithdrawn(submittalId = withdrawSubmittal.submittalId, reason = withdrawSubmittal.reason, withdrawnAt = system.now)
+      }
+      on submittalWithdrawn: event SubmittalWithdrawn is {
+        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.WithdrawnState with record Submittal.WithdrawnStateData(submittalId = submittalWithdrawn.submittalId, reason = submittalWithdrawn.reason, info = InReviewStateData.info, withdrawnAt = submittalWithdrawn.withdrawnAt)
+      }
+      on approvalRecorded: event ApprovalRecorded is {
+        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.ApprovedState with record Submittal.ApprovedStateData(submittalId = approvalRecorded.submittalId, info = InReviewStateData.info, approvals = appending approvalRecorded.approval to empty ApprovalRecordLog, revisions = InReviewStateData.revisions, milestones = InReviewStateData.milestones, approvedAt = approvalRecorded.approvedAt)
+      }
+      on submittalRejected: event SubmittalRejected is {
+        morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.RejectedState with record Submittal.RejectedStateData(submittalId = submittalRejected.submittalId, reason = submittalRejected.reason, rejectedBy = submittalRejected.rejectedBy, info = InReviewStateData.info, rejectedAt = submittalRejected.rejectedAt)
+      }
+      on addComment: command AddComment is {
+        yield event CommentAdded(submittalId = addComment.submittalId, comment = addComment.comment, addedAt = system.now)
+      }
+      on commentAdded: event CommentAdded is {
+        append commentAdded.comment to field Submittal.InReviewState.comments
+      }
+      on resolveComment: command ResolveComment is {
+        yield event CommentResolved(submittalId = resolveComment.submittalId, commentId = resolveComment.commentId, resolution = resolveComment.resolution, status = resolveComment.status, resolvedAt = system.now)
+      }
+      on commentResolved: event CommentResolved is {
+        remove from field Submittal.InReviewState.comments where commentId == commentResolved.commentId
+      }
+      on addMilestone: command AddMilestone is {
+        yield event MilestoneAdded(submittalId = addMilestone.submittalId, milestone = addMilestone.milestone, addedAt = system.now)
+      }
+      on milestoneAdded: event MilestoneAdded is {
+        append milestoneAdded.milestone to field Submittal.InReviewState.milestones
+      }
+      on assignReviewer: command AssignReviewer is {
+        yield event ReviewerAssigned(submittalId = assignReviewer.submittalId, assignment = assignReviewer.assignment, assignedAt = system.now)
+      }
+      on reviewerAssigned: event ReviewerAssigned is {
+        append reviewerAssigned.assignment to field Submittal.InReviewState.reviews
+      }
+      on removeReviewer: command RemoveReviewer is {
+        yield event ReviewerRemoved(submittalId = removeReviewer.submittalId, reviewId = removeReviewer.reviewId, removedAt = system.now)
+      }
+      on reviewerRemoved: event ReviewerRemoved is {
+        remove from field Submittal.InReviewState.reviews where reviewId == reviewerRemoved.reviewId
+      }
+      on submitRevision: command SubmitRevision is {
+        yield event RevisionSubmitted(submittalId = submitRevision.submittalId, revision = submitRevision.revision, submittedAt = system.now)
+      }
+      on revisionSubmitted: event RevisionSubmitted is {
+        append revisionSubmitted.revision to field Submittal.InReviewState.revisions
+      }
+      on updateSubmittal: command UpdateSubmittal is {
+        yield event SubmittalUpdated(submittalId = updateSubmittal.submittalId, info = updateSubmittal.info, updatedAt = system.now)
+      }
+      on submittalUpdated: event SubmittalUpdated is {
+        set field Submittal.InReviewState.info to submittalUpdated.info
+      }
+      on signOffMilestone: command SignOffMilestone is {
+        yield event MilestoneSignedOff(submittalId = signOffMilestone.submittalId, milestoneId = signOffMilestone.milestoneId, signedOffBy = signOffMilestone.signedOffBy, signedOffAt = system.now)
+      }
+      on milestoneSignedOff: event MilestoneSignedOff is {
+        append milestoneSignedOff.milestoneId to field Submittal.InReviewState.signedOffMilestones
+      }
+      on recordReviewerDetails: command RecordReviewerDetails is {
+        yield event ReviewerDetailsRecorded(submittalId = recordReviewerDetails.submittalId, reviewerId = recordReviewerDetails.reviewerId, name = recordReviewerDetails.name, discipline = recordReviewerDetails.discipline, recordedAt = system.now)
+      }
+      on reviewerDetailsRecorded: event ReviewerDetailsRecorded is {
+        append reviewerDetailsRecorded to field Submittal.InReviewState.reviewerDetails
       }
     } with {
       briefly "While InReviewState"
@@ -993,78 +1087,9 @@ entity Submittal as router is {
   }
   // Handler
   handler SubmittalHandler is {
-    on init(info: type SubmittalInfo) is {
-      morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.DraftState with record Submittal.DraftStateData(submittalId = self.id, info = info, milestones = prompt("the milestones of this draft state data"), createdAt = prompt("the created at of this draft state data"))
-      tell event SubmittalCreated(submittalId = self.id, info = info, createdAt = prompt("the created at of this submittal created")) to entity DesignReviewContext.Submittal
-    }
-    on updateSubmittal: command UpdateSubmittal is {
-      tell event SubmittalUpdated(submittalId = updateSubmittal.submittalId, info = updateSubmittal.info, updatedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on assignReviewer: command AssignReviewer is {
-      tell event ReviewerAssigned(submittalId = assignReviewer.submittalId, assignment = assignReviewer.assignment, assignedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on removeReviewer: command RemoveReviewer is {
-      tell event ReviewerRemoved(submittalId = removeReviewer.submittalId, reviewId = removeReviewer.reviewId, removedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on addComment: command AddComment is {
-      tell event CommentAdded(submittalId = addComment.submittalId, comment = addComment.comment, addedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on resolveComment: command ResolveComment is {
-      tell event CommentResolved(submittalId = resolveComment.submittalId, commentId = resolveComment.commentId, resolution = resolveComment.resolution, status = resolveComment.status, resolvedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on submitRevision: command SubmitRevision is {
-      tell event RevisionSubmitted(submittalId = submitRevision.submittalId, revision = submitRevision.revision, submittedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on addMilestone: command AddMilestone is {
-      tell event MilestoneAdded(submittalId = addMilestone.submittalId, milestone = addMilestone.milestone, addedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on signOffMilestone: command SignOffMilestone is {
-      tell event MilestoneSignedOff(submittalId = signOffMilestone.submittalId, milestoneId = signOffMilestone.milestoneId, signedOffBy = signOffMilestone.signedOffBy, signedOffAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on recordReviewerDetails: command RecordReviewerDetails is {
-      tell event ReviewerDetailsRecorded(submittalId = recordReviewerDetails.submittalId, reviewerId = recordReviewerDetails.reviewerId, name = recordReviewerDetails.name, discipline = recordReviewerDetails.discipline, recordedAt = system.now) to entity DesignReviewContext.Submittal
-    }
-    on approvalRecorded: event ApprovalRecorded is {
-      do "apply ApprovalRecorded to the submittal so it can be persisted and replayed"
-    }
-    on commentAdded: event CommentAdded is {
-      do "apply CommentAdded to the submittal so it can be persisted and replayed"
-    }
-    on commentResolved: event CommentResolved is {
-      do "apply CommentResolved to the submittal so it can be persisted and replayed"
-    }
-    on milestoneAdded: event MilestoneAdded is {
-      do "apply MilestoneAdded to the submittal so it can be persisted and replayed"
-    }
-    on milestoneSignedOff: event MilestoneSignedOff is {
-      do "apply MilestoneSignedOff to the submittal so it can be persisted and replayed"
-    }
-    on reviewerAssigned: event ReviewerAssigned is {
-      do "apply ReviewerAssigned to the submittal so it can be persisted and replayed"
-    }
-    on reviewerRemoved: event ReviewerRemoved is {
-      do "apply ReviewerRemoved to the submittal so it can be persisted and replayed"
-    }
-    on revisionSubmitted: event RevisionSubmitted is {
-      do "apply RevisionSubmitted to the submittal so it can be persisted and replayed"
-    }
-    on submittalCreated: event SubmittalCreated is {
-      do "apply SubmittalCreated to the submittal so it can be persisted and replayed"
-    }
-    on submittalRejected: event SubmittalRejected is {
-      do "apply SubmittalRejected to the submittal so it can be persisted and replayed"
-    }
-    on submittalSubmitted: event SubmittalSubmitted is {
-      do "apply SubmittalSubmitted to the submittal so it can be persisted and replayed"
-    }
-    on submittalUpdated: event SubmittalUpdated is {
-      do "apply SubmittalUpdated to the submittal so it can be persisted and replayed"
-    }
-    on submittalWithdrawn: event SubmittalWithdrawn is {
-      do "apply SubmittalWithdrawn to the submittal so it can be persisted and replayed"
-    }
-    on reviewerDetailsRecorded: event ReviewerDetailsRecorded is {
-      do "apply ReviewerDetailsRecorded to the submittal so it can be persisted and replayed"
+    on init(info: type SubmittalInfo, createdAt: TimeStamp) is {
+      morph entity DesignReviewContext.Submittal to state DesignReviewContext.Submittal.DraftState with record Submittal.DraftStateData(submittalId = self.id, info = info, milestones = prompt("the milestones of this draft state data"), createdAt = createdAt)
+      send event SubmittalCreated(submittalId = self.id, info = info, createdAt = createdAt) to outlet DesignReviewContext.Submittal.SubmittalEvents2
     }
   } with {
     briefly "Processes submittal commands"

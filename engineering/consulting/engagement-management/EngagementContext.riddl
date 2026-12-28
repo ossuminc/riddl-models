@@ -1,5 +1,6 @@
 // Engagement Management - Engagement Context
 context EngagementContext as router is {
+  inlet EngagementAnswers is event Engagement.MilestoneReminderRaised
   command CreateEngagement is {
     info: EngagementInfo with {
       briefly "Info"
@@ -97,55 +98,58 @@ context EngagementContext as router is {
       forward getEngagement to outlet EngagementContext.EngagementQueriesOut
     }
     on createEngagement: command EngagementContext.CreateEngagement is {
-      let newEngagement = create entity EngagementContext.Engagement(info = createEngagement.info, clientInfo = createEngagement.clientInfo)
+      let newEngagement = create entity EngagementContext.Engagement(info = createEngagement.info, clientInfo = createEngagement.clientInfo, createdAt = system.now)
       log newEngagement
     }
     on updateEngagement: command Engagement.UpdateEngagement is {
-      send updateEngagement to outlet EngagementContext.EngagementCommandStreamOut
+      forward updateEngagement to outlet EngagementContext.EngagementCommandStreamOut
     }
     on approveEngagement: command Engagement.ApproveEngagement is {
-      send approveEngagement to outlet EngagementContext.EngagementCommandStreamOut
+      forward approveEngagement to outlet EngagementContext.EngagementCommandStreamOut
     }
     on startEngagement: command Engagement.StartEngagement is {
-      send startEngagement to outlet EngagementContext.EngagementCommandStreamOut
+      forward startEngagement to outlet EngagementContext.EngagementCommandStreamOut
     }
     on assignTeamMember: command Engagement.AssignTeamMember is {
-      send assignTeamMember to outlet EngagementContext.EngagementCommandStreamOut
+      forward assignTeamMember to outlet EngagementContext.EngagementCommandStreamOut
     }
     on removeTeamMember: command Engagement.RemoveTeamMember is {
-      send removeTeamMember to outlet EngagementContext.EngagementCommandStreamOut
+      forward removeTeamMember to outlet EngagementContext.EngagementCommandStreamOut
     }
     on addDeliverable: command Engagement.AddDeliverable is {
-      send addDeliverable to outlet EngagementContext.EngagementCommandStreamOut
+      forward addDeliverable to outlet EngagementContext.EngagementCommandStreamOut
     }
     on updateDeliverableStatus: command Engagement.UpdateDeliverableStatus is {
-      send updateDeliverableStatus to outlet EngagementContext.EngagementCommandStreamOut
+      forward updateDeliverableStatus to outlet EngagementContext.EngagementCommandStreamOut
     }
     on addMilestone: command Engagement.AddMilestone is {
-      send addMilestone to outlet EngagementContext.EngagementCommandStreamOut
       let due: type Engagement.MilestoneReminderDue = prompt("a MilestoneReminderDue naming this engagement and the milestone due date it is scheduled against, to be reconsidered when that date arrives")
       send due to outlet EngagementContext.EngagementCommandStreamOut at addMilestone.milestone.dueDate
+      forward addMilestone to outlet EngagementContext.EngagementCommandStreamOut
     }
     on completeMilestone: command Engagement.CompleteMilestone is {
-      send completeMilestone to outlet EngagementContext.EngagementCommandStreamOut
+      forward completeMilestone to outlet EngagementContext.EngagementCommandStreamOut
     }
     on recordTime: command Engagement.RecordTime is {
-      send recordTime to outlet EngagementContext.EngagementCommandStreamOut
+      forward recordTime to outlet EngagementContext.EngagementCommandStreamOut
     }
     on approveTimeEntry: command Engagement.ApproveTimeEntry is {
-      send approveTimeEntry to outlet EngagementContext.EngagementCommandStreamOut
+      forward approveTimeEntry to outlet EngagementContext.EngagementCommandStreamOut
     }
     on putOnHold: command Engagement.PutOnHold is {
-      send putOnHold to outlet EngagementContext.EngagementCommandStreamOut
+      forward putOnHold to outlet EngagementContext.EngagementCommandStreamOut
     }
     on resumeEngagement: command Engagement.ResumeEngagement is {
-      send resumeEngagement to outlet EngagementContext.EngagementCommandStreamOut
+      forward resumeEngagement to outlet EngagementContext.EngagementCommandStreamOut
     }
     on completeEngagement: command Engagement.CompleteEngagement is {
-      send completeEngagement to outlet EngagementContext.EngagementCommandStreamOut
+      forward completeEngagement to outlet EngagementContext.EngagementCommandStreamOut
     }
     on engagementResult: result Engagement.EngagementResult is {
       send engagementResult to outlet EngagementContext.EngagementQueryResultStreamOut
+    }
+    on milestoneReminderRaised: event Engagement.MilestoneReminderRaised is {
+      log milestoneReminderRaised
     }
     on other is {
       error "Unexpected message at the EngagementContext boundary"
@@ -318,13 +322,17 @@ context EngagementContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromResourceService from context ResourceService as flow is { 
+  adaptor FromResourceService from context ResourceService as merge is { 
+    inlet EngagementAnswers is event Engagement.TeamMemberAssigned
     inlet FromResourceServiceIn is event ResourceService.AvailabilityConfirmed
     outlet FromResourceServiceToEngagementContext is command Engagement.AssignTeamMember
     handler FromResourceServiceHandler is {
       on availabilityConfirmed: event ResourceService.AvailabilityConfirmed is {
         let item0: type Engagement.AssignTeamMember = prompt("translate the availabilityConfirmed event into a AssignTeamMember, someone confirmed as available is who can actually be put on the engagement")
         send item0 to outlet EngagementContext.FromResourceService.FromResourceServiceToEngagementContext
+      }
+      on teamMemberAssigned: event Engagement.TeamMemberAssigned is {
+        log teamMemberAssigned
       }
       on other is {
         error "Unexpected message for adaptor FromResourceService"
@@ -1180,7 +1188,11 @@ context EngagementContext as router is {
       |persistence.
     }
   }
+  connector 'EngagementContext Engagement Answers' is from outlet EngagementContext.EngagementEventSplit.EngagementEventSplitToEngagementContext to inlet EngagementContext.EngagementAnswers
+  connector 'FromResourceService Engagement Answers' is from outlet EngagementContext.EngagementEventSplit.EngagementEventSplitToFromResourceService to inlet EngagementContext.FromResourceService.EngagementAnswers
   streamlet EngagementEventSplit as split is {
+    outlet EngagementEventSplitToEngagementContext is event Engagement.MilestoneReminderRaised
+    outlet EngagementEventSplitToFromResourceService is event Engagement.TeamMemberAssigned
     outlet EngagementEventSplitToToNotificationService is type EngagementEvent
     outlet EngagementEventSplitToToResourceService is type EngagementEvent
     outlet EngagementEventSplitToToDocumentService is type EngagementEvent
@@ -1202,6 +1214,7 @@ context EngagementContext as router is {
         send engagementStarted to outlet EngagementEventSplitToToNotificationService
       }
       on teamMemberAssigned: event Engagement.TeamMemberAssigned is {
+        send teamMemberAssigned to outlet EngagementEventSplitToFromResourceService
         send teamMemberAssigned to outlet EngagementEventSplitToEngagementAnalytics
         send teamMemberAssigned to outlet EngagementEventSplitToToResourceService
       }
@@ -1242,6 +1255,7 @@ context EngagementContext as router is {
         send engagementCompleted to outlet EngagementEventSplitToToNotificationService
       }
       on milestoneReminderRaised: event Engagement.MilestoneReminderRaised is {
+        send milestoneReminderRaised to outlet EngagementEventSplitToEngagementContext
         send milestoneReminderRaised to outlet EngagementEventSplitToEngagementAnalytics
         send milestoneReminderRaised to outlet EngagementEventSplitToToNotificationService
       }

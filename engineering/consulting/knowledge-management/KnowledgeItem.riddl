@@ -1,5 +1,5 @@
 // Knowledge Management - KnowledgeItem Entity
-entity KnowledgeItem as router is {
+event-sourced entity KnowledgeItem as router is {
   type KnowledgeItemCommand is one of {
     KnowledgeItem.UpdateItem or KnowledgeItem.SubmitForReview or KnowledgeItem.ReviewItem or KnowledgeItem.PublishItem or KnowledgeItem.ArchiveItem or KnowledgeItem.AddComment or KnowledgeItem.RateItem or KnowledgeItem.RecordView or KnowledgeItem.AddToCollection
   } with {
@@ -58,7 +58,7 @@ entity KnowledgeItem as router is {
     }
   }
   // Commands
-  command UpdateItem is {
+  command UpdateItem yields event ItemUpdated is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -83,7 +83,7 @@ entity KnowledgeItem as router is {
       |Updates knowledge item.
     }
   }
-  command SubmitForReview is {
+  command SubmitForReview yields event ItemSubmittedForReview is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -102,7 +102,7 @@ entity KnowledgeItem as router is {
       |Submits item for review.
     }
   }
-  command ReviewItem is {
+  command ReviewItem yields event ItemReviewed is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -121,7 +121,7 @@ entity KnowledgeItem as router is {
       |Reviews knowledge item.
     }
   }
-  command PublishItem is {
+  command PublishItem yields event ItemPublished is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -134,7 +134,7 @@ entity KnowledgeItem as router is {
       |Publishes knowledge item.
     }
   }
-  command ArchiveItem is {
+  command ArchiveItem yields event ItemArchived is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -153,7 +153,7 @@ entity KnowledgeItem as router is {
       |Archives knowledge item.
     }
   }
-  command AddComment is {
+  command AddComment yields event CommentAdded is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -172,7 +172,7 @@ entity KnowledgeItem as router is {
       |Adds comment to item.
     }
   }
-  command RateItem is {
+  command RateItem yields event ItemRated is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -197,7 +197,7 @@ entity KnowledgeItem as router is {
       |Rates knowledge item.
     }
   }
-  command RecordView is {
+  command RecordView yields event ViewRecorded is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -216,7 +216,7 @@ entity KnowledgeItem as router is {
       |Records item view.
     }
   }
-  command AddToCollection is {
+  command AddToCollection yields event AddedToCollection is {
     itemId: KnowledgeItemId with {
       briefly "Item ID"
       described as {
@@ -536,6 +536,12 @@ entity KnowledgeItem as router is {
         |Creation time.
       }
     }
+    assignedReviewer: AuthorId? with {
+      briefly "assignedReviewer"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Draft item data"
     described as {
@@ -567,7 +573,7 @@ entity KnowledgeItem as router is {
         |Item metadata.
       }
     }
-    engagement: UserEngagement? with {
+    engagement: UserEngagement with {
       briefly "Engagement"
       described as {
         |Engagement metrics.
@@ -648,12 +654,36 @@ entity KnowledgeItem as router is {
         reply knowledgeItemResult
       }
       on publishItem: command PublishItem is {
-        morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.PublishedState with record KnowledgeItem.PublishedItemData(itemId = publishItem.itemId, stateValue = DraftItemData.stateValue, content = DraftItemData.content, metadata = DraftItemData.metadata, engagement = empty, comments = empty, collections = empty, publishedAt = system.now)
-        tell event ItemPublished(itemId = publishItem.itemId, publishedAt = system.now) to entity KnowledgeContext.KnowledgeItem
+        yield event ItemPublished(itemId = publishItem.itemId, publishedAt = system.now)
       }
       on archiveItem: command ArchiveItem is {
-        morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.ArchivedState with record KnowledgeItem.ArchivedItemData(itemId = archiveItem.itemId, reason = archiveItem.reason, stateValue = DraftItemData.stateValue, content = DraftItemData.content, metadata = DraftItemData.metadata, archivedAt = system.now)
-        tell event ItemArchived(itemId = archiveItem.itemId, reason = archiveItem.reason, archivedAt = system.now) to entity KnowledgeContext.KnowledgeItem
+        yield event ItemArchived(itemId = archiveItem.itemId, reason = archiveItem.reason, archivedAt = system.now)
+      }
+      on itemPublished: event ItemPublished is {
+        morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.PublishedState with record KnowledgeItem.PublishedItemData(itemId = itemPublished.itemId, stateValue = ItemStatus.Published, content = DraftItemData.content, metadata = DraftItemData.metadata, engagement = record UserEngagement(views = 0, downloads = 0, likes = 0, shares = 0, averageRating = 0, ratingCount = 0), comments = empty, collections = empty, publishedAt = itemPublished.publishedAt)
+      }
+      on itemArchived: event ItemArchived is {
+        morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.ArchivedState with record KnowledgeItem.ArchivedItemData(itemId = itemArchived.itemId, reason = itemArchived.reason, stateValue = ItemStatus.Archived, content = DraftItemData.content, metadata = DraftItemData.metadata, archivedAt = itemArchived.archivedAt)
+      }
+      on reviewItem: command ReviewItem is {
+        yield event ItemReviewed(itemId = reviewItem.itemId, review = reviewItem.review, reviewedAt = system.now)
+      }
+      on itemReviewed: event ItemReviewed is {
+        append itemReviewed.review to field KnowledgeItem.DraftState.reviews
+      }
+      on updateItem: command UpdateItem is {
+        yield event ItemUpdated(itemId = updateItem.itemId, content = updateItem.content, metadata = updateItem.metadata, updatedAt = system.now)
+      }
+      on itemUpdated: event ItemUpdated is {
+        set field KnowledgeItem.DraftState.content to itemUpdated.content
+        set field KnowledgeItem.DraftState.metadata to itemUpdated.metadata
+      }
+      on submitForReview: command SubmitForReview is {
+        yield event ItemSubmittedForReview(itemId = submitForReview.itemId, reviewerId = submitForReview.reviewerId, submittedAt = system.now)
+      }
+      on itemSubmittedForReview: event ItemSubmittedForReview is {
+        set field KnowledgeItem.DraftState.stateValue to ItemStatus.UnderReview
+        set field KnowledgeItem.DraftState.assignedReviewer to itemSubmittedForReview.reviewerId
       }
     } with {
       briefly "DraftState init handler"
@@ -670,8 +700,41 @@ entity KnowledgeItem as router is {
   state PublishedState of record KnowledgeItem.PublishedItemData is {
     initial handler PublishedStateHandler is {
       on archiveItem: command ArchiveItem is {
-        morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.ArchivedState with record KnowledgeItem.ArchivedItemData(itemId = archiveItem.itemId, reason = archiveItem.reason, stateValue = PublishedItemData.stateValue, content = PublishedItemData.content, metadata = PublishedItemData.metadata, archivedAt = system.now)
-        tell event ItemArchived(itemId = archiveItem.itemId, reason = archiveItem.reason, archivedAt = system.now) to entity KnowledgeContext.KnowledgeItem
+        yield event ItemArchived(itemId = archiveItem.itemId, reason = archiveItem.reason, archivedAt = system.now)
+      }
+      on itemArchived: event ItemArchived is {
+        morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.ArchivedState with record KnowledgeItem.ArchivedItemData(itemId = itemArchived.itemId, reason = itemArchived.reason, stateValue = ItemStatus.Archived, content = PublishedItemData.content, metadata = PublishedItemData.metadata, archivedAt = itemArchived.archivedAt)
+      }
+      on addToCollection: command AddToCollection is {
+        yield event AddedToCollection(itemId = addToCollection.itemId, collectionId = addToCollection.collectionId, addedAt = system.now)
+      }
+      on addedToCollection: event AddedToCollection is {
+        append addedToCollection.collectionId to field KnowledgeItem.PublishedState.collections
+      }
+      on addComment: command AddComment is {
+        yield event CommentAdded(itemId = addComment.itemId, comment = addComment.comment, addedAt = system.now)
+      }
+      on commentAdded: event CommentAdded is {
+        append commentAdded.comment to field KnowledgeItem.PublishedState.comments
+      }
+      on updateItem: command UpdateItem is {
+        yield event ItemUpdated(itemId = updateItem.itemId, content = updateItem.content, metadata = updateItem.metadata, updatedAt = system.now)
+      }
+      on itemUpdated: event ItemUpdated is {
+        set field KnowledgeItem.PublishedState.content to itemUpdated.content
+        set field KnowledgeItem.PublishedState.metadata to itemUpdated.metadata
+      }
+      on rateItem: command RateItem is {
+        yield event ItemRated(itemId = rateItem.itemId, userId = rateItem.userId, rating = rateItem.rating, ratedAt = system.now)
+      }
+      on itemRated: event ItemRated is {
+        set field KnowledgeItem.PublishedState.engagement to record UserEngagement(views = PublishedItemData.engagement.views, downloads = PublishedItemData.engagement.downloads, likes = PublishedItemData.engagement.likes, shares = PublishedItemData.engagement.shares, averageRating = (PublishedItemData.engagement.averageRating * PublishedItemData.engagement.ratingCount + itemRated.rating) / (PublishedItemData.engagement.ratingCount + 1), ratingCount = PublishedItemData.engagement.ratingCount + 1)
+      }
+      on recordView: command RecordView is {
+        yield event ViewRecorded(itemId = recordView.itemId, userId = recordView.userId, viewedAt = system.now)
+      }
+      on viewRecorded: event ViewRecorded is {
+        set field KnowledgeItem.PublishedState.engagement to record UserEngagement(views = PublishedItemData.engagement.views + 1, downloads = PublishedItemData.engagement.downloads, likes = PublishedItemData.engagement.likes, shares = PublishedItemData.engagement.shares, averageRating = PublishedItemData.engagement.averageRating, ratingCount = PublishedItemData.engagement.ratingCount)
       }
     } with {
       briefly "While PublishedState"
@@ -693,60 +756,9 @@ entity KnowledgeItem as router is {
   }
   // Handler
   handler KnowledgeItemHandler is {
-    on init(content: type KnowledgeContent, metadata: type KnowledgeMetadata) is {
-      morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.DraftState with record KnowledgeItem.DraftItemData(itemId = self.id, content = content, metadata = metadata, stateValue = prompt("the state value of this draft item data"), reviews = prompt("the reviews of this draft item data"), createdAt = prompt("the created at of this draft item data"))
-      tell event ItemCreated(itemId = self.id, content = content, metadata = metadata, createdAt = prompt("the created at of this item created")) to entity KnowledgeContext.KnowledgeItem
-    }
-    on updateItem: command UpdateItem is {
-      tell event ItemUpdated(itemId = updateItem.itemId, content = updateItem.content, metadata = updateItem.metadata, updatedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on submitForReview: command SubmitForReview is {
-      tell event ItemSubmittedForReview(itemId = submitForReview.itemId, reviewerId = submitForReview.reviewerId, submittedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on reviewItem: command ReviewItem is {
-      tell event ItemReviewed(itemId = reviewItem.itemId, review = reviewItem.review, reviewedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on addComment: command AddComment is {
-      tell event CommentAdded(itemId = addComment.itemId, comment = addComment.comment, addedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on rateItem: command RateItem is {
-      tell event ItemRated(itemId = rateItem.itemId, userId = rateItem.userId, rating = rateItem.rating, ratedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on recordView: command RecordView is {
-      tell event ViewRecorded(itemId = recordView.itemId, userId = recordView.userId, viewedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on addToCollection: command AddToCollection is {
-      tell event AddedToCollection(itemId = addToCollection.itemId, collectionId = addToCollection.collectionId, addedAt = system.now) to entity KnowledgeContext.KnowledgeItem
-    }
-    on addedToCollection: event AddedToCollection is {
-      do "apply AddedToCollection to the knowledgeItem so it can be persisted and replayed"
-    }
-    on commentAdded: event CommentAdded is {
-      do "apply CommentAdded to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemArchived: event ItemArchived is {
-      do "apply ItemArchived to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemCreated: event ItemCreated is {
-      do "apply ItemCreated to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemPublished: event ItemPublished is {
-      do "apply ItemPublished to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemRated: event ItemRated is {
-      do "apply ItemRated to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemReviewed: event ItemReviewed is {
-      do "apply ItemReviewed to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemSubmittedForReview: event ItemSubmittedForReview is {
-      do "apply ItemSubmittedForReview to the knowledgeItem so it can be persisted and replayed"
-    }
-    on itemUpdated: event ItemUpdated is {
-      do "apply ItemUpdated to the knowledgeItem so it can be persisted and replayed"
-    }
-    on viewRecorded: event ViewRecorded is {
-      do "apply ViewRecorded to the knowledgeItem so it can be persisted and replayed"
+    on init(content: type KnowledgeContent, metadata: type KnowledgeMetadata, createdAt: TimeStamp) is {
+      morph entity KnowledgeContext.KnowledgeItem to state KnowledgeContext.KnowledgeItem.DraftState with record KnowledgeItem.DraftItemData(itemId = self.id, content = content, metadata = metadata, stateValue = ItemStatus.Draft, reviews = prompt("the reviews of this draft item data"), createdAt = createdAt, assignedReviewer = empty)
+      send event ItemCreated(itemId = self.id, content = content, metadata = metadata, createdAt = createdAt) to outlet KnowledgeContext.KnowledgeItem.KnowledgeItemEvents2
     }
   } with {
     briefly "Processes knowledge item commands"
