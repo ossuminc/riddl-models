@@ -1,6 +1,6 @@
 // NurseShift Entity
 // Core entity managing nursing shift lifecycle, patient assignments, and tasks
-entity NurseShift as router is {
+event-sourced entity NurseShift as router is {
   type NurseShiftCommand is one of {
     NurseShift.AssignPatients or NurseShift.CreateTask or NurseShift.CompleteTask or NurseShift.HoldTask or NurseShift.DocumentAssessment or NurseShift.RecordVitals or NurseShift.InitiateHandoff or NurseShift.CompleteHandoff or NurseShift.RecordPatientLocations
   } with {
@@ -27,7 +27,7 @@ entity NurseShift as router is {
   // ==========================================================================
   // Commands
   // ==========================================================================
-  command AssignPatients is {
+  command AssignPatients yields event PatientsAssigned is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -58,13 +58,19 @@ entity NurseShift as router is {
         |Combined patient acuity.
       }
     }
+    assignmentId: AssignmentId with {
+      briefly "Assignment ID"
+      described as {
+        |The identifier the caller mints for the assignment.
+      }
+    }
   } with {
     briefly "Assign patients to a nurse for this shift"
     described as {
       |Creates formal patient assignments for the shift.
     }
   }
-  command CreateTask is {
+  command CreateTask yields event TaskCreated is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -113,7 +119,7 @@ entity NurseShift as router is {
       |Adds a task to the nurse's worklist for this shift.
     }
   }
-  command HoldTask is {
+  command HoldTask yields event TaskHeld is {
     shiftId: ShiftId with {
       briefly "Shift"
       described as {
@@ -141,7 +147,7 @@ entity NurseShift as router is {
       |could previously record only its completion.
     }
   }
-  command CompleteTask is {
+  command CompleteTask yields event TaskCompleted is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -178,7 +184,7 @@ entity NurseShift as router is {
       |Records task completion with timestamp and any relevant notes.
     }
   }
-  command DocumentAssessment is {
+  command DocumentAssessment yields event AssessmentDocumented is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -227,13 +233,19 @@ entity NurseShift as router is {
         |Follow-up details.
       }
     }
+    assessmentId: UUID with {
+      briefly "Assessment ID"
+      described as {
+        |The identifier the caller mints for the assessment.
+      }
+    }
   } with {
     briefly "Document a nursing assessment"
     described as {
       |Records assessment findings in the patient's chart.
     }
   }
-  command RecordVitals is {
+  command RecordVitals yields event VitalsRecorded is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -306,13 +318,19 @@ entity NurseShift as router is {
         |Liters per minute.
       }
     }
+    vitalsRecordId: UUID with {
+      briefly "Vitals record ID"
+      described as {
+        |The identifier the caller mints for the vitals record.
+      }
+    }
   } with {
     briefly "Record patient vital signs"
     described as {
       |Documents vital signs measurement at current time.
     }
   }
-  command InitiateHandoff is {
+  command InitiateHandoff yields event HandoffInitiated is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -355,13 +373,19 @@ entity NurseShift as router is {
         |Recommended actions.
       }
     }
+    reportId: UUID with {
+      briefly "Report ID"
+      described as {
+        |The identifier the caller mints for the handoff report.
+      }
+    }
   } with {
     briefly "Begin SBAR handoff to incoming nurse"
     described as {
       |Starts the formal handoff process using SBAR format.
     }
   }
-  command CompleteHandoff is {
+  command CompleteHandoff yields event HandoffCompleted is {
     shiftId: ShiftId with {
       briefly "Shift ID"
       described as {
@@ -398,7 +422,7 @@ entity NurseShift as router is {
       |Finalizes the handoff when the incoming nurse acknowledges receipt.
     }
   }
-  command RecordPatientLocations is {
+  command RecordPatientLocations yields event PatientLocationsRecorded is {
     shiftId: ShiftId with {
       briefly "nurse shift addressed"
       described as {
@@ -825,6 +849,12 @@ entity NurseShift as router is {
         |Tasks transferred.
       }
     }
+    endedAt: TimeStamp with {
+      briefly "Ended at"
+    }
+    summary: ShiftSummary with {
+      briefly "Summary"
+    }
   } with {
     briefly "Shift handoff has been completed"
     described as {
@@ -930,6 +960,36 @@ entity NurseShift as router is {
       briefly "Deferred"
       described as {
         |Tasks deferred count.
+      }
+    }
+    heldTasks: TaskHeld* with {
+      briefly "heldTasks"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedTaskIds: TaskId* with {
+      briefly "completedTaskIds"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    assessmentLog: AssessmentDocumented* with {
+      briefly "assessmentLog"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    vitalsLog: VitalsRecorded* with {
+      briefly "vitalsLog"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    patientLocations: ADTService.CensusRecord* with {
+      briefly "patientLocations"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -1129,8 +1189,54 @@ entity NurseShift as router is {
   state ActiveState of record NurseShift.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on initiateHandoff: command InitiateHandoff is {
-        morph entity NursingContext.NurseShift to state NursingContext.NurseShift.HandoffState with record NurseShift.HandoffStateData(shiftId = initiateHandoff.shiftId, stateValue = ActiveStateData.stateValue, nurseId = ActiveStateData.nurseId, unitId = ActiveStateData.unitId, startedAt = ActiveStateData.startedAt, shiftType = ActiveStateData.shiftType, assignments = empty, tasks = empty, assessments = empty, vitals = empty, tasksCompleted = ActiveStateData.tasksCompleted, tasksDeferred = ActiveStateData.tasksDeferred, handoffReports = empty, pendingHandoffs = count of ActiveStateData.assignments)
-        tell event HandoffInitiated(shiftId = initiateHandoff.shiftId, incomingNurseId = initiateHandoff.incomingNurseId, patientId = initiateHandoff.patientId, reportId = prompt("the report id of this handoff initiated"), outgoingNurseId = prompt("the outgoing nurse id of this handoff initiated"), initiatedAt = system.now, pendingTaskCount = prompt("the pending task count of this handoff initiated")) to entity NursingContext.NurseShift
+        yield event HandoffInitiated(shiftId = initiateHandoff.shiftId, incomingNurseId = initiateHandoff.incomingNurseId, patientId = initiateHandoff.patientId, reportId = initiateHandoff.reportId, outgoingNurseId = ActiveStateData.nurseId, initiatedAt = system.now, pendingTaskCount = count of ActiveStateData.tasks - ActiveStateData.tasksCompleted)
+      }
+      on handoffInitiated: event HandoffInitiated is {
+        morph entity NursingContext.NurseShift to state NursingContext.NurseShift.HandoffState with record NurseShift.HandoffStateData(shiftId = handoffInitiated.shiftId, stateValue = ShiftStatus.Handoff, nurseId = ActiveStateData.nurseId, unitId = ActiveStateData.unitId, startedAt = ActiveStateData.startedAt, shiftType = ActiveStateData.shiftType, assignments = empty, tasks = empty, assessments = empty, vitals = empty, tasksCompleted = ActiveStateData.tasksCompleted, tasksDeferred = ActiveStateData.tasksDeferred, handoffReports = empty, pendingHandoffs = count of ActiveStateData.assignments)
+      }
+      on assignPatients: command AssignPatients is {
+        yield event PatientsAssigned(shiftId = assignPatients.shiftId, nurseId = assignPatients.nurseId, patientIds = assignPatients.patientIds, assignedBy = assignPatients.assignedBy, acuityScore = assignPatients.acuityScore, assignmentId = assignPatients.assignmentId, assignedAt = system.now)
+      }
+      on patientsAssigned: event PatientsAssigned is {
+        set field NurseShift.ActiveState.nurseId to patientsAssigned.nurseId
+      }
+      on holdTask: command HoldTask is {
+        yield event TaskHeld(shiftId = holdTask.shiftId, taskId = holdTask.taskId, holdReason = holdTask.holdReason)
+      }
+      on taskHeld: event TaskHeld is {
+        append taskHeld to field NurseShift.ActiveState.heldTasks
+        set field NurseShift.ActiveState.tasksDeferred to ActiveStateData.tasksDeferred + 1
+      }
+      on documentAssessment: command DocumentAssessment is {
+        yield event AssessmentDocumented(shiftId = documentAssessment.shiftId, patientId = documentAssessment.patientId, assessmentType = documentAssessment.assessmentType, abnormalFindings = documentAssessment.abnormalFindings, followUpRequired = documentAssessment.followUpRequired, assessmentId = documentAssessment.assessmentId, nurseId = ActiveStateData.nurseId, performedAt = system.now)
+      }
+      on assessmentDocumented: event AssessmentDocumented is {
+        append assessmentDocumented to field NurseShift.ActiveState.assessmentLog
+      }
+      on completeTask: command CompleteTask is {
+        yield event TaskCompleted(shiftId = completeTask.shiftId, taskId = completeTask.taskId, completedBy = completeTask.completedBy, completedAt = completeTask.completedAt, notes = completeTask.notes)
+      }
+      on taskCompleted: event TaskCompleted is {
+        append taskCompleted.taskId to field NurseShift.ActiveState.completedTaskIds
+        set field NurseShift.ActiveState.tasksCompleted to ActiveStateData.tasksCompleted + 1
+      }
+      on createTask: command CreateTask is {
+        yield event TaskCreated(shiftId = createTask.shiftId, taskId = createTask.taskId, patientId = createTask.patientId, taskType = createTask.taskType, description = createTask.description, priority = createTask.priority, dueTime = createTask.dueTime, createdAt = system.now)
+      }
+      on taskCreated: event TaskCreated is {
+        append record NursingTask(taskId = taskCreated.taskId, shiftId = taskCreated.shiftId, patientId = taskCreated.patientId, assignedTo = ActiveStateData.nurseId, taskType = taskCreated.taskType, description = taskCreated.description, priority = taskCreated.priority, status = TaskStatus.Pending, dueTime = taskCreated.dueTime, taskCompletedAt = empty, taskCompletedBy = empty, notes = empty) to field NurseShift.ActiveState.tasks
+      }
+      on recordVitals: command RecordVitals is {
+        yield event VitalsRecorded(shiftId = recordVitals.shiftId, patientId = recordVitals.patientId, heartRate = recordVitals.heartRate, bloodPressureSystolic = recordVitals.bloodPressureSystolic, bloodPressureDiastolic = recordVitals.bloodPressureDiastolic, oxygenSaturation = recordVitals.oxygenSaturation, painLevel = recordVitals.painLevel, vitalsRecordId = recordVitals.vitalsRecordId, nurseId = ActiveStateData.nurseId, recordedAt = system.now)
+      }
+      on vitalsRecorded: event VitalsRecorded is {
+        append vitalsRecorded to field NurseShift.ActiveState.vitalsLog
+      }
+      on recordPatientLocations: command RecordPatientLocations is {
+        yield event PatientLocationsRecorded(shiftId = recordPatientLocations.shiftId, patients = recordPatientLocations.patients, recordedAt = system.now)
+      }
+      on patientLocationsRecorded: event PatientLocationsRecorded is {
+        set field NurseShift.ActiveState.patientLocations to patientLocationsRecorded.patients
       }
     } with {
       briefly "While ActiveState"
@@ -1147,8 +1253,16 @@ entity NurseShift as router is {
   state HandoffState of record NurseShift.HandoffStateData is {
     initial handler HandoffStateHandler is {
       on completeHandoff: command CompleteHandoff is {
-        morph entity NursingContext.NurseShift to state NursingContext.NurseShift.CompletedState with record NurseShift.CompletedStateData(shiftId = completeHandoff.shiftId, stateValue = HandoffStateData.stateValue, nurseId = HandoffStateData.nurseId, unitId = HandoffStateData.unitId, startedAt = HandoffStateData.startedAt, endedAt = system.now, shiftType = HandoffStateData.shiftType, summary = completeHandoff.summary)
-        tell event HandoffCompleted(shiftId = completeHandoff.shiftId, reportId = completeHandoff.reportId, acknowledgedBy = completeHandoff.acknowledgedBy, completedAt = system.now, tasksTransferred = prompt("the tasks transferred of this handoff completed")) to entity NursingContext.NurseShift
+        yield event HandoffCompleted(shiftId = completeHandoff.shiftId, reportId = completeHandoff.reportId, acknowledgedBy = completeHandoff.acknowledgedBy, completedAt = system.now, tasksTransferred = count of HandoffStateData.tasks - HandoffStateData.tasksCompleted, summary = completeHandoff.summary, endedAt = system.now)
+      }
+      on handoffCompleted: event HandoffCompleted is {
+        morph entity NursingContext.NurseShift to state NursingContext.NurseShift.CompletedState with record NurseShift.CompletedStateData(shiftId = handoffCompleted.shiftId, stateValue = ShiftStatus.Completed, nurseId = HandoffStateData.nurseId, unitId = HandoffStateData.unitId, startedAt = HandoffStateData.startedAt, endedAt = handoffCompleted.endedAt, shiftType = HandoffStateData.shiftType, summary = handoffCompleted.summary)
+      }
+      on assignPatients: command AssignPatients is {
+        yield event PatientsAssigned(shiftId = assignPatients.shiftId, nurseId = assignPatients.nurseId, patientIds = assignPatients.patientIds, assignedBy = assignPatients.assignedBy, acuityScore = assignPatients.acuityScore, assignmentId = assignPatients.assignmentId, assignedAt = system.now)
+      }
+      on patientsAssigned: event PatientsAssigned is {
+        set field NurseShift.HandoffState.nurseId to patientsAssigned.nurseId
       }
     } with {
       briefly "While HandoffState"
@@ -1172,63 +1286,12 @@ entity NurseShift as router is {
   // Handler
   // ==========================================================================
   handler NurseShiftHandler is {
-    on init(nurseId: type NurseId, unitId: type UnitId, shiftType: String) is {
-      morph entity NursingContext.NurseShift to state NursingContext.NurseShift.ActiveState with record NurseShift.ActiveStateData(shiftId = self.id, nurseId = nurseId, unitId = unitId, shiftType = shiftType, stateValue = prompt("the state value of this active state data"), startedAt = prompt("the started at of this active state data"), assignments = empty, tasks = empty, assessments = empty, vitals = empty, tasksCompleted = prompt("the tasks completed of this active state data"), tasksDeferred = prompt("the tasks deferred of this active state data"))
-      tell event ShiftStarted(shiftId = self.id, nurseId = nurseId, unitId = unitId, shiftType = shiftType, startedAt = prompt("the started at of this shift started")) to entity NursingContext.NurseShift
-    }
-    on assignPatients: command AssignPatients is {
-      tell event PatientsAssigned(shiftId = assignPatients.shiftId, nurseId = assignPatients.nurseId, patientIds = assignPatients.patientIds, assignedBy = assignPatients.assignedBy, acuityScore = assignPatients.acuityScore, assignmentId = prompt("the assignment id of this patients assigned"), assignedAt = system.now) to entity NursingContext.NurseShift
-    }
-    on createTask: command CreateTask is {
-      tell event TaskCreated(shiftId = createTask.shiftId, taskId = createTask.taskId, patientId = createTask.patientId, taskType = createTask.taskType, description = createTask.description, priority = createTask.priority, dueTime = createTask.dueTime, createdAt = system.now) to entity NursingContext.NurseShift
-    }
-    on holdTask: command HoldTask is {
-      tell event TaskHeld(shiftId = holdTask.shiftId, taskId = holdTask.taskId, holdReason = holdTask.holdReason) to entity NursingContext.NurseShift
-    }
-    on taskHeld: event TaskHeld is {
-      do "apply TaskHeld to the shift so it can be persisted and replayed"
-    }
-    on completeTask: command CompleteTask is {
-      tell event TaskCompleted(shiftId = completeTask.shiftId, taskId = completeTask.taskId, completedBy = completeTask.completedBy, completedAt = completeTask.completedAt, notes = completeTask.notes) to entity NursingContext.NurseShift
-    }
-    on documentAssessment: command DocumentAssessment is {
-      tell event AssessmentDocumented(shiftId = documentAssessment.shiftId, patientId = documentAssessment.patientId, assessmentType = documentAssessment.assessmentType, abnormalFindings = documentAssessment.abnormalFindings, followUpRequired = documentAssessment.followUpRequired, assessmentId = prompt("the assessment id of this assessment documented"), nurseId = prompt("the nurse id of this assessment documented"), performedAt = system.now) to entity NursingContext.NurseShift
-    }
-    on recordVitals: command RecordVitals is {
-      tell event VitalsRecorded(shiftId = recordVitals.shiftId, patientId = recordVitals.patientId, heartRate = recordVitals.heartRate, bloodPressureSystolic = recordVitals.bloodPressureSystolic, bloodPressureDiastolic = recordVitals.bloodPressureDiastolic, oxygenSaturation = recordVitals.oxygenSaturation, painLevel = recordVitals.painLevel, vitalsRecordId = prompt("the vitals record id of this vitals recorded"), nurseId = prompt("the nurse id of this vitals recorded"), recordedAt = system.now) to entity NursingContext.NurseShift
-    }
-    on recordPatientLocations: command RecordPatientLocations is {
-      tell event PatientLocationsRecorded(shiftId = recordPatientLocations.shiftId, patients = recordPatientLocations.patients, recordedAt = system.now) to entity NursingContext.NurseShift
+    on init(nurseId: type NurseId, unitId: type UnitId, shiftType: String, startedAt: TimeStamp) is {
+      morph entity NursingContext.NurseShift to state NursingContext.NurseShift.ActiveState with record NurseShift.ActiveStateData(shiftId = self.id, nurseId = nurseId, unitId = unitId, shiftType = shiftType, stateValue = ShiftStatus.Active, startedAt = startedAt, assignments = empty, tasks = empty, assessments = empty, vitals = empty, tasksCompleted = prompt("the tasks completed of this active state data"), tasksDeferred = prompt("the tasks deferred of this active state data"), heldTasks = empty, completedTaskIds = empty, assessmentLog = empty, vitalsLog = empty, patientLocations = empty)
+      send event ShiftStarted(shiftId = self.id, nurseId = nurseId, unitId = unitId, shiftType = shiftType, startedAt = startedAt) to outlet NursingContext.NurseShift.NurseShiftEvents2
     }
     on getNurseShift: query GetNurseShift is {
       reply result NurseShiftResult(shiftId = getNurseShift.shiftId, nurseId = prompt("the nurse id of this nurse shift result"), unitId = prompt("the unit id of this nurse shift result"))
-    }
-    on assessmentDocumented: event AssessmentDocumented is {
-      do "apply AssessmentDocumented to the nurseShift so it can be persisted and replayed"
-    }
-    on handoffCompleted: event HandoffCompleted is {
-      do "apply HandoffCompleted to the nurseShift so it can be persisted and replayed"
-    }
-    on handoffInitiated: event HandoffInitiated is {
-      do "apply HandoffInitiated to the nurseShift so it can be persisted and replayed"
-    }
-    on patientsAssigned: event PatientsAssigned is {
-      do "apply PatientsAssigned to the nurseShift so it can be persisted and replayed"
-    }
-    on shiftStarted: event ShiftStarted is {
-      do "apply ShiftStarted to the nurseShift so it can be persisted and replayed"
-    }
-    on taskCompleted: event TaskCompleted is {
-      do "apply TaskCompleted to the nurseShift so it can be persisted and replayed"
-    }
-    on taskCreated: event TaskCreated is {
-      do "apply TaskCreated to the nurseShift so it can be persisted and replayed"
-    }
-    on vitalsRecorded: event VitalsRecorded is {
-      do "apply VitalsRecorded to the nurseShift so it can be persisted and replayed"
-    }
-    on patientLocationsRecorded: event PatientLocationsRecorded is {
-      do "apply PatientLocationsRecorded to the nurse shift so it can be persisted and replayed"
     }
   } with {
     briefly "Handles NurseShift commands"

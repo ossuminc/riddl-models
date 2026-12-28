@@ -152,21 +152,24 @@ for _, E, kind, src, ev, new, resume, also in rows:
         idn, _, idtxt = sflds[0]
         em = re.search(r"^  event " + ev + r" is \{", s, re.M)
         etxt = s[em.start():brace_end(s, em.start())]
-        at = [n for n, t in re.findall(r"^    (\w+): (\S+) with", etxt, re.M) if t == "TimeStamp"][-1]
+        stamps = [n for n, t in re.findall(r"^    (\w+): (\S+) with", etxt, re.M) if t == "TimeStamp"]
+        at = stamps[-1] if stamps else None      # an event may carry its time inside a reason
         rtxt = "".join(re.sub(r"^(    \w+: .+?)\? with", r"\1 with", txt, count=1)
                        for n, _, txt in sflds if n in reasons)
-        new_rec_fields = idtxt + rtxt + (f"    {at}: TimeStamp with {{\n      briefly \"{at}\"\n      described as {{\n"
-                                         f"        |When {ev} happened.\n      }}\n    }}\n")
-        args = [(idn, f"{srec}.{idn}")] + [(n, over[n]) for n in reasons] + [(at, f"{b}.{at}")]
+        new_rec_fields = idtxt + rtxt + ("" if not at else f"    {at}: TimeStamp with {{\n      briefly \"{at}\"\n"
+                                         f"      described as {{\n        |When {ev} happened.\n      }}\n    }}\n")
+        args = [(idn, f"{srec}.{idn}")] + [(n, over[n]) for n in reasons] + ([(at, f"{b}.{at}")] if at else [])
         new_fold = f"      on {b}: event {ev} is {{\n        {morph(new, nrec, args)}\n      }}\n"
         sbody = sbody.replace(fold, new_fold, 1)
         state_txt = (f"  state {new} of record {pre}.{nrec} with {{\n    briefly \"{new} state\"\n"
                      f"    described as {{\n      |Entered from {src} by {ev}. Nothing is accepted here.\n    }}\n  }}\n")
-    s = s[:sa] + sbody + state_txt + s[sb:]
+    # an end state several sources reach is declared once; later rows only morph into it
+    exists = re.search(r"^  state " + new + r" of record", s, re.M) is not None
+    s = s[:sa] + sbody + ("" if exists else state_txt) + s[sb:]
     # the record, after the source record
     rm = re.search(r"^  record " + srec + r" is \{", s, re.M)
     ra, rb_ = block(s, rm.start())
-    rec_txt = (f"  record {nrec} is {{\n" + new_rec_fields + f"  }} with {{\n    briefly \"{new} data\"\n"
+    rec_txt = "" if exists else (f"  record {nrec} is {{\n" + new_rec_fields + f"  }} with {{\n    briefly \"{new} data\"\n"
                f"    described as {{\n      |The {E.lower()} while it is in {new}.\n    }}\n  }}\n")
     s = s[:rb_] + rec_txt + s[rb_:]
     # reason fields leave the source record and its constructors

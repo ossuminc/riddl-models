@@ -234,35 +234,35 @@ context NursingContext as router is {
       forward getNurseShift to outlet NursingContext.NurseShiftQueriesOut
     }
     on recordPatientLocations: command NurseShift.RecordPatientLocations is {
-      send recordPatientLocations to outlet NursingContext.NurseShiftCommandStreamOut
+      forward recordPatientLocations to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on startShift: command NursingContext.StartShift is {
-      let newNurseShift = create entity NursingContext.NurseShift(nurseId = startShift.nurseId, unitId = startShift.unitId, shiftType = startShift.shiftType)
+      let newNurseShift = create entity NursingContext.NurseShift(nurseId = startShift.nurseId, unitId = startShift.unitId, shiftType = startShift.shiftType, startedAt = system.now)
       log newNurseShift
     }
     on assignPatients: command NurseShift.AssignPatients is {
-      send assignPatients to outlet NursingContext.NurseShiftCommandStreamOut
+      forward assignPatients to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on createTask: command NurseShift.CreateTask is {
-      send createTask to outlet NursingContext.NurseShiftCommandStreamOut
+      forward createTask to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on holdTask: command NurseShift.HoldTask is {
-      send holdTask to outlet NursingContext.NurseShiftCommandStreamOut
+      forward holdTask to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on completeTask: command NurseShift.CompleteTask is {
-      send completeTask to outlet NursingContext.NurseShiftCommandStreamOut
+      forward completeTask to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on documentAssessment: command NurseShift.DocumentAssessment is {
-      send documentAssessment to outlet NursingContext.NurseShiftCommandStreamOut
+      forward documentAssessment to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on recordVitals: command NurseShift.RecordVitals is {
-      send recordVitals to outlet NursingContext.NurseShiftCommandStreamOut
+      forward recordVitals to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on initiateHandoff: command NurseShift.InitiateHandoff is {
-      send initiateHandoff to outlet NursingContext.NurseShiftCommandStreamOut
+      forward initiateHandoff to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on completeHandoff: command NurseShift.CompleteHandoff is {
-      send completeHandoff to outlet NursingContext.NurseShiftCommandStreamOut
+      forward completeHandoff to outlet NursingContext.NurseShiftCommandStreamOut
     }
     on nurseShiftResult: result NurseShift.NurseShiftResult is {
       send nurseShiftResult to outlet NursingContext.NurseShiftResultStreamOut
@@ -280,7 +280,8 @@ context NursingContext as router is {
   }
   connector 'NurseShiftCommand Stream Intake' is from outlet NursingContext.NurseShiftCommandStreamOut to inlet NursingContext.NurseShift.NurseShiftCommands
   connector 'NurseShiftResult Stream Egress' is from outlet NursingContext.NursingRepository.NursingRepositoryResponses to inlet NursingContext.NurseShiftResultStreamIn
-  adaptor FromADTService from context ADTService as flow is { 
+  adaptor FromADTService from context ADTService as merge is { 
+    inlet NurseShiftAnswers is event NurseShift.PatientsAssigned
     inlet FromADTServiceIn is type ADTService.ADTServiceEvent
     outlet FromADTServiceToNursingContext is command NurseShift.AssignPatients
     handler FromADTServiceHandler is {
@@ -294,6 +295,9 @@ context NursingContext as router is {
       on patientTransferred: event ADTService.PatientTransferred is {
         let item0: type NurseShift.AssignPatients = prompt("translate the patientTransferred event into a AssignPatients, a transfer changes who this shift is responsible for")
         send item0 to outlet NursingContext.FromADTService.FromADTServiceToNursingContext
+      }
+      on patientsAssigned: event NurseShift.PatientsAssigned is {
+        log patientsAssigned
       }
       on other is {
         error "Unexpected message for adaptor FromADTService"
@@ -324,7 +328,10 @@ context NursingContext as router is {
       on shiftStarted: event NurseShift.ShiftStarted is {
         let askAnswer: type ADTService.CensusList = ask query ADTService.GetUnitCensus(unitId = shiftStarted.unitId) of context ADTService
         do "a shift starting needing the unit's census for the round"
-        send command NurseShift.AssignPatients(shiftId = shiftStarted.shiftId, nurseId = shiftStarted.nurseId, patientIds = prompt("the patients in askAnswer.patients"), assignedBy = prompt("the charge nurse"), acuityScore = prompt("their combined acuity")) to outlet NursingContext.ToADTService.ToADTServiceToNursingContext
+        send command NurseShift.AssignPatients(shiftId = shiftStarted.shiftId, assignmentId = prompt("a new identifier for this assignment"), nurseId = shiftStarted.nurseId, patientIds = prompt("the patients in askAnswer.patients"), assignedBy = prompt("the charge nurse"), acuityScore = prompt("their combined acuity")) to outlet NursingContext.ToADTService.ToADTServiceToNursingContext
+      }
+      on patientLocationsRecorded: event NurseShift.PatientLocationsRecorded is {
+        log patientLocationsRecorded
       }
       on other is {
         error "Unexpected message for adaptor ToADTService"
@@ -341,7 +348,8 @@ context NursingContext as router is {
       |The model's side of the ADTService conversation.
     }
   }
-  adaptor FromMedicationAdministration from context MedicationAdministration as flow is { 
+  adaptor FromMedicationAdministration from context MedicationAdministration as merge is { 
+    inlet NurseShiftAnswers is event NurseShift.TaskCreated
     inlet FromMedicationAdministrationIn is type MedicationAdministration.MedicationAdministrationEvent
     outlet FromMedicationAdministrationToNursingContext is command NurseShift.CreateTask
     handler FromMedicationAdministrationHandler is {
@@ -354,6 +362,9 @@ context NursingContext as router is {
       }
       on medicationHeld: event MedicationAdministration.MedicationHeld is {
         do "the hold is documented; the shift recorded deciding it"
+      }
+      on taskCreated: event NurseShift.TaskCreated is {
+        log taskCreated
       }
       on other is {
         error "Unexpected message for adaptor FromMedicationAdministration"
@@ -411,7 +422,8 @@ context NursingContext as router is {
       |The model's side of the MedicationAdministration conversation.
     }
   }
-  adaptor FromOrderManagement from context OrderManagement as flow is { 
+  adaptor FromOrderManagement from context OrderManagement as merge is { 
+    inlet NurseShiftAnswers is type NurseShiftEvent
     inlet FromOrderManagementIn is type OrderManagement.OrderManagementEvent
     outlet FromOrderManagementToNursingContext is type NursingContext.FromOrderManagementCommand
     handler FromOrderManagementHandler is {
@@ -425,6 +437,12 @@ context NursingContext as router is {
       }
       on nursingOrderModified: event OrderManagement.NursingOrderModified is {
         do "a modified order changes what the task requires; the task itself already exists"
+      }
+      on taskCreated: event NurseShift.TaskCreated is {
+        log taskCreated
+      }
+      on taskHeld: event NurseShift.TaskHeld is {
+        log taskHeld
       }
       on other is {
         error "Unexpected message for adaptor FromOrderManagement"
@@ -1973,7 +1991,13 @@ context NursingContext as router is {
       |Union of all nurse shift entity events for streaming.
     }
   }
+  connector 'FromADTService NurseShift Answers' is from outlet NursingContext.NurseShiftEventSplit.NurseShiftEventSplitToFromADTService to inlet NursingContext.FromADTService.NurseShiftAnswers
+  connector 'FromMedicationAdministration NurseShift Answers' is from outlet NursingContext.NurseShiftEventSplit.NurseShiftEventSplitToFromMedicationAdministration to inlet NursingContext.FromMedicationAdministration.NurseShiftAnswers
+  connector 'FromOrderManagement NurseShift Answers' is from outlet NursingContext.NurseShiftEventSplit.NurseShiftEventSplitToFromOrderManagement to inlet NursingContext.FromOrderManagement.NurseShiftAnswers
   streamlet NurseShiftEventSplit as split is {
+    outlet NurseShiftEventSplitToFromADTService is event NurseShift.PatientsAssigned
+    outlet NurseShiftEventSplitToFromMedicationAdministration is event NurseShift.TaskCreated
+    outlet NurseShiftEventSplitToFromOrderManagement is type NurseShiftEvent
     outlet NurseShiftEventSplitToToMedicationAdministration is type NurseShiftEvent
     outlet NurseShiftEventSplitToToOrderManagement is type NurseShiftEvent
     outlet NurseShiftEventSplitToToADTService is type NurseShiftEvent
@@ -1991,6 +2015,7 @@ context NursingContext as router is {
         send shiftStarted to outlet NurseShiftEventSplitToToMedicationAdministration
       }
       on patientsAssigned: event NurseShift.PatientsAssigned is {
+        send patientsAssigned to outlet NurseShiftEventSplitToFromADTService
         send patientsAssigned to outlet NurseShiftEventSplitToNursePatientRatioProjector
         send patientsAssigned to outlet NurseShiftEventSplitToTaskCompletionProjector
         send patientsAssigned to outlet NurseShiftEventSplitToHandoffMetricsProjector
@@ -1998,6 +2023,8 @@ context NursingContext as router is {
         send patientsAssigned to outlet NurseShiftEventSplitToToADTService
       }
       on taskCreated: event NurseShift.TaskCreated is {
+        send taskCreated to outlet NurseShiftEventSplitToFromMedicationAdministration
+        send taskCreated to outlet NurseShiftEventSplitToFromOrderManagement
         send taskCreated to outlet NurseShiftEventSplitToNursePatientRatioProjector
         send taskCreated to outlet NurseShiftEventSplitToTaskCompletionProjector
         send taskCreated to outlet NurseShiftEventSplitToHandoffMetricsProjector
@@ -2032,12 +2059,14 @@ context NursingContext as router is {
         send handoffCompleted to outlet NurseShiftEventSplitToHandoffMetricsProjector
       }
       on taskHeld: event NurseShift.TaskHeld is {
+        send taskHeld to outlet NurseShiftEventSplitToFromOrderManagement
         send taskHeld to outlet NurseShiftEventSplitToNursePatientRatioProjector
         send taskHeld to outlet NurseShiftEventSplitToTaskCompletionProjector
         send taskHeld to outlet NurseShiftEventSplitToHandoffMetricsProjector
         send taskHeld to outlet NurseShiftEventSplitToToMedicationAdministration
       }
       on patientLocationsRecorded: event NurseShift.PatientLocationsRecorded is {
+        send patientLocationsRecorded to outlet NurseShiftEventSplitToToADTService
         send patientLocationsRecorded to outlet NurseShiftEventSplitToNursePatientRatioProjector
         send patientLocationsRecorded to outlet NurseShiftEventSplitToTaskCompletionProjector
         send patientLocationsRecorded to outlet NurseShiftEventSplitToHandoffMetricsProjector

@@ -1,5 +1,5 @@
 // Appointment Scheduling - Appointment Entity
-entity Appointment as router is {
+event-sourced entity Appointment as router is {
   type AppointmentCommand is one of {
     Appointment.ConfirmAppointment or Appointment.RescheduleAppointment or Appointment.CancelAppointment or Appointment.CheckInPatient or Appointment.StartAppointment or Appointment.CompleteAppointment or Appointment.MarkNoShow or Appointment.RecordPatientContact
   } with {
@@ -24,7 +24,7 @@ entity Appointment as router is {
   inlet AppointmentCommands is type AppointmentCommand
   outlet AppointmentEvents2 is type AppointmentEvent
   // Commands
-  command ConfirmAppointment is {
+  command ConfirmAppointment yields event AppointmentConfirmed is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -43,7 +43,7 @@ entity Appointment as router is {
       |Confirms the appointment.
     }
   }
-  command RescheduleAppointment is {
+  command RescheduleAppointment yields event AppointmentRescheduled is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -74,7 +74,7 @@ entity Appointment as router is {
       |Reschedules the appointment.
     }
   }
-  command CancelAppointment is {
+  command CancelAppointment yields event AppointmentCanceled is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -105,7 +105,7 @@ entity Appointment as router is {
       |Cancels the appointment.
     }
   }
-  command CheckInPatient is {
+  command CheckInPatient yields event PatientCheckedIn is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -124,7 +124,7 @@ entity Appointment as router is {
       |Checks in the patient.
     }
   }
-  command StartAppointment is {
+  command StartAppointment yields event AppointmentStarted is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -137,7 +137,7 @@ entity Appointment as router is {
       |Marks appointment as started.
     }
   }
-  command CompleteAppointment is {
+  command CompleteAppointment yields event AppointmentCompleted is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -162,7 +162,7 @@ entity Appointment as router is {
       |Marks appointment as complete.
     }
   }
-  command MarkNoShow is {
+  command MarkNoShow yields event PatientNoShow is {
     appointmentId: AppointmentId with {
       briefly "Appointment ID"
       described as {
@@ -181,7 +181,7 @@ entity Appointment as router is {
       |Marks patient as no-show.
     }
   }
-  command RecordPatientContact is {
+  command RecordPatientContact yields event PatientContactRecorded is {
     appointmentId: AppointmentId with {
       briefly "appointment addressed"
       described as {
@@ -382,6 +382,9 @@ entity Appointment as router is {
         |Completion time.
       }
     }
+    actualStartTime: TimeStamp with {
+      briefly "Actual start time"
+    }
   } with {
     briefly "Appointment completed"
     described as {
@@ -400,6 +403,9 @@ entity Appointment as router is {
       described as {
         |When marked.
       }
+    }
+    cancellation: CancellationInfo with {
+      briefly "Cancellation"
     }
   } with {
     briefly "Patient no-show"
@@ -498,6 +504,24 @@ entity Appointment as router is {
       briefly "Scheduled"
       described as {
         |Booking time.
+      }
+    }
+    checkIn: CheckInInfo? with {
+      briefly "checkIn"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    actualStartTime: TimeStamp? with {
+      briefly "actualStartTime"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    patientContact: PatientContactRecorded? with {
+      briefly "patientContact"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -636,16 +660,57 @@ entity Appointment as router is {
   state ScheduledState of record Appointment.ScheduledStateData is {
     initial handler ScheduledStateHandler is {
       on cancelAppointment: command CancelAppointment is {
-        morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.CanceledState with record Appointment.CanceledStateData(appointmentId = cancelAppointment.appointmentId, patientId = ScheduledStateData.patientId, cancellation = cancelAppointment.cancellation)
-        tell event AppointmentCanceled(appointmentId = cancelAppointment.appointmentId, cancellation = prompt("the cancellation of this appointment canceled")) to entity AppointmentContext.Appointment
+        yield event AppointmentCanceled(appointmentId = cancelAppointment.appointmentId, cancellation = cancelAppointment.cancellation)
       }
       on completeAppointment: command CompleteAppointment is {
-        morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.CompletedState with record Appointment.CompletedStateData(appointmentId = completeAppointment.appointmentId, notes = completeAppointment.notes, patientId = ScheduledStateData.patientId, providerId = ScheduledStateData.providerId, scheduledTime = ScheduledStateData.scheduledTime, actualStartTime = completeAppointment.actualStartTime, completedAt = system.now)
-        tell event AppointmentCompleted(appointmentId = completeAppointment.appointmentId, notes = completeAppointment.notes, completedAt = system.now) to entity AppointmentContext.Appointment
+        yield event AppointmentCompleted(appointmentId = completeAppointment.appointmentId, notes = completeAppointment.notes, completedAt = system.now, actualStartTime = completeAppointment.actualStartTime)
       }
       on markNoShow: command MarkNoShow is {
-        morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.CanceledState with record Appointment.CanceledStateData(appointmentId = markNoShow.appointmentId, patientId = ScheduledStateData.patientId, cancellation = markNoShow.cancellation)
-        tell event PatientNoShow(appointmentId = markNoShow.appointmentId, markedAt = system.now) to entity AppointmentContext.Appointment
+        yield event PatientNoShow(appointmentId = markNoShow.appointmentId, markedAt = system.now, cancellation = markNoShow.cancellation)
+      }
+      on appointmentCanceled: event AppointmentCanceled is {
+        morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.CanceledState with record Appointment.CanceledStateData(appointmentId = appointmentCanceled.appointmentId, patientId = ScheduledStateData.patientId, cancellation = appointmentCanceled.cancellation)
+      }
+      on appointmentCompleted: event AppointmentCompleted is {
+        morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.CompletedState with record Appointment.CompletedStateData(appointmentId = appointmentCompleted.appointmentId, notes = appointmentCompleted.notes, patientId = ScheduledStateData.patientId, providerId = ScheduledStateData.providerId, scheduledTime = ScheduledStateData.scheduledTime, actualStartTime = appointmentCompleted.actualStartTime, completedAt = appointmentCompleted.completedAt)
+      }
+      on patientNoShow: event PatientNoShow is {
+        morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.CanceledState with record Appointment.CanceledStateData(appointmentId = patientNoShow.appointmentId, patientId = ScheduledStateData.patientId, cancellation = patientNoShow.cancellation)
+      }
+      on confirmAppointment: command ConfirmAppointment is {
+        yield event AppointmentConfirmed(appointmentId = confirmAppointment.appointmentId, confirmedBy = confirmAppointment.confirmedBy, confirmedAt = system.now)
+      }
+      on appointmentConfirmed: event AppointmentConfirmed is {
+        set field Appointment.ScheduledState.confirmed to true
+        set field Appointment.ScheduledState.status to AppointmentStatus.Confirmed
+      }
+      on rescheduleAppointment: command RescheduleAppointment is {
+        yield event AppointmentRescheduled(appointmentId = rescheduleAppointment.appointmentId, reschedule = record RescheduleInfo(previousTime = ScheduledStateData.scheduledTime, newTime = rescheduleAppointment.newTime, rescheduleReason = rescheduleAppointment.rescheduleReason, rescheduledBy = rescheduleAppointment.rescheduledBy))
+      }
+      on appointmentRescheduled: event AppointmentRescheduled is {
+        set field Appointment.ScheduledState.scheduledTime to appointmentRescheduled.reschedule.newTime
+        set field Appointment.ScheduledState.confirmed to false
+        set field Appointment.ScheduledState.status to AppointmentStatus.Rescheduled
+      }
+      on startAppointment: command StartAppointment is {
+        yield event AppointmentStarted(appointmentId = startAppointment.appointmentId, startedAt = system.now)
+      }
+      on appointmentStarted: event AppointmentStarted is {
+        set field Appointment.ScheduledState.actualStartTime to appointmentStarted.startedAt
+        set field Appointment.ScheduledState.status to AppointmentStatus.InProgress
+      }
+      on checkInPatient: command CheckInPatient is {
+        yield event PatientCheckedIn(appointmentId = checkInPatient.appointmentId, checkIn = record CheckInInfo(checkedInAt = system.now, checkedInBy = checkInPatient.checkedInBy))
+      }
+      on patientCheckedIn: event PatientCheckedIn is {
+        set field Appointment.ScheduledState.checkIn to patientCheckedIn.checkIn
+        set field Appointment.ScheduledState.status to AppointmentStatus.CheckedIn
+      }
+      on recordPatientContact: command RecordPatientContact is {
+        yield event PatientContactRecorded(appointmentId = recordPatientContact.appointmentId, firstName = recordPatientContact.firstName, lastName = recordPatientContact.lastName, phone = recordPatientContact.phone, recordedAt = system.now)
+      }
+      on patientContactRecorded: event PatientContactRecorded is {
+        set field Appointment.ScheduledState.patientContact to patientContactRecorded
       }
     } with {
       briefly "While ScheduledState"
@@ -673,54 +738,12 @@ entity Appointment as router is {
   }
   // Handler
   handler AppointmentHandler is {
-    on init(patientId: type PatientId, providerId: type ProviderId, locationId: type LocationId, scheduledTime: TimeStamp, details: type AppointmentDetails) is {
-      morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.ScheduledState with record Appointment.ScheduledStateData(appointmentId = self.id, patientId = patientId, providerId = providerId, locationId = locationId, scheduledTime = scheduledTime, details = details, status = prompt("the status of this scheduled state data"), confirmed = prompt("the confirmed of this scheduled state data"), scheduledAt = prompt("the scheduled at of this scheduled state data"))
-      tell event AppointmentScheduled(appointmentId = self.id, patientId = patientId, providerId = providerId, locationId = locationId, scheduledTime = scheduledTime, details = details, scheduledAt = prompt("the scheduled at of this appointment scheduled")) to entity AppointmentContext.Appointment
-    }
-    on confirmAppointment: command ConfirmAppointment is {
-      tell event AppointmentConfirmed(appointmentId = confirmAppointment.appointmentId, confirmedBy = confirmAppointment.confirmedBy, confirmedAt = system.now) to entity AppointmentContext.Appointment
-    }
-    on rescheduleAppointment: command RescheduleAppointment is {
-      tell event AppointmentRescheduled(appointmentId = rescheduleAppointment.appointmentId, reschedule = prompt("the reschedule of this appointment rescheduled")) to entity AppointmentContext.Appointment
-    }
-    on checkInPatient: command CheckInPatient is {
-      tell event PatientCheckedIn(appointmentId = checkInPatient.appointmentId, checkIn = prompt("the check in of this patient checked in")) to entity AppointmentContext.Appointment
-    }
-    on startAppointment: command StartAppointment is {
-      tell event AppointmentStarted(appointmentId = startAppointment.appointmentId, startedAt = system.now) to entity AppointmentContext.Appointment
-    }
-    on recordPatientContact: command RecordPatientContact is {
-      tell event PatientContactRecorded(appointmentId = recordPatientContact.appointmentId, firstName = recordPatientContact.firstName, lastName = recordPatientContact.lastName, phone = recordPatientContact.phone, recordedAt = system.now) to entity AppointmentContext.Appointment
+    on init(patientId: type PatientId, providerId: type ProviderId, locationId: type LocationId, scheduledTime: TimeStamp, details: type AppointmentDetails, scheduledAt: TimeStamp) is {
+      morph entity AppointmentContext.Appointment to state AppointmentContext.Appointment.ScheduledState with record Appointment.ScheduledStateData(appointmentId = self.id, patientId = patientId, providerId = providerId, locationId = locationId, scheduledTime = scheduledTime, details = details, status = AppointmentStatus.Scheduled, confirmed = prompt("the confirmed of this scheduled state data"), scheduledAt = scheduledAt, checkIn = empty, actualStartTime = empty, patientContact = empty)
+      send event AppointmentScheduled(appointmentId = self.id, patientId = patientId, providerId = providerId, locationId = locationId, scheduledTime = scheduledTime, details = details, scheduledAt = scheduledAt) to outlet AppointmentContext.Appointment.AppointmentEvents2
     }
     on getAppointment: query GetAppointment is {
       reply result AppointmentResult(appointmentId = getAppointment.appointmentId, patientId = prompt("the patient id of this appointment result"), providerId = prompt("the provider id of this appointment result"), scheduledTime = prompt("the scheduled time of this appointment result"), status = prompt("the status of this appointment result"))
-    }
-    on appointmentCanceled: event AppointmentCanceled is {
-      do "apply AppointmentCanceled to the appointment so it can be persisted and replayed"
-    }
-    on appointmentCompleted: event AppointmentCompleted is {
-      do "apply AppointmentCompleted to the appointment so it can be persisted and replayed"
-    }
-    on appointmentConfirmed: event AppointmentConfirmed is {
-      do "apply AppointmentConfirmed to the appointment so it can be persisted and replayed"
-    }
-    on appointmentRescheduled: event AppointmentRescheduled is {
-      do "apply AppointmentRescheduled to the appointment so it can be persisted and replayed"
-    }
-    on appointmentScheduled: event AppointmentScheduled is {
-      do "apply AppointmentScheduled to the appointment so it can be persisted and replayed"
-    }
-    on appointmentStarted: event AppointmentStarted is {
-      do "apply AppointmentStarted to the appointment so it can be persisted and replayed"
-    }
-    on patientCheckedIn: event PatientCheckedIn is {
-      do "apply PatientCheckedIn to the appointment so it can be persisted and replayed"
-    }
-    on patientNoShow: event PatientNoShow is {
-      do "apply PatientNoShow to the appointment so it can be persisted and replayed"
-    }
-    on patientContactRecorded: event PatientContactRecorded is {
-      do "apply PatientContactRecorded to the appointment so it can be persisted and replayed"
     }
   } with {
     briefly "Processes appointment commands"

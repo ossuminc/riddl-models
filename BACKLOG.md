@@ -194,9 +194,15 @@ the domain says they take. Batches 3-6 added:
 - a new id comes from the command (the caller mints it; riddlc has no
   id-minting value), and so does an outcome of work done outside the
   entity (a score, a test result, a connection latency)
-- a hold, suspension or cancellation with no state of its own sets the
-  status enumerator and keeps the reason (adding a state is modelling,
-  not conversion)
+- a hold, suspension, cancellation, decline or return is an EXPLICIT
+  STATE (Reid, 2026-12-28, reversing the status-enumerator shortcut of
+  batches 4-6, which `76e692dd0` and `f0341a6de` converted): write the
+  fold as a status set plus a reason, then one row of
+  `scripts/folds/f42-explicit-states.tsv` makes it a state
+  (`f42-explicit-states.py <model>`; `pause` carries everything and
+  moves the resume in, `end` keeps identity, reason and time). A
+  suspension with no way back gets a reinstate command
+  (`scripts/folds/clone-message.py` copies the suspend pair's wiring)
 - a reminder's `when prompt(...)` guard is computed from state
 - riddlc cannot read a field of a `one of` result, and a `foreach`
   leaves a path with no yield; carry the value on the command and

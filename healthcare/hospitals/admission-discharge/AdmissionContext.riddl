@@ -180,32 +180,32 @@ context AdmissionContext as router is {
       forward getAdmission to outlet AdmissionContext.AdmissionQueriesOut
     }
     on recordInsurance: command Admission.RecordInsurance is {
-      send recordInsurance to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward recordInsurance to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on recordDemographics: command Admission.RecordDemographics is {
-      send recordDemographics to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward recordDemographics to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on createAdmission: command AdmissionContext.CreateAdmission is {
-      let newAdmission = create entity AdmissionContext.Admission(patientId = createAdmission.patientId, admissionType = createAdmission.admissionType, admittingPhysicianId = createAdmission.admittingPhysicianId, attendingPhysicianId = createAdmission.attendingPhysicianId, admitDiagnosis = createAdmission.admitDiagnosis, expectedLOS = createAdmission.expectedLOS)
+      let newAdmission = create entity AdmissionContext.Admission(patientId = createAdmission.patientId, admissionType = createAdmission.admissionType, admittingPhysicianId = createAdmission.admittingPhysicianId, attendingPhysicianId = createAdmission.attendingPhysicianId, admitDiagnosis = createAdmission.admitDiagnosis, expectedLOS = createAdmission.expectedLOS, createdAt = system.now)
       log newAdmission
     }
     on assignBed: command Admission.AssignBed is {
-      send assignBed to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward assignBed to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on requestTransfer: command Admission.RequestTransfer is {
-      send requestTransfer to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward requestTransfer to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on transferPatient: command Admission.TransferPatient is {
-      send transferPatient to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward transferPatient to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on updateCondition: command Admission.UpdateCondition is {
-      send updateCondition to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward updateCondition to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on initiateDischarge: command Admission.InitiateDischarge is {
-      send initiateDischarge to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward initiateDischarge to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on completeDischarge: command Admission.CompleteDischarge is {
-      send completeDischarge to outlet AdmissionContext.AdmissionCommandStreamOut
+      forward completeDischarge to outlet AdmissionContext.AdmissionCommandStreamOut
     }
     on admissionResult: result Admission.AdmissionResult is {
       send admissionResult to outlet AdmissionContext.AdmissionResultStreamOut
@@ -226,7 +226,8 @@ context AdmissionContext as router is {
   }
   connector 'AdmissionCommand Stream Intake' is from outlet AdmissionContext.AdmissionCommandStreamOut to inlet AdmissionContext.Admission.AdmissionCommands
   connector 'AdmissionResult Stream Egress' is from outlet AdmissionContext.Admission.AdmissionReplies to inlet AdmissionContext.AdmissionResultStreamIn
-  adaptor FromBedManagementService from context BedManagementService as flow is { 
+  adaptor FromBedManagementService from context BedManagementService as merge is { 
+    inlet AdmissionAnswers is event Admission.BedAssigned
     inlet FromBedManagementServiceIn is type BedManagementService.BedManagementServiceEvent
     outlet FromBedManagementServiceToAdmissionContext is command Admission.AssignBed
     handler FromBedManagementServiceHandler is {
@@ -236,6 +237,9 @@ context AdmissionContext as router is {
       }
       on housekeepingComplete: event BedManagementService.HousekeepingComplete is {
         do "the room is clean; assigning the next patient to it is a separate act"
+      }
+      on bedAssigned: event Admission.BedAssigned is {
+        log bedAssigned
       }
       on other is {
         error "Unexpected message for adaptor FromBedManagementService"
@@ -270,6 +274,9 @@ context AdmissionContext as router is {
       on dischargeCompleted: event Admission.DischargeCompleted is {
         let item0: type BedManagementService.RequestHousekeeping = prompt("translate the dischargeCompleted event into a RequestHousekeeping, discharge being what creates the need to turn it over")
         send item0 to outlet AdmissionContext.ToBedManagementService.ToBedManagementServiceOut
+      }
+      on bedAssigned: event Admission.BedAssigned is {
+        log bedAssigned
       }
       on other is {
         error "Unexpected message for adaptor ToBedManagementService"
@@ -330,7 +337,8 @@ context AdmissionContext as router is {
       |The model's side of the BillingService conversation.
     }
   }
-  adaptor FromClinicalService from context ClinicalService as flow is { 
+  adaptor FromClinicalService from context ClinicalService as merge is { 
+    inlet AdmissionAnswers is event Admission.DischargeInitiated
     inlet FromClinicalServiceIn is type ClinicalService.ClinicalServiceEvent
     outlet FromClinicalServiceToAdmissionContext is command Admission.InitiateDischarge
     handler FromClinicalServiceHandler is {
@@ -343,6 +351,9 @@ context AdmissionContext as router is {
       on dischargeOrdersCreated: event ClinicalService.DischargeOrdersCreated is {
         let item0: type Admission.InitiateDischarge = prompt("translate the dischargeOrdersCreated event into a InitiateDischarge, discharge orders written are what starts the discharge")
         send item0 to outlet AdmissionContext.FromClinicalService.FromClinicalServiceToAdmissionContext
+      }
+      on dischargeInitiated: event Admission.DischargeInitiated is {
+        log dischargeInitiated
       }
       on other is {
         error "Unexpected message for adaptor FromClinicalService"
@@ -468,6 +479,12 @@ context AdmissionContext as router is {
         do "admission raising the question of who pays"
         send command Admission.RecordInsurance(admissionId = admissionCreated.admissionId, primaryInsurance = askAnswer.primaryInsurance, policyNumber = askAnswer.policyNumber, verified = askAnswer.verified) to outlet AdmissionContext.ToPatientRegistration.ToPatientRegistrationToAdmissionContext
         send command PatientRegistration.VerifyInsurance(patientId = admissionCreated.patientId, admissionType = admissionCreated.admissionType, expectedLOS = empty) to outlet AdmissionContext.ToPatientRegistration.ToPatientRegistrationOut
+      }
+      on demographicsRecorded: event Admission.DemographicsRecorded is {
+        log demographicsRecorded
+      }
+      on insuranceRecorded: event Admission.InsuranceRecorded is {
+        log insuranceRecorded
       }
       on other is {
         error "Unexpected message for adaptor ToPatientRegistration"
@@ -925,7 +942,7 @@ context AdmissionContext as router is {
       }
     }
     schema BedCensusData is relational
-      of beds as type BedAssignment
+      of beds as record BedAssignment
         index on field BedAssignment.bedId
         index on field BedAssignment.unitId
  with {
@@ -1390,7 +1407,11 @@ context AdmissionContext as router is {
       |Union of all admission entity events for streaming.
     }
   }
+  connector 'FromBedManagementService Admission Answers' is from outlet AdmissionContext.AdmissionEventSplit.AdmissionEventSplitToFromBedManagementService to inlet AdmissionContext.FromBedManagementService.AdmissionAnswers
+  connector 'FromClinicalService Admission Answers' is from outlet AdmissionContext.AdmissionEventSplit.AdmissionEventSplitToFromClinicalService to inlet AdmissionContext.FromClinicalService.AdmissionAnswers
   streamlet AdmissionEventSplit as split is {
+    outlet AdmissionEventSplitToFromBedManagementService is event Admission.BedAssigned
+    outlet AdmissionEventSplitToFromClinicalService is event Admission.DischargeInitiated
     outlet AdmissionEventSplitToToPatientRegistration is type AdmissionEvent
     outlet AdmissionEventSplitToToNotificationService is type AdmissionEvent
     outlet AdmissionEventSplitToToClinicalService is type AdmissionEvent
@@ -1411,6 +1432,8 @@ context AdmissionContext as router is {
         send admissionCreated to outlet AdmissionEventSplitToToBedManagementService
       }
       on bedAssigned: event Admission.BedAssigned is {
+        send bedAssigned to outlet AdmissionEventSplitToFromBedManagementService
+        send bedAssigned to outlet AdmissionEventSplitToToBedManagementService
         send bedAssigned to outlet AdmissionEventSplitToBedOccupancyProjector
         send bedAssigned to outlet AdmissionEventSplitToLengthOfStayProjector
         send bedAssigned to outlet AdmissionEventSplitToThroughputProjector
@@ -1436,6 +1459,7 @@ context AdmissionContext as router is {
         send conditionUpdated to outlet AdmissionEventSplitToToClinicalService
       }
       on dischargeInitiated: event Admission.DischargeInitiated is {
+        send dischargeInitiated to outlet AdmissionEventSplitToFromClinicalService
         send dischargeInitiated to outlet AdmissionEventSplitToBedOccupancyProjector
         send dischargeInitiated to outlet AdmissionEventSplitToLengthOfStayProjector
         send dischargeInitiated to outlet AdmissionEventSplitToThroughputProjector
@@ -1450,6 +1474,7 @@ context AdmissionContext as router is {
         send dischargeCompleted to outlet AdmissionEventSplitToToBedManagementService
       }
       on insuranceRecorded: event Admission.InsuranceRecorded is {
+        send insuranceRecorded to outlet AdmissionEventSplitToToPatientRegistration
         send insuranceRecorded to outlet AdmissionEventSplitToBedOccupancyProjector
         send insuranceRecorded to outlet AdmissionEventSplitToLengthOfStayProjector
         send insuranceRecorded to outlet AdmissionEventSplitToThroughputProjector
@@ -1457,6 +1482,7 @@ context AdmissionContext as router is {
         send insuranceRecorded to outlet AdmissionEventSplitToToBedManagementService
       }
       on demographicsRecorded: event Admission.DemographicsRecorded is {
+        send demographicsRecorded to outlet AdmissionEventSplitToToPatientRegistration
         send demographicsRecorded to outlet AdmissionEventSplitToBedOccupancyProjector
         send demographicsRecorded to outlet AdmissionEventSplitToLengthOfStayProjector
         send demographicsRecorded to outlet AdmissionEventSplitToThroughputProjector

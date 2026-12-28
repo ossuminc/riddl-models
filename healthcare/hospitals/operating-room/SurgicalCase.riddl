@@ -1,5 +1,5 @@
 // Operating Room Management - Surgical Case Entity
-entity SurgicalCase as router is {
+event-sourced entity SurgicalCase as router is {
   type SurgicalCaseCommand is one of {
     SurgicalCase.ConfirmCase or SurgicalCase.StartPreOp or SurgicalCase.BringToOR or SurgicalCase.StartSurgery or SurgicalCase.CompleteSurgery or SurgicalCase.MoveToRecovery or SurgicalCase.DischargeFromPACU or SurgicalCase.CancelCase
   } with {
@@ -24,7 +24,7 @@ entity SurgicalCase as router is {
   inlet SurgicalCaseCommands is type SurgicalCaseCommand
   outlet SurgicalCaseEvents2 is type SurgicalCaseEvent
   // Commands
-  command ConfirmCase is {
+  command ConfirmCase yields event CaseConfirmed is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -55,7 +55,7 @@ entity SurgicalCase as router is {
       |Confirms case with team and resource assignments.
     }
   }
-  command StartPreOp is {
+  command StartPreOp yields event PreOpStarted is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -86,7 +86,7 @@ entity SurgicalCase as router is {
       |Records patient arrival in pre-op holding.
     }
   }
-  command BringToOR is {
+  command BringToOR yields event PatientInOR is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -111,7 +111,7 @@ entity SurgicalCase as router is {
       |Records patient entry into the operating room.
     }
   }
-  command StartSurgery is {
+  command StartSurgery yields event SurgeryStarted is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -142,7 +142,7 @@ entity SurgicalCase as router is {
       |Records the start of the surgical procedure.
     }
   }
-  command CompleteSurgery is {
+  command CompleteSurgery yields event SurgeryCompleted is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -185,7 +185,7 @@ entity SurgicalCase as router is {
       |Records completion of the surgical procedure.
     }
   }
-  command MoveToRecovery is {
+  command MoveToRecovery yields event InRecovery is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -222,7 +222,7 @@ entity SurgicalCase as router is {
       |Records patient transfer from OR to PACU.
     }
   }
-  command DischargeFromPACU is {
+  command DischargeFromPACU yields event DischargedFromPACU is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -259,7 +259,7 @@ entity SurgicalCase as router is {
       |Records patient discharge from post-anesthesia care.
     }
   }
-  command CancelCase is {
+  command CancelCase yields event CaseCancelled is {
     caseId: CaseId with {
       briefly "Case ID"
       described as {
@@ -427,6 +427,9 @@ entity SurgicalCase as router is {
         |Pre-op bay.
       }
     }
+    caseTiming: CaseTiming with {
+      briefly "Case timing"
+    }
   } with {
     briefly "Pre-op started"
     described as {
@@ -538,6 +541,9 @@ entity SurgicalCase as router is {
       described as {
         |PACU bay.
       }
+    }
+    proceduresPerformed: String(1,500)+ with {
+      briefly "Procedures performed"
     }
   } with {
     briefly "In recovery"
@@ -721,6 +727,31 @@ entity SurgicalCase as router is {
     briefly "Scheduled state data"
     described as {
       |State for a scheduled surgical case awaiting day of surgery.
+    }
+  }
+  record CancelledStateData is {
+    caseId: CaseId with {
+      briefly "Case"
+      described as {
+        |Case ID.
+      }
+    }
+    cancellationReason: CancellationReason with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When CaseCancelled happened.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The surgicalcase while it is in CancelledState.
     }
   }
   record PreOpStateData is {
@@ -1037,8 +1068,7 @@ entity SurgicalCase as router is {
         when ScheduledStateData.surgicalTeam == empty or ScheduledStateData.preferenceCard == empty then
           error "pre-op cannot start before the case is confirmed with its team and preference card"
         else
-          morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.PreOpState with record SurgicalCase.PreOpStateData(caseId = startPreOp.caseId, preOpBayNumber = startPreOp.preOpBayNumber, patientId = ScheduledStateData.patientId, primarySurgeonId = ScheduledStateData.primarySurgeonId, procedureName = ScheduledStateData.procedureName, priority = ScheduledStateData.priority, anesthesiaType = ScheduledStateData.anesthesiaType, roomAssignment = ScheduledStateData.roomAssignment, surgicalTeam = ScheduledStateData.surgicalTeam, preferenceCard = ScheduledStateData.preferenceCard, caseTiming = startPreOp.caseTiming, status = ScheduledStateData.status)
-          tell event PreOpStarted(caseId = startPreOp.caseId, preOpArrivalTime = startPreOp.preOpArrivalTime, preOpBayNumber = startPreOp.preOpBayNumber, patientId = prompt("the patient id of this pre op started")) to entity ORContext.SurgicalCase
+          yield event PreOpStarted(caseId = startPreOp.caseId, preOpArrivalTime = startPreOp.preOpArrivalTime, preOpBayNumber = startPreOp.preOpBayNumber, patientId = ScheduledStateData.patientId, caseTiming = startPreOp.caseTiming)
         end
       }
       on caseConfirmed: event CaseConfirmed is {
@@ -1046,7 +1076,18 @@ entity SurgicalCase as router is {
         set field SurgicalCase.ScheduledState.preferenceCard to caseConfirmed.preferenceCard
       }
       on confirmCase: command ConfirmCase is {
-        tell event CaseConfirmed(caseId = confirmCase.caseId, anesthesiologistId = confirmCase.anesthesiologistId, surgicalTeam = confirmCase.surgicalTeam, preferenceCard = confirmCase.preferenceCard, confirmedAt = system.now) to entity ORContext.SurgicalCase
+        yield event CaseConfirmed(caseId = confirmCase.caseId, anesthesiologistId = confirmCase.anesthesiologistId, surgicalTeam = confirmCase.surgicalTeam, preferenceCard = confirmCase.preferenceCard, confirmedAt = system.now)
+      }
+      on preOpStarted: event PreOpStarted is {
+        when ScheduledStateData.surgicalTeam != empty and ScheduledStateData.preferenceCard != empty then
+          morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.PreOpState with record SurgicalCase.PreOpStateData(caseId = preOpStarted.caseId, preOpBayNumber = preOpStarted.preOpBayNumber, patientId = ScheduledStateData.patientId, primarySurgeonId = ScheduledStateData.primarySurgeonId, procedureName = ScheduledStateData.procedureName, priority = ScheduledStateData.priority, anesthesiaType = ScheduledStateData.anesthesiaType, roomAssignment = ScheduledStateData.roomAssignment, surgicalTeam = ScheduledStateData.surgicalTeam, preferenceCard = ScheduledStateData.preferenceCard, caseTiming = preOpStarted.caseTiming, status = CaseStatus.PreOp)
+        end
+      }
+      on cancelCase: command CancelCase is {
+        yield event CaseCancelled(caseId = cancelCase.caseId, cancellationReason = cancelCase.cancellationReason, cancellationDetails = cancelCase.cancellationDetails, cancelledBy = cancelCase.cancelledBy, cancelledAt = cancelCase.cancelledAt, rescheduleRequested = cancelCase.rescheduleRequested)
+      }
+      on caseCancelled: event CaseCancelled is {
+        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.CancelledState with record SurgicalCase.CancelledStateData(caseId = ScheduledStateData.caseId, cancellationReason = caseCancelled.cancellationReason, cancelledAt = caseCancelled.cancelledAt)
       }
     } with {
       briefly "While ScheduledState"
@@ -1060,11 +1101,25 @@ entity SurgicalCase as router is {
       |State for a scheduled surgical case.
     }
   }
+  state CancelledState of record SurgicalCase.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ScheduledState by CaseCancelled. Nothing is accepted here.
+    }
+  }
   state PreOpState of record SurgicalCase.PreOpStateData is {
     initial handler PreOpStateHandler is {
       on bringToOR: command BringToOR is {
-        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.InSurgeryState with record SurgicalCase.InSurgeryStateData(caseId = bringToOR.caseId, patientId = PreOpStateData.patientId, primarySurgeonId = PreOpStateData.primarySurgeonId, procedureName = PreOpStateData.procedureName, anesthesiaType = PreOpStateData.anesthesiaType, roomAssignment = PreOpStateData.roomAssignment, surgicalTeam = PreOpStateData.surgicalTeam, caseTiming = PreOpStateData.caseTiming, status = PreOpStateData.status)
-        tell event PatientInOR(caseId = bringToOR.caseId, inRoomTime = bringToOR.inRoomTime, roomId = prompt("the room id of this patient in o r")) to entity ORContext.SurgicalCase
+        yield event PatientInOR(caseId = bringToOR.caseId, inRoomTime = bringToOR.inRoomTime, roomId = PreOpStateData.roomAssignment.roomId)
+      }
+      on patientInOR: event PatientInOR is {
+        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.InSurgeryState with record SurgicalCase.InSurgeryStateData(caseId = patientInOR.caseId, patientId = PreOpStateData.patientId, primarySurgeonId = PreOpStateData.primarySurgeonId, procedureName = PreOpStateData.procedureName, anesthesiaType = PreOpStateData.anesthesiaType, roomAssignment = PreOpStateData.roomAssignment, surgicalTeam = PreOpStateData.surgicalTeam, caseTiming = PreOpStateData.caseTiming, status = CaseStatus.Surgery)
+      }
+      on cancelCase: command CancelCase is {
+        yield event CaseCancelled(caseId = cancelCase.caseId, cancellationReason = cancelCase.cancellationReason, cancellationDetails = cancelCase.cancellationDetails, cancelledBy = cancelCase.cancelledBy, cancelledAt = cancelCase.cancelledAt, rescheduleRequested = cancelCase.rescheduleRequested)
+      }
+      on caseCancelled: event CaseCancelled is {
+        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.CancelledState with record SurgicalCase.CancelledStateData(caseId = PreOpStateData.caseId, cancellationReason = caseCancelled.cancellationReason, cancelledAt = caseCancelled.cancelledAt)
       }
     } with {
       briefly "While PreOpState"
@@ -1081,8 +1136,16 @@ entity SurgicalCase as router is {
   state InSurgeryState of record SurgicalCase.InSurgeryStateData is {
     initial handler InSurgeryStateHandler is {
       on moveToRecovery: command MoveToRecovery is {
-        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.RecoveryState with record SurgicalCase.RecoveryStateData(caseId = moveToRecovery.caseId, pacuBayNumber = moveToRecovery.pacuBayNumber, patientId = InSurgeryStateData.patientId, primarySurgeonId = InSurgeryStateData.primarySurgeonId, proceduresPerformed = moveToRecovery.proceduresPerformed, caseTiming = InSurgeryStateData.caseTiming, complications = empty, estimatedBloodLoss = empty, status = InSurgeryStateData.status)
-        tell event InRecovery(caseId = moveToRecovery.caseId, pacuArrivalTime = moveToRecovery.pacuArrivalTime, pacuBayNumber = moveToRecovery.pacuBayNumber) to entity ORContext.SurgicalCase
+        yield event InRecovery(caseId = moveToRecovery.caseId, pacuArrivalTime = moveToRecovery.pacuArrivalTime, pacuBayNumber = moveToRecovery.pacuBayNumber, proceduresPerformed = moveToRecovery.proceduresPerformed)
+      }
+      on inRecovery: event InRecovery is {
+        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.RecoveryState with record SurgicalCase.RecoveryStateData(caseId = inRecovery.caseId, pacuBayNumber = inRecovery.pacuBayNumber, patientId = InSurgeryStateData.patientId, primarySurgeonId = InSurgeryStateData.primarySurgeonId, proceduresPerformed = inRecovery.proceduresPerformed, caseTiming = InSurgeryStateData.caseTiming, complications = empty, estimatedBloodLoss = empty, status = CaseStatus.Recovery)
+      }
+      on startSurgery: command StartSurgery is {
+        yield event SurgeryStarted(caseId = startSurgery.caseId, procedureStartTime = startSurgery.procedureStartTime, anesthesiaStartTime = startSurgery.anesthesiaStartTime)
+      }
+      on surgeryStarted: event SurgeryStarted is {
+        set field SurgicalCase.InSurgeryState.caseTiming to record CaseTiming(caseId = InSurgeryStateData.caseTiming.caseId, preOpArrivalTime = InSurgeryStateData.caseTiming.preOpArrivalTime, readyForORTime = InSurgeryStateData.caseTiming.readyForORTime, actualInRoomTime = InSurgeryStateData.caseTiming.actualInRoomTime, anesthesiaStartTime = surgeryStarted.anesthesiaStartTime, procedureStartTime = surgeryStarted.procedureStartTime, procedureEndTime = InSurgeryStateData.caseTiming.procedureEndTime, anesthesiaEndTime = InSurgeryStateData.caseTiming.anesthesiaEndTime, outOfRoomTime = InSurgeryStateData.caseTiming.outOfRoomTime, pacuArrivalTime = InSurgeryStateData.caseTiming.pacuArrivalTime, pacuDischargeTime = InSurgeryStateData.caseTiming.pacuDischargeTime)
       }
     } with {
       briefly "While InSurgeryState"
@@ -1099,8 +1162,18 @@ entity SurgicalCase as router is {
   state RecoveryState of record SurgicalCase.RecoveryStateData is {
     initial handler RecoveryStateHandler is {
       on dischargeFromPACU: command DischargeFromPACU is {
-        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.CompletedState with record SurgicalCase.CompletedStateData(caseId = dischargeFromPACU.caseId, disposition = dischargeFromPACU.disposition, aldeeteScore = dischargeFromPACU.aldeeteScore, patientId = RecoveryStateData.patientId, primarySurgeonId = RecoveryStateData.primarySurgeonId, proceduresPerformed = RecoveryStateData.proceduresPerformed, caseTiming = RecoveryStateData.caseTiming, complications = empty, estimatedBloodLoss = empty, status = RecoveryStateData.status, completedAt = dischargeFromPACU.pacuDischargeTime)
-        tell event DischargedFromPACU(caseId = dischargeFromPACU.caseId, pacuDischargeTime = dischargeFromPACU.pacuDischargeTime, disposition = dischargeFromPACU.disposition, aldeeteScore = dischargeFromPACU.aldeeteScore) to entity ORContext.SurgicalCase
+        yield event DischargedFromPACU(caseId = dischargeFromPACU.caseId, pacuDischargeTime = dischargeFromPACU.pacuDischargeTime, disposition = dischargeFromPACU.disposition, aldeeteScore = dischargeFromPACU.aldeeteScore)
+      }
+      on dischargedFromPACU: event DischargedFromPACU is {
+        morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.CompletedState with record SurgicalCase.CompletedStateData(caseId = dischargedFromPACU.caseId, disposition = dischargedFromPACU.disposition, aldeeteScore = dischargedFromPACU.aldeeteScore, patientId = RecoveryStateData.patientId, primarySurgeonId = RecoveryStateData.primarySurgeonId, proceduresPerformed = RecoveryStateData.proceduresPerformed, caseTiming = RecoveryStateData.caseTiming, complications = empty, estimatedBloodLoss = empty, status = CaseStatus.Completed, completedAt = dischargedFromPACU.pacuDischargeTime)
+      }
+      on completeSurgery: command CompleteSurgery is {
+        yield event SurgeryCompleted(caseId = completeSurgery.caseId, procedureEndTime = completeSurgery.procedureEndTime, proceduresPerformed = completeSurgery.proceduresPerformed, complications = completeSurgery.complications, estimatedBloodLoss = completeSurgery.estimatedBloodLoss)
+      }
+      on surgeryCompleted: event SurgeryCompleted is {
+        set field SurgicalCase.RecoveryState.proceduresPerformed to surgeryCompleted.proceduresPerformed
+        set field SurgicalCase.RecoveryState.complications to surgeryCompleted.complications
+        set field SurgicalCase.RecoveryState.estimatedBloodLoss to surgeryCompleted.estimatedBloodLoss
       }
     } with {
       briefly "While RecoveryState"
@@ -1122,45 +1195,12 @@ entity SurgicalCase as router is {
   }
   // Handler
   handler SurgicalCaseHandler is {
-    on init(patientId: type PatientId, primarySurgeonId: type SurgeonId, procedureId: type ProcedureId, procedureName: String(1,500), diagnosis: String(1,500), priority: type CasePriority, scheduledDate: Date, scheduledStartTime: Time, estimatedDuration: Duration, anesthesiaType: type AnesthesiaType, roomId: type RoomId) is {
-      morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.ScheduledState with record SurgicalCase.ScheduledStateData(caseId = self.id, patientId = patientId, primarySurgeonId = primarySurgeonId, procedureId = procedureId, procedureName = procedureName, diagnosis = diagnosis, priority = priority, scheduledDate = scheduledDate, scheduledStartTime = scheduledStartTime, estimatedDuration = estimatedDuration, anesthesiaType = anesthesiaType, roomAssignment = prompt("the room assignment of this scheduled state data"), surgicalTeam = empty, preferenceCard = empty, status = prompt("the status of this scheduled state data"), scheduledAt = prompt("the scheduled at of this scheduled state data"))
-      tell event CaseScheduled(caseId = self.id, patientId = patientId, primarySurgeonId = primarySurgeonId, procedureName = procedureName, scheduledDate = scheduledDate, scheduledStartTime = scheduledStartTime, roomId = roomId, priority = priority, scheduledAt = prompt("the scheduled at of this case scheduled")) to entity ORContext.SurgicalCase
-    }
-    on startSurgery: command StartSurgery is {
-      tell event SurgeryStarted(caseId = startSurgery.caseId, procedureStartTime = startSurgery.procedureStartTime, anesthesiaStartTime = startSurgery.anesthesiaStartTime) to entity ORContext.SurgicalCase
-    }
-    on completeSurgery: command CompleteSurgery is {
-      tell event SurgeryCompleted(caseId = completeSurgery.caseId, procedureEndTime = completeSurgery.procedureEndTime, proceduresPerformed = completeSurgery.proceduresPerformed, complications = completeSurgery.complications, estimatedBloodLoss = completeSurgery.estimatedBloodLoss) to entity ORContext.SurgicalCase
-    }
-    on cancelCase: command CancelCase is {
-      tell event CaseCancelled(caseId = cancelCase.caseId, cancellationReason = cancelCase.cancellationReason, cancellationDetails = cancelCase.cancellationDetails, cancelledBy = cancelCase.cancelledBy, cancelledAt = cancelCase.cancelledAt, rescheduleRequested = cancelCase.rescheduleRequested) to entity ORContext.SurgicalCase
+    on init(patientId: type PatientId, primarySurgeonId: type SurgeonId, procedureId: type ProcedureId, procedureName: String(1,500), diagnosis: String(1,500), priority: type CasePriority, scheduledDate: Date, scheduledStartTime: Time, estimatedDuration: Duration, anesthesiaType: type AnesthesiaType, roomId: type RoomId, scheduledAt: TimeStamp) is {
+      morph entity ORContext.SurgicalCase to state ORContext.SurgicalCase.ScheduledState with record SurgicalCase.ScheduledStateData(caseId = self.id, patientId = patientId, primarySurgeonId = primarySurgeonId, procedureId = procedureId, procedureName = procedureName, diagnosis = diagnosis, priority = priority, scheduledDate = scheduledDate, scheduledStartTime = scheduledStartTime, estimatedDuration = estimatedDuration, anesthesiaType = anesthesiaType, roomAssignment = prompt("the room assignment of this scheduled state data"), surgicalTeam = empty, preferenceCard = empty, status = CaseStatus.Scheduled, scheduledAt = scheduledAt)
+      send event CaseScheduled(caseId = self.id, patientId = patientId, primarySurgeonId = primarySurgeonId, procedureName = procedureName, scheduledDate = scheduledDate, scheduledStartTime = scheduledStartTime, roomId = roomId, priority = priority, scheduledAt = scheduledAt) to outlet ORContext.SurgicalCase.SurgicalCaseEvents2
     }
     on getSurgicalCase: query GetSurgicalCase is {
       reply result SurgicalCaseResult(caseId = getSurgicalCase.caseId, patientId = prompt("the patient id of this surgical case result"))
-    }
-    on caseCancelled: event CaseCancelled is {
-      do "apply CaseCancelled to the surgicalCase so it can be persisted and replayed"
-    }
-    on caseScheduled: event CaseScheduled is {
-      do "apply CaseScheduled to the surgicalCase so it can be persisted and replayed"
-    }
-    on dischargedFromPACU: event DischargedFromPACU is {
-      do "apply DischargedFromPACU to the surgicalCase so it can be persisted and replayed"
-    }
-    on inRecovery: event InRecovery is {
-      do "apply InRecovery to the surgicalCase so it can be persisted and replayed"
-    }
-    on patientInOR: event PatientInOR is {
-      do "apply PatientInOR to the surgicalCase so it can be persisted and replayed"
-    }
-    on preOpStarted: event PreOpStarted is {
-      do "apply PreOpStarted to the surgicalCase so it can be persisted and replayed"
-    }
-    on surgeryCompleted: event SurgeryCompleted is {
-      do "apply SurgeryCompleted to the surgicalCase so it can be persisted and replayed"
-    }
-    on surgeryStarted: event SurgeryStarted is {
-      do "apply SurgeryStarted to the surgicalCase so it can be persisted and replayed"
     }
   } with {
     briefly "Processes surgical case commands"

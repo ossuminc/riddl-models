@@ -1,5 +1,5 @@
 // Hospital Admission/Discharge - Admission Entity
-entity Admission as router is {
+event-sourced entity Admission as router is {
   type AdmissionCommand is one of {
     Admission.AssignBed or Admission.RequestTransfer or Admission.TransferPatient or Admission.UpdateCondition or Admission.InitiateDischarge or Admission.CompleteDischarge or Admission.RecordInsurance or Admission.RecordDemographics
   } with {
@@ -24,7 +24,7 @@ entity Admission as router is {
   inlet AdmissionCommands is type AdmissionCommand
   outlet AdmissionEvents2 is type AdmissionEvent
   // Commands
-  command AssignBed is {
+  command AssignBed yields event BedAssigned is {
     admissionId: AdmissionId with {
       briefly "Admission ID"
       described as {
@@ -85,7 +85,7 @@ entity Admission as router is {
       |Assigns patient to a specific bed.
     }
   }
-  command RequestTransfer is {
+  command RequestTransfer yields event TransferRequested is {
     admissionId: AdmissionId with {
       briefly "Admission ID"
       described as {
@@ -116,13 +116,19 @@ entity Admission as router is {
         |Requesting physician.
       }
     }
+    requestId: UUID with {
+      briefly "Request ID"
+      described as {
+        |The identifier the caller mints for the transfer request.
+      }
+    }
   } with {
     briefly "Request transfer"
     described as {
       |Requests patient transfer to another unit.
     }
   }
-  command TransferPatient is {
+  command TransferPatient yields event PatientTransferred is {
     admissionId: AdmissionId with {
       briefly "Admission ID"
       described as {
@@ -189,7 +195,7 @@ entity Admission as router is {
       |Executes patient transfer to new bed.
     }
   }
-  command UpdateCondition is {
+  command UpdateCondition yields event ConditionUpdated is {
     admissionId: AdmissionId with {
       briefly "Admission ID"
       described as {
@@ -214,7 +220,7 @@ entity Admission as router is {
       |Updates patient condition assessment.
     }
   }
-  command InitiateDischarge is {
+  command InitiateDischarge yields event DischargeInitiated is {
     admissionId: AdmissionId with {
       briefly "Admission ID"
       described as {
@@ -263,7 +269,7 @@ entity Admission as router is {
       |Begins the discharge process.
     }
   }
-  command CompleteDischarge is {
+  command CompleteDischarge yields event DischargeCompleted is {
     admissionId: AdmissionId with {
       briefly "Admission ID"
       described as {
@@ -306,7 +312,7 @@ entity Admission as router is {
       |Finalizes discharge and releases bed.
     }
   }
-  command RecordInsurance is {
+  command RecordInsurance yields event InsuranceRecorded is {
     admissionId: AdmissionId with {
       briefly "admission addressed"
       described as {
@@ -337,7 +343,7 @@ entity Admission as router is {
       |Carries an answer obtained from an external service into the admission.
     }
   }
-  command RecordDemographics is {
+  command RecordDemographics yields event DemographicsRecorded is {
     admissionId: AdmissionId with {
       briefly "admission addressed"
       described as {
@@ -437,6 +443,15 @@ entity Admission as router is {
         |Bed assignment.
       }
     }
+    admittedAt: TimeStamp with {
+      briefly "Admitted at"
+    }
+    currentBed: BedAssignment with {
+      briefly "Current bed"
+    }
+    condition: PatientCondition with {
+      briefly "Condition"
+    }
   } with {
     briefly "Bed assigned"
     described as {
@@ -492,6 +507,15 @@ entity Admission as router is {
       described as {
         |Transfer time.
       }
+    }
+    transferStartedAt: TimeStamp with {
+      briefly "Transfer started at"
+    }
+    targetBed: BedAssignment with {
+      briefly "Target bed"
+    }
+    transferRequest: TransferRequest with {
+      briefly "Transfer request"
     }
   } with {
     briefly "Patient transferred"
@@ -591,6 +615,12 @@ entity Admission as router is {
       described as {
         |Completion time.
       }
+    }
+    dischargedAt: TimeStamp with {
+      briefly "Discharged at"
+    }
+    dischargeOrder: DischargeOrder with {
+      briefly "Discharge order"
     }
   } with {
     briefly "Discharge completed"
@@ -734,6 +764,18 @@ entity Admission as router is {
         |Creation time.
       }
     }
+    insurance: InsuranceRecorded? with {
+      briefly "insurance"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    demographics: DemographicsRecorded? with {
+      briefly "demographics"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Pending state data"
     described as {
@@ -817,6 +859,24 @@ entity Admission as router is {
       briefly "Admitted"
       described as {
         |Admission time.
+      }
+    }
+    pendingDischarge: DischargeOrder? with {
+      briefly "pendingDischarge"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    insurance: InsuranceRecorded? with {
+      briefly "insurance"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    demographics: DemographicsRecorded? with {
+      briefly "demographics"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -996,8 +1056,22 @@ entity Admission as router is {
   state PendingState of record Admission.PendingStateData is {
     initial handler PendingStateHandler is {
       on assignBed: command AssignBed is {
-        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.AdmittedState with record Admission.AdmittedStateData(admissionId = assignBed.admissionId, patientId = PendingStateData.patientId, admissionType = PendingStateData.admissionType, admittingPhysicianId = PendingStateData.admittingPhysicianId, attendingPhysicianId = PendingStateData.attendingPhysicianId, admitDiagnosis = PendingStateData.admitDiagnosis, currentBed = assignBed.currentBed, condition = assignBed.condition, transferHistory = empty, pendingTransfer = empty, expectedLOS = empty, status = PendingStateData.status, admittedAt = system.now)
-        tell event BedAssigned(admissionId = assignBed.admissionId, bedAssignment = prompt("the bed assignment of this bed assigned")) to entity AdmissionContext.Admission
+        yield event BedAssigned(admissionId = assignBed.admissionId, bedAssignment = record BedAssignment(bedId = assignBed.bedId, unitId = assignBed.unitId, unitName = assignBed.unitName, roomNumber = assignBed.roomNumber, bedNumber = assignBed.bedNumber, accommodationType = assignBed.accommodationType, assignedAt = system.now), currentBed = assignBed.currentBed, condition = assignBed.condition, admittedAt = system.now)
+      }
+      on bedAssigned: event BedAssigned is {
+        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.AdmittedState with record Admission.AdmittedStateData(admissionId = bedAssigned.admissionId, patientId = PendingStateData.patientId, admissionType = PendingStateData.admissionType, admittingPhysicianId = PendingStateData.admittingPhysicianId, attendingPhysicianId = PendingStateData.attendingPhysicianId, admitDiagnosis = PendingStateData.admitDiagnosis, currentBed = bedAssigned.currentBed, condition = bedAssigned.condition, transferHistory = empty, pendingTransfer = empty, expectedLOS = empty, status = AdmissionStatus.Admitted, admittedAt = bedAssigned.admittedAt, pendingDischarge = empty, insurance = empty, demographics = empty)
+      }
+      on recordInsurance: command RecordInsurance is {
+        yield event InsuranceRecorded(admissionId = recordInsurance.admissionId, primaryInsurance = recordInsurance.primaryInsurance, policyNumber = recordInsurance.policyNumber, verified = recordInsurance.verified, recordedAt = system.now)
+      }
+      on insuranceRecorded: event InsuranceRecorded is {
+        set field Admission.PendingState.insurance to insuranceRecorded
+      }
+      on recordDemographics: command RecordDemographics is {
+        yield event DemographicsRecorded(admissionId = recordDemographics.admissionId, mrn = recordDemographics.mrn, firstName = recordDemographics.firstName, lastName = recordDemographics.lastName, dateOfBirth = recordDemographics.dateOfBirth, recordedAt = system.now)
+      }
+      on demographicsRecorded: event DemographicsRecorded is {
+        set field Admission.PendingState.demographics to demographicsRecorded
       }
     } with {
       briefly "While PendingState"
@@ -1014,12 +1088,46 @@ entity Admission as router is {
   state AdmittedState of record Admission.AdmittedStateData is {
     initial handler AdmittedStateHandler is {
       on transferPatient: command Admission.TransferPatient is {
-        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.TransferringState with record Admission.TransferringStateData(admissionId = transferPatient.admissionId, patientId = AdmittedStateData.patientId, currentBed = AdmittedStateData.currentBed, targetBed = transferPatient.targetBed, transferRequest = transferPatient.transferRequest, transferHistory = empty, status = AdmittedStateData.status, transferStartedAt = system.now, admissionType = AdmittedStateData.admissionType, admitDiagnosis = AdmittedStateData.admitDiagnosis)
-        tell event PatientTransferred(admissionId = transferPatient.admissionId, previousBed = prompt("the previous bed of this patient transferred"), newBed = prompt("the new bed of this patient transferred"), reason = prompt("the reason of this patient transferred"), transferredAt = system.now) to entity AdmissionContext.Admission
+        yield event PatientTransferred(admissionId = transferPatient.admissionId, previousBed = AdmittedStateData.currentBed, newBed = transferPatient.targetBed, reason = transferPatient.transferRequest.reason, transferredAt = system.now, targetBed = transferPatient.targetBed, transferRequest = transferPatient.transferRequest, transferStartedAt = system.now)
       }
       on completeDischarge: command CompleteDischarge is {
-        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.DischargedState with record Admission.DischargedStateData(admissionId = completeDischarge.admissionId, patientId = AdmittedStateData.patientId, admissionType = AdmittedStateData.admissionType, admitDiagnosis = AdmittedStateData.admitDiagnosis, dischargeOrder = completeDischarge.dischargeOrder, lengthOfStay = completeDischarge.lengthOfStay, transferHistory = empty, status = AdmittedStateData.status, dischargedAt = system.now)
-        tell event DischargeCompleted(admissionId = completeDischarge.admissionId, patientId = prompt("the patient id of this discharge completed"), disposition = prompt("the disposition of this discharge completed"), lengthOfStay = prompt("the length of stay of this discharge completed"), bedReleased = prompt("the bed released of this discharge completed"), completedAt = system.now) to entity AdmissionContext.Admission
+        yield event DischargeCompleted(admissionId = completeDischarge.admissionId, patientId = AdmittedStateData.patientId, disposition = completeDischarge.dischargeOrder.disposition, lengthOfStay = completeDischarge.lengthOfStay, bedReleased = AdmittedStateData.currentBed.bedId, completedAt = system.now, dischargeOrder = completeDischarge.dischargeOrder, dischargedAt = system.now)
+      }
+      on patientTransferred: event PatientTransferred is {
+        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.TransferringState with record Admission.TransferringStateData(admissionId = patientTransferred.admissionId, patientId = AdmittedStateData.patientId, currentBed = AdmittedStateData.currentBed, targetBed = patientTransferred.targetBed, transferRequest = patientTransferred.transferRequest, transferHistory = empty, status = AdmittedStateData.status, transferStartedAt = patientTransferred.transferStartedAt, admissionType = AdmittedStateData.admissionType, admitDiagnosis = AdmittedStateData.admitDiagnosis)
+      }
+      on dischargeCompleted: event DischargeCompleted is {
+        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.DischargedState with record Admission.DischargedStateData(admissionId = dischargeCompleted.admissionId, patientId = AdmittedStateData.patientId, admissionType = AdmittedStateData.admissionType, admitDiagnosis = AdmittedStateData.admitDiagnosis, dischargeOrder = dischargeCompleted.dischargeOrder, lengthOfStay = dischargeCompleted.lengthOfStay, transferHistory = empty, status = AdmissionStatus.Discharged, dischargedAt = dischargeCompleted.dischargedAt)
+      }
+      on updateCondition: command UpdateCondition is {
+        yield event ConditionUpdated(admissionId = updateCondition.admissionId, notes = updateCondition.notes, previousCondition = AdmittedStateData.condition, newCondition = updateCondition.condition, updatedAt = system.now)
+      }
+      on conditionUpdated: event ConditionUpdated is {
+        set field Admission.AdmittedState.condition to conditionUpdated.newCondition
+      }
+      on requestTransfer: command RequestTransfer is {
+        yield event TransferRequested(admissionId = requestTransfer.admissionId, transferRequest = record TransferRequest(requestId = requestTransfer.requestId, fromUnitId = AdmittedStateData.currentBed.unitId, toUnitId = requestTransfer.toUnitId, reason = requestTransfer.reason, priority = requestTransfer.priority, requestedBy = requestTransfer.requestedBy, requestedAt = system.now))
+      }
+      on transferRequested: event TransferRequested is {
+        set field Admission.AdmittedState.pendingTransfer to transferRequested.transferRequest
+      }
+      on initiateDischarge: command InitiateDischarge is {
+        yield event DischargeInitiated(admissionId = initiateDischarge.admissionId, dischargeOrder = record DischargeOrder(orderedBy = initiateDischarge.orderedBy, disposition = initiateDischarge.disposition, dischargeDiagnoses = initiateDischarge.dischargeDiagnoses, dischargeInstructions = initiateDischarge.dischargeInstructions, followUpRequired = initiateDischarge.followUpRequired, followUpDays = initiateDischarge.followUpDays, medicationsReconciled = false, orderedAt = system.now))
+      }
+      on dischargeInitiated: event DischargeInitiated is {
+        set field Admission.AdmittedState.pendingDischarge to dischargeInitiated.dischargeOrder
+      }
+      on recordInsurance: command RecordInsurance is {
+        yield event InsuranceRecorded(admissionId = recordInsurance.admissionId, primaryInsurance = recordInsurance.primaryInsurance, policyNumber = recordInsurance.policyNumber, verified = recordInsurance.verified, recordedAt = system.now)
+      }
+      on insuranceRecorded: event InsuranceRecorded is {
+        set field Admission.AdmittedState.insurance to insuranceRecorded
+      }
+      on recordDemographics: command RecordDemographics is {
+        yield event DemographicsRecorded(admissionId = recordDemographics.admissionId, mrn = recordDemographics.mrn, firstName = recordDemographics.firstName, lastName = recordDemographics.lastName, dateOfBirth = recordDemographics.dateOfBirth, recordedAt = system.now)
+      }
+      on demographicsRecorded: event DemographicsRecorded is {
+        set field Admission.AdmittedState.demographics to demographicsRecorded
       }
     } with {
       briefly "While AdmittedState"
@@ -1036,8 +1144,16 @@ entity Admission as router is {
   state TransferringState of record Admission.TransferringStateData is {
     initial handler TransferringStateHandler is {
       on completeDischarge: command CompleteDischarge is {
-        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.DischargedState with record Admission.DischargedStateData(admissionId = completeDischarge.admissionId, patientId = TransferringStateData.patientId, admissionType = TransferringStateData.admissionType, admitDiagnosis = TransferringStateData.admitDiagnosis, dischargeOrder = completeDischarge.dischargeOrder, lengthOfStay = completeDischarge.lengthOfStay, transferHistory = empty, status = TransferringStateData.status, dischargedAt = system.now)
-        tell event DischargeCompleted(admissionId = completeDischarge.admissionId, patientId = prompt("the patient id of this discharge completed"), disposition = prompt("the disposition of this discharge completed"), lengthOfStay = prompt("the length of stay of this discharge completed"), bedReleased = prompt("the bed released of this discharge completed"), completedAt = system.now) to entity AdmissionContext.Admission
+        yield event DischargeCompleted(admissionId = completeDischarge.admissionId, patientId = TransferringStateData.patientId, disposition = completeDischarge.dischargeOrder.disposition, lengthOfStay = completeDischarge.lengthOfStay, bedReleased = TransferringStateData.currentBed.bedId, completedAt = system.now, dischargeOrder = completeDischarge.dischargeOrder, dischargedAt = system.now)
+      }
+      on dischargeCompleted: event DischargeCompleted is {
+        morph entity AdmissionContext.Admission to state AdmissionContext.Admission.DischargedState with record Admission.DischargedStateData(admissionId = dischargeCompleted.admissionId, patientId = TransferringStateData.patientId, admissionType = TransferringStateData.admissionType, admitDiagnosis = TransferringStateData.admitDiagnosis, dischargeOrder = dischargeCompleted.dischargeOrder, lengthOfStay = dischargeCompleted.lengthOfStay, transferHistory = empty, status = AdmissionStatus.Discharged, dischargedAt = dischargeCompleted.dischargedAt)
+      }
+      on requestTransfer: command RequestTransfer is {
+        yield event TransferRequested(admissionId = requestTransfer.admissionId, transferRequest = TransferringStateData.transferRequest)
+      }
+      on transferRequested: event TransferRequested is {
+        set field Admission.TransferringState.transferRequest to transferRequested.transferRequest
       }
     } with {
       briefly "While TransferringState"
@@ -1059,54 +1175,12 @@ entity Admission as router is {
   }
   // Handler
   handler AdmissionHandler is {
-    on init(patientId: type PatientId, admissionType: type AdmissionType, admittingPhysicianId: type PhysicianId, attendingPhysicianId: type PhysicianId, admitDiagnosis: String(1,500), expectedLOS: Natural?) is {
-      morph entity AdmissionContext.Admission to state AdmissionContext.Admission.PendingState with record Admission.PendingStateData(admissionId = self.id, patientId = patientId, admissionType = admissionType, admittingPhysicianId = admittingPhysicianId, attendingPhysicianId = attendingPhysicianId, admitDiagnosis = admitDiagnosis, expectedLOS = expectedLOS, status = prompt("the status of this pending state data"), createdAt = prompt("the created at of this pending state data"))
-      tell event AdmissionCreated(admissionId = self.id, patientId = patientId, admissionType = admissionType, admittingPhysicianId = admittingPhysicianId, attendingPhysicianId = attendingPhysicianId, admitDiagnosis = admitDiagnosis, createdAt = prompt("the created at of this admission created")) to entity AdmissionContext.Admission
-    }
-    on requestTransfer: command RequestTransfer is {
-      tell event TransferRequested(admissionId = requestTransfer.admissionId, transferRequest = prompt("the transfer request of this transfer requested")) to entity AdmissionContext.Admission
-    }
-    on updateCondition: command UpdateCondition is {
-      tell event ConditionUpdated(admissionId = updateCondition.admissionId, notes = updateCondition.notes, previousCondition = prompt("the previous condition of this condition updated"), newCondition = prompt("the new condition of this condition updated"), updatedAt = system.now) to entity AdmissionContext.Admission
-    }
-    on initiateDischarge: command InitiateDischarge is {
-      tell event DischargeInitiated(admissionId = initiateDischarge.admissionId, dischargeOrder = prompt("the discharge order of this discharge initiated")) to entity AdmissionContext.Admission
-    }
-    on recordInsurance: command RecordInsurance is {
-      tell event InsuranceRecorded(admissionId = recordInsurance.admissionId, primaryInsurance = recordInsurance.primaryInsurance, policyNumber = recordInsurance.policyNumber, verified = recordInsurance.verified, recordedAt = system.now) to entity AdmissionContext.Admission
-    }
-    on recordDemographics: command RecordDemographics is {
-      tell event DemographicsRecorded(admissionId = recordDemographics.admissionId, mrn = recordDemographics.mrn, firstName = recordDemographics.firstName, lastName = recordDemographics.lastName, dateOfBirth = recordDemographics.dateOfBirth, recordedAt = system.now) to entity AdmissionContext.Admission
+    on init(patientId: type PatientId, admissionType: type AdmissionType, admittingPhysicianId: type PhysicianId, attendingPhysicianId: type PhysicianId, admitDiagnosis: String(1,500), expectedLOS: Natural?, createdAt: TimeStamp) is {
+      morph entity AdmissionContext.Admission to state AdmissionContext.Admission.PendingState with record Admission.PendingStateData(admissionId = self.id, patientId = patientId, admissionType = admissionType, admittingPhysicianId = admittingPhysicianId, attendingPhysicianId = attendingPhysicianId, admitDiagnosis = admitDiagnosis, expectedLOS = expectedLOS, status = AdmissionStatus.Pending, createdAt = createdAt, insurance = empty, demographics = empty)
+      send event AdmissionCreated(admissionId = self.id, patientId = patientId, admissionType = admissionType, admittingPhysicianId = admittingPhysicianId, attendingPhysicianId = attendingPhysicianId, admitDiagnosis = admitDiagnosis, createdAt = createdAt) to outlet AdmissionContext.Admission.AdmissionEvents2
     }
     on getAdmission: query GetAdmission is {
       reply result AdmissionResult(admissionId = getAdmission.admissionId, patientId = prompt("the patient id of this admission result"), admissionType = prompt("the admission type of this admission result"))
-    }
-    on admissionCreated: event AdmissionCreated is {
-      do "apply AdmissionCreated to the admission so it can be persisted and replayed"
-    }
-    on bedAssigned: event BedAssigned is {
-      do "apply BedAssigned to the admission so it can be persisted and replayed"
-    }
-    on conditionUpdated: event ConditionUpdated is {
-      do "apply ConditionUpdated to the admission so it can be persisted and replayed"
-    }
-    on dischargeCompleted: event DischargeCompleted is {
-      do "apply DischargeCompleted to the admission so it can be persisted and replayed"
-    }
-    on dischargeInitiated: event DischargeInitiated is {
-      do "apply DischargeInitiated to the admission so it can be persisted and replayed"
-    }
-    on patientTransferred: event PatientTransferred is {
-      do "apply PatientTransferred to the admission so it can be persisted and replayed"
-    }
-    on transferRequested: event TransferRequested is {
-      do "apply TransferRequested to the admission so it can be persisted and replayed"
-    }
-    on insuranceRecorded: event InsuranceRecorded is {
-      do "apply InsuranceRecorded to the admission so it can be persisted and replayed"
-    }
-    on demographicsRecorded: event DemographicsRecorded is {
-      do "apply DemographicsRecorded to the admission so it can be persisted and replayed"
     }
   } with {
     briefly "Processes admission commands"

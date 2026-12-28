@@ -208,29 +208,29 @@ context DispensingContext as router is {
       forward getFill to outlet DispensingContext.FillQueriesOut
     }
     on initiateFill: command DispensingContext.InitiateFill is {
-      let newFill = create entity DispensingContext.Fill(prescriptionId = initiateFill.prescriptionId, patientId = initiateFill.patientId, requestedDrug = initiateFill.requestedDrug, requestedQuantity = initiateFill.requestedQuantity, requestedDaysSupply = initiateFill.requestedDaysSupply, initiatedBy = initiateFill.initiatedBy)
+      let newFill = create entity DispensingContext.Fill(prescriptionId = initiateFill.prescriptionId, patientId = initiateFill.patientId, requestedDrug = initiateFill.requestedDrug, requestedQuantity = initiateFill.requestedQuantity, requestedDaysSupply = initiateFill.requestedDaysSupply, initiatedBy = initiateFill.initiatedBy, initiatedAt = system.now)
       log newFill
     }
     on selectDrug: command Fill.SelectDrug is {
-      send selectDrug to outlet DispensingContext.FillCommandStreamOut
+      forward selectDrug to outlet DispensingContext.FillCommandStreamOut
     }
     on fillPrescription: command Fill.FillPrescription is {
-      send fillPrescription to outlet DispensingContext.FillCommandStreamOut
+      forward fillPrescription to outlet DispensingContext.FillCommandStreamOut
     }
     on verifyFill: command Fill.VerifyFill is {
-      send verifyFill to outlet DispensingContext.FillCommandStreamOut
+      forward verifyFill to outlet DispensingContext.FillCommandStreamOut
     }
     on printLabel: command Fill.PrintLabel is {
-      send printLabel to outlet DispensingContext.FillCommandStreamOut
+      forward printLabel to outlet DispensingContext.FillCommandStreamOut
     }
     on counselPatient: command Fill.CounselPatient is {
-      send counselPatient to outlet DispensingContext.FillCommandStreamOut
+      forward counselPatient to outlet DispensingContext.FillCommandStreamOut
     }
     on completePickup: command Fill.CompletePickup is {
-      send completePickup to outlet DispensingContext.FillCommandStreamOut
+      forward completePickup to outlet DispensingContext.FillCommandStreamOut
     }
     on returnToStock: command Fill.ReturnToStock is {
-      send returnToStock to outlet DispensingContext.FillCommandStreamOut
+      forward returnToStock to outlet DispensingContext.FillCommandStreamOut
     }
     on fillResult: result Fill.FillResult is {
       send fillResult to outlet DispensingContext.FillResultStreamOut
@@ -248,7 +248,8 @@ context DispensingContext as router is {
   }
   connector 'FillCommand Stream Intake' is from outlet DispensingContext.FillCommandStreamOut to inlet DispensingContext.Fill.FillCommands
   connector 'FillResult Stream Egress' is from outlet DispensingContext.FillRepository.FillRepositoryResponses to inlet DispensingContext.FillResultStreamIn
-  adaptor FromDrugDatabase from context DrugDatabase as flow is { 
+  adaptor FromDrugDatabase from context DrugDatabase as merge is { 
+    inlet FillAnswers is event Fill.PatientCounseled
     inlet FromDrugDatabaseIn is type DrugDatabase.DrugDatabaseEvent
     outlet FromDrugDatabaseToDispensingContext is command Fill.CounselPatient
     handler FromDrugDatabaseHandler is {
@@ -258,6 +259,9 @@ context DispensingContext as router is {
       on drugInteractionDetected: event DrugDatabase.DrugInteractionDetected is {
         let item0: type Fill.CounselPatient = prompt("translate the drugInteractionDetected event into a CounselPatient, an interaction found is something the patient must be counselled about")
         send item0 to outlet DispensingContext.FromDrugDatabase.FromDrugDatabaseToDispensingContext
+      }
+      on patientCounseled: event Fill.PatientCounseled is {
+        log patientCounseled
       }
       on other is {
         error "Unexpected message for adaptor FromDrugDatabase"
@@ -274,7 +278,8 @@ context DispensingContext as router is {
       |The model's side of the DrugDatabase conversation.
     }
   }
-  adaptor FromInventoryService from context InventoryService as flow is { 
+  adaptor FromInventoryService from context InventoryService as merge is { 
+    inlet FillAnswers is event Fill.ReturnedToStock
     inlet FromInventoryServiceIn is type InventoryService.InventoryServiceEvent
     outlet FromInventoryServiceToDispensingContext is command Fill.ReturnToStock
     handler FromInventoryServiceHandler is {
@@ -294,6 +299,9 @@ context DispensingContext as router is {
         let item0: type Fill.ReturnToStock = prompt("translate the stockReturned event into a ReturnToStock, stock going back is what a return to stock records")
         send item0 to outlet DispensingContext.FromInventoryService.FromInventoryServiceToDispensingContext
       }
+      on returned: event Fill.ReturnedToStock is {
+        log returned
+      }
       on other is {
         error "Unexpected message for adaptor FromInventoryService"
       }
@@ -309,7 +317,8 @@ context DispensingContext as router is {
       |The model's side of the InventoryService conversation.
     }
   }
-  adaptor FromPOSBilling from context POSBilling as flow is { 
+  adaptor FromPOSBilling from context POSBilling as merge is { 
+    inlet FillAnswers is event Fill.PickupCompleted
     inlet FromPOSBillingIn is type POSBilling.POSBillingEvent
     outlet FromPOSBillingToDispensingContext is command Fill.CompletePickup
     handler FromPOSBillingHandler is {
@@ -322,6 +331,9 @@ context DispensingContext as router is {
       }
       on paymentFailed: event POSBilling.PaymentFailed is {
         do "an unpaid copay holds the pickup; the pharmacist decides what happens next"
+      }
+      on pickupCompleted: event Fill.PickupCompleted is {
+        log pickupCompleted
       }
       on other is {
         error "Unexpected message for adaptor FromPOSBilling"
@@ -1177,7 +1189,13 @@ context DispensingContext as router is {
       |persistence.
     }
   }
-  streamlet FillEventSplit as flow is {
+  connector 'FromDrugDatabase Fill Answers' is from outlet DispensingContext.FillEventSplit.FillEventSplitToFromDrugDatabase to inlet DispensingContext.FromDrugDatabase.FillAnswers
+  connector 'FromInventoryService Fill Answers' is from outlet DispensingContext.FillEventSplit.FillEventSplitToFromInventoryService to inlet DispensingContext.FromInventoryService.FillAnswers
+  connector 'FromPOSBilling Fill Answers' is from outlet DispensingContext.FillEventSplit.FillEventSplitToFromPOSBilling to inlet DispensingContext.FromPOSBilling.FillAnswers
+  streamlet FillEventSplit as split is {
+    outlet FillEventSplitToFromDrugDatabase is event Fill.PatientCounseled
+    outlet FillEventSplitToFromInventoryService is event Fill.ReturnedToStock
+    outlet FillEventSplitToFromPOSBilling is event Fill.PickupCompleted
     inlet FillEventSplitIn is type FillEvent
     outlet FillEventSplitToDispensingMetrics is type FillEvent
     handler FillEventSplitHandler is {
@@ -1197,12 +1215,15 @@ context DispensingContext as router is {
         send labelPrinted to outlet FillEventSplitToDispensingMetrics
       }
       on patientCounseled: event Fill.PatientCounseled is {
+        send patientCounseled to outlet FillEventSplitToFromDrugDatabase
         send patientCounseled to outlet FillEventSplitToDispensingMetrics
       }
       on pickupCompleted: event Fill.PickupCompleted is {
+        send pickupCompleted to outlet FillEventSplitToFromPOSBilling
         send pickupCompleted to outlet FillEventSplitToDispensingMetrics
       }
       on returnedToStockEvent: event Fill.ReturnedToStock is {
+        send returnedToStockEvent to outlet FillEventSplitToFromInventoryService
         send returnedToStockEvent to outlet FillEventSplitToDispensingMetrics
       }
       on other is {

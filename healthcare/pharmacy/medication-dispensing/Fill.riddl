@@ -1,5 +1,5 @@
 // Fill Entity - Core entity managing the medication dispensing workflow
-entity Fill as router is {
+event-sourced entity Fill as router is {
   type FillCommand is one of {
     Fill.SelectDrug or Fill.FillPrescription or Fill.VerifyFill or Fill.PrintLabel or Fill.CounselPatient or Fill.CompletePickup or Fill.ReturnToStock
   } with {
@@ -58,7 +58,7 @@ entity Fill as router is {
     }
   }
   // === Commands ===
-  command SelectDrug is {
+  command SelectDrug yields event DrugSelected is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -137,7 +137,7 @@ entity Fill as router is {
       |Select a drug product from inventory.
     }
   }
-  command FillPrescription is {
+  command FillPrescription yields event PrescriptionFilled is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -162,7 +162,7 @@ entity Fill as router is {
       |Complete the physical fill process.
     }
   }
-  command VerifyFill is {
+  command VerifyFill yields event FillVerified is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -193,7 +193,7 @@ entity Fill as router is {
       |Pharmacist verification of fill accuracy.
     }
   }
-  command PrintLabel is {
+  command PrintLabel yields event LabelPrinted is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -248,7 +248,7 @@ entity Fill as router is {
       |Generate and print prescription label.
     }
   }
-  command CounselPatient is {
+  command CounselPatient yields event PatientCounseled is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -285,7 +285,7 @@ entity Fill as router is {
       |Record patient counseling session.
     }
   }
-  command CompletePickup is {
+  command CompletePickup yields event PickupCompleted is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -346,7 +346,7 @@ entity Fill as router is {
       |Complete medication pickup transaction.
     }
   }
-  command ReturnToStock is {
+  command ReturnToStock yields event ReturnedToStock is {
     fillId: FillId with {
       briefly "Fill"
       described as {
@@ -434,6 +434,9 @@ entity Fill as router is {
         |Drug selection details.
       }
     }
+    drugSelection: DrugSelection with {
+      briefly "Drug selection"
+    }
   } with {
     briefly "Drug selected"
     described as {
@@ -496,6 +499,9 @@ entity Fill as router is {
         |Verification notes.
       }
     }
+    fillRecord: FillRecord with {
+      briefly "Fill record"
+    }
   } with {
     briefly "Fill verified"
     described as {
@@ -514,6 +520,9 @@ entity Fill as router is {
       described as {
         |Label information.
       }
+    }
+    readySince: TimeStamp with {
+      briefly "Ready since"
     }
   } with {
     briefly "Label printed"
@@ -552,6 +561,9 @@ entity Fill as router is {
       described as {
         |Pickup record.
       }
+    }
+    pickupRecord: PickupRecord with {
+      briefly "Pickup record"
     }
   } with {
     briefly "Pickup completed"
@@ -677,6 +689,12 @@ entity Fill as router is {
         |Initiation time.
       }
     }
+    fill: PrescriptionFilled? with {
+      briefly "fill"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Filling state data"
     described as {
@@ -763,6 +781,25 @@ entity Fill as router is {
       |Data for fill ready for pickup.
     }
   }
+  record ReturnedStateData is {
+    fillId: FillId with {
+      briefly "Fill"
+      described as {
+        |Fill ID.
+      }
+    }
+    returnRecord: ReturnRecord with {
+      briefly "returnRecord"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "ReturnedState data"
+    described as {
+      |The fill while it is in ReturnedState.
+    }
+  }
   record DispensedStateData is {
     fillId: FillId with {
       briefly "Fill"
@@ -820,8 +857,10 @@ entity Fill as router is {
         reply fillResult
       }
       on selectDrug: command SelectDrug is {
-        morph entity DispensingContext.Fill to state DispensingContext.Fill.FillingState with record Fill.FillingStateData(fillId = selectDrug.fillId, prescriptionId = PendingStateData.prescriptionId, patientId = PendingStateData.patientId, drugSelection = selectDrug.drugSelection, requestedQuantity = PendingStateData.requestedQuantity, requestedDaysSupply = PendingStateData.requestedDaysSupply, initiatedAt = PendingStateData.initiatedAt)
-        tell event DrugSelected(fillId = selectDrug.fillId, selection = prompt("the selection of this drug selected")) to entity DispensingContext.Fill
+        yield event DrugSelected(fillId = selectDrug.fillId, selection = selectDrug.drugSelection, drugSelection = selectDrug.drugSelection)
+      }
+      on drugSelected: event DrugSelected is {
+        morph entity DispensingContext.Fill to state DispensingContext.Fill.FillingState with record Fill.FillingStateData(fillId = drugSelected.fillId, prescriptionId = PendingStateData.prescriptionId, patientId = PendingStateData.patientId, drugSelection = drugSelected.drugSelection, requestedQuantity = PendingStateData.requestedQuantity, requestedDaysSupply = PendingStateData.requestedDaysSupply, initiatedAt = PendingStateData.initiatedAt, fill = empty)
       }
     } with {
       briefly "PendingState init handler"
@@ -838,8 +877,16 @@ entity Fill as router is {
   state FillingState of record Fill.FillingStateData is {
     initial handler FillingStateHandler is {
       on verifyFill: command VerifyFill is {
-        morph entity DispensingContext.Fill to state DispensingContext.Fill.VerifiedState with record Fill.VerifiedStateData(fillId = verifyFill.fillId, prescriptionId = FillingStateData.prescriptionId, patientId = FillingStateData.patientId, fillRecord = verifyFill.fillRecord)
-        tell event FillVerified(fillId = verifyFill.fillId, verifiedBy = verifyFill.verifiedBy, verificationNotes = verifyFill.verificationNotes, verifiedAt = system.now) to entity DispensingContext.Fill
+        yield event FillVerified(fillId = verifyFill.fillId, verifiedBy = verifyFill.verifiedBy, verificationNotes = verifyFill.verificationNotes, verifiedAt = system.now, fillRecord = verifyFill.fillRecord)
+      }
+      on fillVerified: event FillVerified is {
+        morph entity DispensingContext.Fill to state DispensingContext.Fill.VerifiedState with record Fill.VerifiedStateData(fillId = fillVerified.fillId, prescriptionId = FillingStateData.prescriptionId, patientId = FillingStateData.patientId, fillRecord = fillVerified.fillRecord)
+      }
+      on fillPrescription: command FillPrescription is {
+        yield event PrescriptionFilled(fillId = fillPrescription.fillId, quantityDispensed = fillPrescription.quantityDispensed, filledBy = fillPrescription.filledBy, filledAt = system.now)
+      }
+      on prescriptionFilled: event PrescriptionFilled is {
+        set field Fill.FillingState.fill to prescriptionFilled
       }
     } with {
       briefly "While FillingState"
@@ -856,8 +903,10 @@ entity Fill as router is {
   state VerifiedState of record Fill.VerifiedStateData is {
     initial handler VerifiedStateHandler is {
       on printLabel: command PrintLabel is {
-        morph entity DispensingContext.Fill to state DispensingContext.Fill.ReadyState with record Fill.ReadyStateData(fillId = printLabel.fillId, prescriptionId = VerifiedStateData.prescriptionId, patientId = VerifiedStateData.patientId, fillRecord = VerifiedStateData.fillRecord, labelInfo = printLabel.labelInfo, counselingRecord = empty, readySince = system.now)
-        tell event LabelPrinted(fillId = printLabel.fillId, labelInfo = prompt("the label info of this label printed")) to entity DispensingContext.Fill
+        yield event LabelPrinted(fillId = printLabel.fillId, labelInfo = printLabel.labelInfo, readySince = system.now)
+      }
+      on labelPrinted: event LabelPrinted is {
+        morph entity DispensingContext.Fill to state DispensingContext.Fill.ReadyState with record Fill.ReadyStateData(fillId = labelPrinted.fillId, prescriptionId = VerifiedStateData.prescriptionId, patientId = VerifiedStateData.patientId, fillRecord = VerifiedStateData.fillRecord, labelInfo = labelPrinted.labelInfo, counselingRecord = empty, readySince = labelPrinted.readySince)
       }
     } with {
       briefly "While VerifiedState"
@@ -874,8 +923,22 @@ entity Fill as router is {
   state ReadyState of record Fill.ReadyStateData is {
     initial handler ReadyStateHandler is {
       on completePickup: command CompletePickup is {
-        morph entity DispensingContext.Fill to state DispensingContext.Fill.DispensedState with record Fill.DispensedStateData(fillId = completePickup.fillId, prescriptionId = ReadyStateData.prescriptionId, patientId = ReadyStateData.patientId, fillRecord = ReadyStateData.fillRecord, labelInfo = ReadyStateData.labelInfo, counselingRecord = empty, pickupRecord = completePickup.pickupRecord)
-        tell event PickupCompleted(fillId = completePickup.fillId, pickup = prompt("the pickup of this pickup completed")) to entity DispensingContext.Fill
+        yield event PickupCompleted(fillId = completePickup.fillId, pickup = completePickup.pickupRecord, pickupRecord = completePickup.pickupRecord)
+      }
+      on pickupCompleted: event PickupCompleted is {
+        morph entity DispensingContext.Fill to state DispensingContext.Fill.DispensedState with record Fill.DispensedStateData(fillId = pickupCompleted.fillId, prescriptionId = ReadyStateData.prescriptionId, patientId = ReadyStateData.patientId, fillRecord = ReadyStateData.fillRecord, labelInfo = ReadyStateData.labelInfo, counselingRecord = empty, pickupRecord = pickupCompleted.pickupRecord)
+      }
+      on counselPatient: command CounselPatient is {
+        yield event PatientCounseled(fillId = counselPatient.fillId, counseling = record CounselingRecord(fillId = counselPatient.fillId, patientId = ReadyStateData.patientId, pharmacistId = counselPatient.pharmacistId, counselingDate = system.now, patientUnderstood = counselPatient.patientUnderstood, counselingDeclined = counselPatient.counselingDeclined, declineReason = counselPatient.declineReason))
+      }
+      on patientCounseled: event PatientCounseled is {
+        set field Fill.ReadyState.counselingRecord to patientCounseled.counseling
+      }
+      on returnToStock: command ReturnToStock is {
+        yield event ReturnedToStock(fillId = returnToStock.fillId, returnRecord = record ReturnRecord(fillId = returnToStock.fillId, returnedAt = system.now, returnedBy = returnToStock.returnedBy, returnReason = returnToStock.returnReason, returnedToStock = true, quantityReturned = ReadyStateData.fillRecord.quantityDispensed, lotNumber = ReadyStateData.fillRecord.drugSelection.lotNumber))
+      }
+      on returnedToStockEvt: event ReturnedToStock is {
+        morph entity DispensingContext.Fill to state DispensingContext.Fill.ReturnedState with record Fill.ReturnedStateData(fillId = ReadyStateData.fillId, returnRecord = returnedToStockEvt.returnRecord)
       }
     } with {
       briefly "While ReadyState"
@@ -889,6 +952,12 @@ entity Fill as router is {
       |The ReadyState state of the Fill.
     }
   }
+  state ReturnedState of record Fill.ReturnedStateData with {
+    briefly "ReturnedState state"
+    described as {
+      |Entered from ReadyState by ReturnedToStock. Nothing is accepted here.
+    }
+  }
   state DispensedState of record Fill.DispensedStateData with {
     briefly "DispensedState state"
     described as {
@@ -897,42 +966,9 @@ entity Fill as router is {
   }
   // === Handler ===
   handler FillHandler is {
-    on init(prescriptionId: type PrescriptionId, patientId: type PatientId, requestedDrug: String, requestedQuantity: Integer, requestedDaysSupply: Integer, initiatedBy: type TechnicianId) is {
-      morph entity DispensingContext.Fill to state DispensingContext.Fill.PendingState with record Fill.PendingStateData(fillId = self.id, prescriptionId = prescriptionId, patientId = patientId, requestedDrug = requestedDrug, requestedQuantity = requestedQuantity, requestedDaysSupply = requestedDaysSupply, initiatedBy = initiatedBy, initiatedAt = prompt("the initiated at of this pending state data"))
-      tell event FillInitiated(fillId = self.id, prescriptionId = prescriptionId, patientId = patientId, requestedDrug = requestedDrug, requestedQuantity = requestedQuantity, initiatedBy = initiatedBy, initiatedAt = prompt("the initiated at of this fill initiated")) to entity DispensingContext.Fill
-    }
-    on fillPrescription: command FillPrescription is {
-      tell event PrescriptionFilled(fillId = fillPrescription.fillId, quantityDispensed = fillPrescription.quantityDispensed, filledBy = fillPrescription.filledBy, filledAt = system.now) to entity DispensingContext.Fill
-    }
-    on counselPatient: command CounselPatient is {
-      tell event PatientCounseled(fillId = counselPatient.fillId, counseling = prompt("the counseling of this patient counseled")) to entity DispensingContext.Fill
-    }
-    on returnToStock: command ReturnToStock is {
-      tell event ReturnedToStock(fillId = returnToStock.fillId, returnRecord = prompt("the return record of this returned to stock")) to entity DispensingContext.Fill
-    }
-    on drugSelected: event DrugSelected is {
-      do "apply DrugSelected to the fill so it can be persisted and replayed"
-    }
-    on fillInitiated: event FillInitiated is {
-      do "apply FillInitiated to the fill so it can be persisted and replayed"
-    }
-    on fillVerified: event FillVerified is {
-      do "apply FillVerified to the fill so it can be persisted and replayed"
-    }
-    on labelPrinted: event LabelPrinted is {
-      do "apply LabelPrinted to the fill so it can be persisted and replayed"
-    }
-    on patientCounseled: event PatientCounseled is {
-      do "apply PatientCounseled to the fill so it can be persisted and replayed"
-    }
-    on pickupCompleted: event PickupCompleted is {
-      do "apply PickupCompleted to the fill so it can be persisted and replayed"
-    }
-    on prescriptionFilled: event PrescriptionFilled is {
-      do "apply PrescriptionFilled to the fill so it can be persisted and replayed"
-    }
-    on returnedToStockEvt: event ReturnedToStock is {
-      do "apply ReturnedToStock to the fill so it can be persisted and replayed"
+    on init(prescriptionId: type PrescriptionId, patientId: type PatientId, requestedDrug: String, requestedQuantity: Integer, requestedDaysSupply: Integer, initiatedBy: type TechnicianId, initiatedAt: TimeStamp) is {
+      morph entity DispensingContext.Fill to state DispensingContext.Fill.PendingState with record Fill.PendingStateData(fillId = self.id, prescriptionId = prescriptionId, patientId = patientId, requestedDrug = requestedDrug, requestedQuantity = requestedQuantity, requestedDaysSupply = requestedDaysSupply, initiatedBy = initiatedBy, initiatedAt = initiatedAt)
+      send event FillInitiated(fillId = self.id, prescriptionId = prescriptionId, patientId = patientId, requestedDrug = requestedDrug, requestedQuantity = requestedQuantity, initiatedBy = initiatedBy, initiatedAt = initiatedAt) to outlet DispensingContext.Fill.FillEvents2
     }
   } with {
     briefly "Fill handler"

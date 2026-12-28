@@ -115,38 +115,38 @@ context CarePlanContext as router is {
       forward getCarePlan to outlet CarePlanContext.CarePlanQueriesOut
     }
     on createCarePlan: command CarePlanContext.CreateCarePlan is {
-      let newCarePlan = create entity CarePlanContext.CarePlan(patientId = createCarePlan.patientId, conditions = createCarePlan.conditions, createdBy = createCarePlan.createdBy)
+      let newCarePlan = create entity CarePlanContext.CarePlan(patientId = createCarePlan.patientId, conditions = createCarePlan.conditions, createdBy = createCarePlan.createdBy, createdAt = system.now)
       log newCarePlan
     }
     on addCareTeamMember: command CarePlan.AddCareTeamMember is {
-      send addCareTeamMember to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward addCareTeamMember to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on removeCareTeamMember: command CarePlan.RemoveCareTeamMember is {
-      send removeCareTeamMember to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward removeCareTeamMember to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on addGoal: command CarePlan.AddGoal is {
-      send addGoal to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward addGoal to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on updateGoalStatus: command CarePlan.UpdateGoalStatus is {
-      send updateGoalStatus to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward updateGoalStatus to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on addTask: command CarePlan.AddTask is {
-      send addTask to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward addTask to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on completeTask: command CarePlan.CompleteTask is {
-      send completeTask to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward completeTask to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on createReferral: command CarePlan.CreateReferral is {
-      send createReferral to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward createReferral to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on updateReferralStatus: command CarePlan.UpdateReferralStatus is {
-      send updateReferralStatus to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward updateReferralStatus to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on activateCarePlan: command CarePlan.ActivateCarePlan is {
-      send activateCarePlan to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward activateCarePlan to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on completeCarePlan: command CarePlan.CompleteCarePlan is {
-      send completeCarePlan to outlet CarePlanContext.CarePlanCommandStreamOut
+      forward completeCarePlan to outlet CarePlanContext.CarePlanCommandStreamOut
     }
     on carePlanResult: result CarePlan.CarePlanResult is {
       send carePlanResult to outlet CarePlanContext.CarePlanResultStreamOut
@@ -258,6 +258,9 @@ context CarePlanContext as router is {
         do "a new care plan needing the conditions it is meant to address"
         send command CarePlan.AddGoal(carePlanId = carePlanCreated.carePlanId, goal = prompt("a goal for the first of askAnswer.conditions the plan does not yet address")) to outlet CarePlanContext.ToPatientService.ToPatientServiceToCarePlanContext
       }
+      on goalAdded: event CarePlan.GoalAdded is {
+        log goalAdded
+      }
       on other is {
         error "Unexpected message for adaptor ToPatientService"
       }
@@ -284,6 +287,9 @@ context CarePlanContext as router is {
         do "a referral needing a specialist who takes this patient"
         send command CarePlan.AddCareTeamMember(carePlanId = referralCreated.carePlanId, member = prompt("the first of askAnswer.providers, as the referred specialist")) to outlet CarePlanContext.ToProviderDirectoryService.ToProviderDirectoryServiceToCarePlanContext
       }
+      on careTeamMemberAdded: event CarePlan.CareTeamMemberAdded is {
+        log careTeamMemberAdded
+      }
       on other is {
         error "Unexpected message for adaptor ToProviderDirectoryService"
       }
@@ -299,7 +305,8 @@ context CarePlanContext as router is {
       |The model's side of the ProviderDirectoryService conversation.
     }
   }
-  adaptor FromReferralManagementService from context ReferralManagementService as flow is { 
+  adaptor FromReferralManagementService from context ReferralManagementService as merge is { 
+    inlet CarePlanAnswers is event CarePlan.ReferralStatusUpdated
     inlet FromReferralManagementServiceIn is type ReferralManagementService.ReferralManagementServiceEvent
     outlet FromReferralManagementServiceToCarePlanContext is command CarePlan.UpdateReferralStatus
     handler FromReferralManagementServiceHandler is {
@@ -309,6 +316,9 @@ context CarePlanContext as router is {
       }
       on referralSent: event ReferralManagementService.ReferralSent is {
         do "the referral is out; the care plan recorded making it"
+      }
+      on referralStatusUpdated: event CarePlan.ReferralStatusUpdated is {
+        log referralStatusUpdated
       }
       on other is {
         error "Unexpected message for adaptor FromReferralManagementService"
@@ -1014,7 +1024,9 @@ context CarePlanContext as router is {
       |Union of all care plan entity events for streaming.
     }
   }
+  connector 'FromReferralManagementService CarePlan Answers' is from outlet CarePlanContext.CarePlanEventSplit.CarePlanEventSplitToFromReferralManagementService to inlet CarePlanContext.FromReferralManagementService.CarePlanAnswers
   streamlet CarePlanEventSplit as split is {
+    outlet CarePlanEventSplitToFromReferralManagementService is event CarePlan.ReferralStatusUpdated
     outlet CarePlanEventSplitToToReferralManagementService is type CarePlanEvent
     outlet CarePlanEventSplitToToProviderDirectoryService is type CarePlanEvent
     outlet CarePlanEventSplitToToPatientService is type CarePlanEvent
@@ -1028,6 +1040,7 @@ context CarePlanContext as router is {
         send carePlanCreated to outlet CarePlanEventSplitToToPatientService
       }
       on careTeamMemberAdded: event CarePlan.CareTeamMemberAdded is {
+        send careTeamMemberAdded to outlet CarePlanEventSplitToToProviderDirectoryService
         send careTeamMemberAdded to outlet CarePlanEventSplitToCareCoordinationAnalytics
         send careTeamMemberAdded to outlet CarePlanEventSplitToToNotificationService
       }
@@ -1035,6 +1048,7 @@ context CarePlanContext as router is {
         send careTeamMemberRemoved to outlet CarePlanEventSplitToCareCoordinationAnalytics
       }
       on goalAdded: event CarePlan.GoalAdded is {
+        send goalAdded to outlet CarePlanEventSplitToToPatientService
         send goalAdded to outlet CarePlanEventSplitToCareCoordinationAnalytics
       }
       on goalStatusUpdated: event CarePlan.GoalStatusUpdated is {
@@ -1054,6 +1068,7 @@ context CarePlanContext as router is {
         send referralCreated to outlet CarePlanEventSplitToToProviderDirectoryService
       }
       on referralStatusUpdated: event CarePlan.ReferralStatusUpdated is {
+        send referralStatusUpdated to outlet CarePlanEventSplitToFromReferralManagementService
         send referralStatusUpdated to outlet CarePlanEventSplitToCareCoordinationAnalytics
         send referralStatusUpdated to outlet CarePlanEventSplitToToNotificationService
       }

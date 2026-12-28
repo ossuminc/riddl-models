@@ -1,5 +1,5 @@
 // Patient Registration - Patient Entity
-entity Patient as router is {
+event-sourced entity Patient as router is {
   type PatientCommand is one of {
     Patient.UpdateDemographics or Patient.UpdateAddress or Patient.UpdateContact or Patient.AddEmergencyContact or Patient.AddInsurance or Patient.UpdateInsurance or Patient.RecordConsent or Patient.DeactivatePatient or Patient.ReactivatePatient or Patient.MergePatients
   } with {
@@ -24,7 +24,7 @@ entity Patient as router is {
   inlet PatientCommands is type PatientCommand
   outlet PatientEvents2 is type PatientEvent
   // Commands
-  command UpdateDemographics is {
+  command UpdateDemographics yields event DemographicsUpdated is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -43,7 +43,7 @@ entity Patient as router is {
       |Updates patient demographics.
     }
   }
-  command UpdateAddress is {
+  command UpdateAddress yields event AddressUpdated is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -62,7 +62,7 @@ entity Patient as router is {
       |Updates patient address.
     }
   }
-  command UpdateContact is {
+  command UpdateContact yields event ContactUpdated is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -81,7 +81,7 @@ entity Patient as router is {
       |Updates contact information.
     }
   }
-  command AddEmergencyContact is {
+  command AddEmergencyContact yields event EmergencyContactAdded is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -100,7 +100,7 @@ entity Patient as router is {
       |Adds emergency contact.
     }
   }
-  command AddInsurance is {
+  command AddInsurance yields event InsuranceAdded is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -119,7 +119,7 @@ entity Patient as router is {
       |Adds insurance coverage.
     }
   }
-  command UpdateInsurance is {
+  command UpdateInsurance yields event InsuranceUpdated is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -144,7 +144,7 @@ entity Patient as router is {
       |Updates insurance coverage.
     }
   }
-  command RecordConsent is {
+  command RecordConsent yields event ConsentRecorded is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -163,7 +163,7 @@ entity Patient as router is {
       |Records patient consent.
     }
   }
-  command DeactivatePatient is {
+  command DeactivatePatient yields event PatientDeactivated is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -188,7 +188,7 @@ entity Patient as router is {
       |Deactivates patient record.
     }
   }
-  command ReactivatePatient is {
+  command ReactivatePatient yields event PatientReactivated is {
     patientId: PatientId with {
       briefly "Patient ID"
       described as {
@@ -201,7 +201,7 @@ entity Patient as router is {
       |Reactivates patient record.
     }
   }
-  command MergePatients is {
+  command MergePatients yields event PatientsMerged is {
     survivingPatientId: PatientId with {
       briefly "Surviving"
       described as {
@@ -452,6 +452,9 @@ entity Patient as router is {
         |Deactivation time.
       }
     }
+    deactivationReason: String(1,200) with {
+      briefly "Deactivation reason"
+    }
   } with {
     briefly "Patient deactivated"
     described as {
@@ -576,6 +579,31 @@ entity Patient as router is {
       |State for active patient.
     }
   }
+  record MergedStateData is {
+    patientId: PatientId with {
+      briefly "Patient"
+      described as {
+        |Patient ID.
+      }
+    }
+    mergedIntoPatientId: PatientId with {
+      briefly "mergedIntoPatientId"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    mergedAt: TimeStamp with {
+      briefly "mergedAt"
+      described as {
+        |When PatientsMerged happened.
+      }
+    }
+  } with {
+    briefly "MergedState data"
+    described as {
+      |The patient while it is in MergedState.
+    }
+  }
   record InactiveStateData is {
     patientId: PatientId with {
       briefly "Patient"
@@ -680,8 +708,60 @@ entity Patient as router is {
   state ActiveState of record Patient.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on deactivatePatient: command DeactivatePatient is {
-        morph entity PatientContext.Patient to state PatientContext.Patient.InactiveState with record Patient.InactiveStateData(patientId = deactivatePatient.patientId, mrn = ActiveStateData.mrn, demographics = ActiveStateData.demographics, deactivationReason = deactivatePatient.deactivationReason, deactivatedAt = system.now, addresses = ActiveStateData.addresses, contact = ActiveStateData.contact, status = ActiveStateData.status, registeredAt = ActiveStateData.registeredAt)
-        tell event PatientDeactivated(patientId = deactivatePatient.patientId, reason = deactivatePatient.reason, deactivatedAt = system.now) to entity PatientContext.Patient
+        yield event PatientDeactivated(patientId = deactivatePatient.patientId, reason = deactivatePatient.reason, deactivatedAt = system.now, deactivationReason = deactivatePatient.deactivationReason)
+      }
+      on patientDeactivated: event PatientDeactivated is {
+        morph entity PatientContext.Patient to state PatientContext.Patient.InactiveState with record Patient.InactiveStateData(patientId = patientDeactivated.patientId, mrn = ActiveStateData.mrn, demographics = ActiveStateData.demographics, deactivationReason = patientDeactivated.deactivationReason, deactivatedAt = patientDeactivated.deactivatedAt, addresses = ActiveStateData.addresses, contact = ActiveStateData.contact, status = PatientStatus.Inactive, registeredAt = ActiveStateData.registeredAt)
+      }
+      on updateAddress: command UpdateAddress is {
+        yield event AddressUpdated(patientId = updateAddress.patientId, address = updateAddress.address, updatedAt = system.now)
+      }
+      on addressUpdated: event AddressUpdated is {
+        remove from field Patient.ActiveState.addresses where addressType == addressUpdated.address.addressType
+        append addressUpdated.address to field Patient.ActiveState.addresses
+      }
+      on recordConsent: command RecordConsent is {
+        yield event ConsentRecorded(patientId = recordConsent.patientId, consent = recordConsent.consent)
+      }
+      on consentRecorded: event ConsentRecorded is {
+        append consentRecorded.consent to field Patient.ActiveState.consents
+      }
+      on updateContact: command UpdateContact is {
+        yield event ContactUpdated(patientId = updateContact.patientId, contact = updateContact.contact, updatedAt = system.now)
+      }
+      on contactUpdated: event ContactUpdated is {
+        set field Patient.ActiveState.contact to contactUpdated.contact
+      }
+      on updateDemographics: command UpdateDemographics is {
+        yield event DemographicsUpdated(patientId = updateDemographics.patientId, demographics = updateDemographics.demographics, updatedAt = system.now)
+      }
+      on demographicsUpdated: event DemographicsUpdated is {
+        set field Patient.ActiveState.demographics to demographicsUpdated.demographics
+      }
+      on addEmergencyContact: command AddEmergencyContact is {
+        yield event EmergencyContactAdded(patientId = addEmergencyContact.patientId, emergencyContact = addEmergencyContact.emergencyContact, addedAt = system.now)
+      }
+      on emergencyContactAdded: event EmergencyContactAdded is {
+        append emergencyContactAdded.emergencyContact to field Patient.ActiveState.emergencyContacts
+      }
+      on addInsurance: command AddInsurance is {
+        yield event InsuranceAdded(patientId = addInsurance.patientId, insurance = addInsurance.insurance, addedAt = system.now)
+      }
+      on insuranceAdded: event InsuranceAdded is {
+        append insuranceAdded.insurance to field Patient.ActiveState.insurances
+      }
+      on updateInsurance: command UpdateInsurance is {
+        yield event InsuranceUpdated(patientId = updateInsurance.patientId, insuranceId = updateInsurance.insuranceId, insurance = updateInsurance.insurance, updatedAt = system.now)
+      }
+      on insuranceUpdated: event InsuranceUpdated is {
+        remove from field Patient.ActiveState.insurances where insuranceId == insuranceUpdated.insuranceId
+        append insuranceUpdated.insurance to field Patient.ActiveState.insurances
+      }
+      on mergePatients: command MergePatients is {
+        yield event PatientsMerged(survivingPatientId = mergePatients.survivingPatientId, mergedPatientId = mergePatients.mergedPatientId, mergedBy = mergePatients.mergedBy, mergedAt = system.now)
+      }
+      on patientsMerged: event PatientsMerged is {
+        morph entity PatientContext.Patient to state PatientContext.Patient.MergedState with record Patient.MergedStateData(patientId = ActiveStateData.patientId, mergedIntoPatientId = patientsMerged.survivingPatientId, mergedAt = patientsMerged.mergedAt)
       }
     } with {
       briefly "While ActiveState"
@@ -695,11 +775,19 @@ entity Patient as router is {
       |State for an active patient record.
     }
   }
+  state MergedState of record Patient.MergedStateData with {
+    briefly "MergedState state"
+    described as {
+      |Entered from ActiveState by PatientsMerged. Nothing is accepted here.
+    }
+  }
   state InactiveState of record Patient.InactiveStateData is {
     initial handler InactiveStateHandler is {
       on reactivatePatient: command ReactivatePatient is {
-        morph entity PatientContext.Patient to state PatientContext.Patient.ActiveState with record Patient.ActiveStateData(patientId = reactivatePatient.patientId, mrn = InactiveStateData.mrn, demographics = InactiveStateData.demographics, addresses = InactiveStateData.addresses, contact = InactiveStateData.contact, emergencyContacts = empty, insurances = empty, consents = empty, status = InactiveStateData.status, registeredAt = InactiveStateData.registeredAt)
-        tell event PatientReactivated(patientId = reactivatePatient.patientId, reactivatedAt = system.now) to entity PatientContext.Patient
+        yield event PatientReactivated(patientId = reactivatePatient.patientId, reactivatedAt = system.now)
+      }
+      on patientReactivated: event PatientReactivated is {
+        morph entity PatientContext.Patient to state PatientContext.Patient.ActiveState with record Patient.ActiveStateData(patientId = patientReactivated.patientId, mrn = InactiveStateData.mrn, demographics = InactiveStateData.demographics, addresses = InactiveStateData.addresses, contact = InactiveStateData.contact, emergencyContacts = empty, insurances = empty, consents = empty, status = PatientStatus.Active, registeredAt = InactiveStateData.registeredAt)
       }
     } with {
       briefly "While InactiveState"
@@ -715,69 +803,12 @@ entity Patient as router is {
   }
   // Handler
   handler PatientHandler is {
-    on init(demographics: type Demographics, contact: type ContactInfo) is {
-      morph entity PatientContext.Patient to state PatientContext.Patient.ActiveState with record Patient.ActiveStateData(patientId = self.id, demographics = demographics, contact = contact, mrn = prompt("the mrn of this active state data"), addresses = prompt("the addresses of this active state data"), emergencyContacts = empty, insurances = empty, consents = empty, status = prompt("the status of this active state data"), registeredAt = prompt("the registered at of this active state data"))
-      tell event PatientRegistered(patientId = self.id, demographics = demographics, mrn = prompt("the mrn of this patient registered"), registeredAt = prompt("the registered at of this patient registered")) to entity PatientContext.Patient
-    }
-    on updateDemographics: command UpdateDemographics is {
-      tell event DemographicsUpdated(patientId = updateDemographics.patientId, demographics = updateDemographics.demographics, updatedAt = system.now) to entity PatientContext.Patient
-    }
-    on updateAddress: command UpdateAddress is {
-      tell event AddressUpdated(patientId = updateAddress.patientId, address = updateAddress.address, updatedAt = system.now) to entity PatientContext.Patient
-    }
-    on updateContact: command UpdateContact is {
-      tell event ContactUpdated(patientId = updateContact.patientId, contact = updateContact.contact, updatedAt = system.now) to entity PatientContext.Patient
-    }
-    on addEmergencyContact: command AddEmergencyContact is {
-      tell event EmergencyContactAdded(patientId = addEmergencyContact.patientId, emergencyContact = addEmergencyContact.emergencyContact, addedAt = system.now) to entity PatientContext.Patient
-    }
-    on addInsurance: command AddInsurance is {
-      tell event InsuranceAdded(patientId = addInsurance.patientId, insurance = addInsurance.insurance, addedAt = system.now) to entity PatientContext.Patient
-    }
-    on updateInsurance: command UpdateInsurance is {
-      tell event InsuranceUpdated(patientId = updateInsurance.patientId, insuranceId = updateInsurance.insuranceId, insurance = updateInsurance.insurance, updatedAt = system.now) to entity PatientContext.Patient
-    }
-    on recordConsent: command RecordConsent is {
-      tell event ConsentRecorded(patientId = recordConsent.patientId, consent = recordConsent.consent) to entity PatientContext.Patient
-    }
-    on mergePatients: command MergePatients is {
-      tell event PatientsMerged(survivingPatientId = mergePatients.survivingPatientId, mergedPatientId = mergePatients.mergedPatientId, mergedBy = mergePatients.mergedBy, mergedAt = system.now) to entity PatientContext.Patient by survivingPatientId
+    on init(demographics: type Demographics, contact: type ContactInfo, registeredAt: TimeStamp) is {
+      morph entity PatientContext.Patient to state PatientContext.Patient.ActiveState with record Patient.ActiveStateData(patientId = self.id, demographics = demographics, contact = contact, mrn = prompt("the mrn of this active state data"), addresses = prompt("the addresses of this active state data"), emergencyContacts = empty, insurances = empty, consents = empty, status = PatientStatus.Active, registeredAt = registeredAt)
+      send event PatientRegistered(patientId = self.id, demographics = demographics, mrn = prompt("the mrn of this patient registered"), registeredAt = registeredAt) to outlet PatientContext.Patient.PatientEvents2
     }
     on getPatient: query GetPatient is {
       reply result PatientResult(patientId = getPatient.patientId, mrn = prompt("the mrn of this patient result"), demographics = prompt("the demographics of this patient result"))
-    }
-    on addressUpdated: event AddressUpdated is {
-      do "apply AddressUpdated to the patient so it can be persisted and replayed"
-    }
-    on consentRecorded: event ConsentRecorded is {
-      do "apply ConsentRecorded to the patient so it can be persisted and replayed"
-    }
-    on contactUpdated: event ContactUpdated is {
-      do "apply ContactUpdated to the patient so it can be persisted and replayed"
-    }
-    on demographicsUpdated: event DemographicsUpdated is {
-      do "apply DemographicsUpdated to the patient so it can be persisted and replayed"
-    }
-    on emergencyContactAdded: event EmergencyContactAdded is {
-      do "apply EmergencyContactAdded to the patient so it can be persisted and replayed"
-    }
-    on insuranceAdded: event InsuranceAdded is {
-      do "apply InsuranceAdded to the patient so it can be persisted and replayed"
-    }
-    on insuranceUpdated: event InsuranceUpdated is {
-      do "apply InsuranceUpdated to the patient so it can be persisted and replayed"
-    }
-    on patientDeactivated: event PatientDeactivated is {
-      do "apply PatientDeactivated to the patient so it can be persisted and replayed"
-    }
-    on patientReactivated: event PatientReactivated is {
-      do "apply PatientReactivated to the patient so it can be persisted and replayed"
-    }
-    on patientRegistered: event PatientRegistered is {
-      do "apply PatientRegistered to the patient so it can be persisted and replayed"
-    }
-    on patientsMerged: event PatientsMerged is {
-      do "apply PatientsMerged to the patient so it can be persisted and replayed"
     }
   } with {
     briefly "Processes patient commands"

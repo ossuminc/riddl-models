@@ -1,5 +1,5 @@
 // Care Coordination - Care Plan Entity
-entity CarePlan as router is {
+event-sourced entity CarePlan as router is {
   type CarePlanCommand is one of {
     CarePlan.AddCareTeamMember or CarePlan.RemoveCareTeamMember or CarePlan.AddGoal or CarePlan.UpdateGoalStatus or CarePlan.AddTask or CarePlan.CompleteTask or CarePlan.CreateReferral or CarePlan.UpdateReferralStatus or CarePlan.ActivateCarePlan or CarePlan.CompleteCarePlan
   } with {
@@ -24,7 +24,7 @@ entity CarePlan as router is {
   inlet CarePlanCommands is type CarePlanCommand
   outlet CarePlanEvents2 is type CarePlanEvent
   // Commands
-  command AddCareTeamMember is {
+  command AddCareTeamMember yields event CareTeamMemberAdded is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -43,7 +43,7 @@ entity CarePlan as router is {
       |Adds care team member.
     }
   }
-  command RemoveCareTeamMember is {
+  command RemoveCareTeamMember yields event CareTeamMemberRemoved is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -62,7 +62,7 @@ entity CarePlan as router is {
       |Removes care team member.
     }
   }
-  command AddGoal is {
+  command AddGoal yields event GoalAdded is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -81,7 +81,7 @@ entity CarePlan as router is {
       |Adds a care goal.
     }
   }
-  command UpdateGoalStatus is {
+  command UpdateGoalStatus yields event GoalStatusUpdated is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -112,7 +112,7 @@ entity CarePlan as router is {
       |Updates goal status.
     }
   }
-  command AddTask is {
+  command AddTask yields event TaskAdded is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -131,7 +131,7 @@ entity CarePlan as router is {
       |Adds a care task.
     }
   }
-  command CompleteTask is {
+  command CompleteTask yields event TaskCompleted is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -156,7 +156,7 @@ entity CarePlan as router is {
       |Marks task as complete.
     }
   }
-  command CreateReferral is {
+  command CreateReferral yields event ReferralCreated is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -175,7 +175,7 @@ entity CarePlan as router is {
       |Creates a referral.
     }
   }
-  command UpdateReferralStatus is {
+  command UpdateReferralStatus yields event ReferralStatusUpdated is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -200,7 +200,7 @@ entity CarePlan as router is {
       |Updates referral status.
     }
   }
-  command ActivateCarePlan is {
+  command ActivateCarePlan yields event CarePlanActivated is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -213,7 +213,7 @@ entity CarePlan as router is {
       |Activates the care plan.
     }
   }
-  command CompleteCarePlan is {
+  command CompleteCarePlan yields event CarePlanCompleted is {
     carePlanId: CarePlanId with {
       briefly "Plan ID"
       described as {
@@ -576,6 +576,12 @@ entity CarePlan as router is {
         |Creation time.
       }
     }
+    referralStatusUpdates: ReferralStatusUpdated* with {
+      briefly "referralStatusUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Draft state"
     described as {
@@ -635,6 +641,24 @@ entity CarePlan as router is {
       briefly "Activated"
       described as {
         |Activation time.
+      }
+    }
+    goalStatusUpdates: GoalStatusUpdated* with {
+      briefly "goalStatusUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedTasks: TaskId* with {
+      briefly "completedTasks"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    referralStatusUpdates: ReferralStatusUpdated* with {
+      briefly "referralStatusUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -724,10 +748,50 @@ entity CarePlan as router is {
           when DraftStateData.draftGoals == empty then
             error "a care plan cannot be activated without a goal"
           else
-            morph entity CarePlanContext.CarePlan to state CarePlanContext.CarePlan.ActiveState with record CarePlan.ActiveStateData(carePlanId = activateCarePlan.carePlanId, patientId = DraftStateData.patientId, conditions = DraftStateData.conditions, activeCareTeam = DraftStateData.draftCareTeam, activeGoals = DraftStateData.draftGoals, tasks = empty, referrals = empty, planStatus = DraftStateData.planStatus, activatedAt = system.now)
-            tell event CarePlanActivated(carePlanId = activateCarePlan.carePlanId, activatedAt = system.now) to entity CarePlanContext.CarePlan
+            yield event CarePlanActivated(carePlanId = activateCarePlan.carePlanId, activatedAt = system.now)
           end
         end
+      }
+      on carePlanActivated: event CarePlanActivated is {
+        when DraftStateData.draftCareTeam != empty and DraftStateData.draftGoals != empty then
+          morph entity CarePlanContext.CarePlan to state CarePlanContext.CarePlan.ActiveState with record CarePlan.ActiveStateData(carePlanId = carePlanActivated.carePlanId, patientId = DraftStateData.patientId, conditions = DraftStateData.conditions, activeCareTeam = DraftStateData.draftCareTeam, activeGoals = DraftStateData.draftGoals, tasks = empty, referrals = empty, planStatus = CarePlanStatus.Active, activatedAt = carePlanActivated.activatedAt, goalStatusUpdates = empty, completedTasks = empty, referralStatusUpdates = empty)
+        end
+      }
+      on addCareTeamMember: command AddCareTeamMember is {
+        yield event CareTeamMemberAdded(carePlanId = addCareTeamMember.carePlanId, member = addCareTeamMember.member, addedAt = system.now)
+      }
+      on careTeamMemberAdded: event CareTeamMemberAdded is {
+        append careTeamMemberAdded.member to field CarePlan.DraftState.draftCareTeam
+      }
+      on removeCareTeamMember: command RemoveCareTeamMember is {
+        yield event CareTeamMemberRemoved(carePlanId = removeCareTeamMember.carePlanId, providerId = removeCareTeamMember.providerId, removedAt = system.now)
+      }
+      on careTeamMemberRemoved: event CareTeamMemberRemoved is {
+        remove from field CarePlan.DraftState.draftCareTeam where providerId == careTeamMemberRemoved.providerId
+      }
+      on addGoal: command AddGoal is {
+        yield event GoalAdded(carePlanId = addGoal.carePlanId, goal = addGoal.goal)
+      }
+      on goalAdded: event GoalAdded is {
+        append goalAdded.goal to field CarePlan.DraftState.draftGoals
+      }
+      on createReferral: command CreateReferral is {
+        yield event ReferralCreated(carePlanId = createReferral.carePlanId, referral = createReferral.referral)
+      }
+      on referralCreated: event ReferralCreated is {
+        append referralCreated.referral to field CarePlan.DraftState.referrals
+      }
+      on addTask: command AddTask is {
+        yield event TaskAdded(carePlanId = addTask.carePlanId, task = addTask.task)
+      }
+      on taskAdded: event TaskAdded is {
+        append taskAdded.task to field CarePlan.DraftState.tasks
+      }
+      on updateReferralStatus: command UpdateReferralStatus is {
+        yield event ReferralStatusUpdated(carePlanId = updateReferralStatus.carePlanId, referralId = updateReferralStatus.referralId, referralStatus = updateReferralStatus.referralStatus, updatedAt = system.now)
+      }
+      on referralStatusUpdated: event ReferralStatusUpdated is {
+        append referralStatusUpdated to field CarePlan.DraftState.referralStatusUpdates
       }
     } with {
       briefly "While DraftState"
@@ -744,8 +808,58 @@ entity CarePlan as router is {
   state ActiveState of record CarePlan.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on completeCarePlan: command CompleteCarePlan is {
-        morph entity CarePlanContext.CarePlan to state CarePlanContext.CarePlan.CompletedState with record CarePlan.CompletedStateData(carePlanId = completeCarePlan.carePlanId, outcome = completeCarePlan.outcome, patientId = ActiveStateData.patientId, completedAt = system.now)
-        tell event CarePlanCompleted(carePlanId = completeCarePlan.carePlanId, outcome = completeCarePlan.outcome, completedAt = system.now) to entity CarePlanContext.CarePlan
+        yield event CarePlanCompleted(carePlanId = completeCarePlan.carePlanId, outcome = completeCarePlan.outcome, completedAt = system.now)
+      }
+      on carePlanCompleted: event CarePlanCompleted is {
+        morph entity CarePlanContext.CarePlan to state CarePlanContext.CarePlan.CompletedState with record CarePlan.CompletedStateData(carePlanId = carePlanCompleted.carePlanId, outcome = carePlanCompleted.outcome, patientId = ActiveStateData.patientId, completedAt = carePlanCompleted.completedAt)
+      }
+      on addCareTeamMember: command AddCareTeamMember is {
+        yield event CareTeamMemberAdded(carePlanId = addCareTeamMember.carePlanId, member = addCareTeamMember.member, addedAt = system.now)
+      }
+      on careTeamMemberAdded: event CareTeamMemberAdded is {
+        append careTeamMemberAdded.member to field CarePlan.ActiveState.activeCareTeam
+      }
+      on removeCareTeamMember: command RemoveCareTeamMember is {
+        yield event CareTeamMemberRemoved(carePlanId = removeCareTeamMember.carePlanId, providerId = removeCareTeamMember.providerId, removedAt = system.now)
+      }
+      on careTeamMemberRemoved: event CareTeamMemberRemoved is {
+        remove from field CarePlan.ActiveState.activeCareTeam where providerId == careTeamMemberRemoved.providerId
+      }
+      on addGoal: command AddGoal is {
+        yield event GoalAdded(carePlanId = addGoal.carePlanId, goal = addGoal.goal)
+      }
+      on goalAdded: event GoalAdded is {
+        append goalAdded.goal to field CarePlan.ActiveState.activeGoals
+      }
+      on createReferral: command CreateReferral is {
+        yield event ReferralCreated(carePlanId = createReferral.carePlanId, referral = createReferral.referral)
+      }
+      on referralCreated: event ReferralCreated is {
+        append referralCreated.referral to field CarePlan.ActiveState.referrals
+      }
+      on addTask: command AddTask is {
+        yield event TaskAdded(carePlanId = addTask.carePlanId, task = addTask.task)
+      }
+      on taskAdded: event TaskAdded is {
+        append taskAdded.task to field CarePlan.ActiveState.tasks
+      }
+      on updateGoalStatus: command UpdateGoalStatus is {
+        yield event GoalStatusUpdated(carePlanId = updateGoalStatus.carePlanId, goalId = updateGoalStatus.goalId, goalStatus = updateGoalStatus.goalStatus, progress = updateGoalStatus.progress, updatedAt = system.now)
+      }
+      on goalStatusUpdated: event GoalStatusUpdated is {
+        append goalStatusUpdated to field CarePlan.ActiveState.goalStatusUpdates
+      }
+      on updateReferralStatus: command UpdateReferralStatus is {
+        yield event ReferralStatusUpdated(carePlanId = updateReferralStatus.carePlanId, referralId = updateReferralStatus.referralId, referralStatus = updateReferralStatus.referralStatus, updatedAt = system.now)
+      }
+      on referralStatusUpdated: event ReferralStatusUpdated is {
+        append referralStatusUpdated to field CarePlan.ActiveState.referralStatusUpdates
+      }
+      on completeTask: command CompleteTask is {
+        yield event TaskCompleted(carePlanId = completeTask.carePlanId, taskId = completeTask.taskId, completedBy = completeTask.completedBy, completedAt = system.now)
+      }
+      on taskCompleted: event TaskCompleted is {
+        append taskCompleted.taskId to field CarePlan.ActiveState.completedTasks
       }
     } with {
       briefly "While ActiveState"
@@ -767,69 +881,12 @@ entity CarePlan as router is {
   }
   // Handler
   handler CarePlanHandler is {
-    on init(patientId: type PatientId, conditions: type Condition+, createdBy: type ProviderId) is {
-      morph entity CarePlanContext.CarePlan to state CarePlanContext.CarePlan.DraftState with record CarePlan.DraftStateData(carePlanId = self.id, patientId = patientId, conditions = conditions, draftCareTeam = empty, draftGoals = empty, tasks = empty, referrals = empty, planStatus = prompt("the plan status of this draft state data"), createdAt = prompt("the created at of this draft state data"))
-      tell event CarePlanCreated(carePlanId = self.id, patientId = patientId, conditions = conditions, createdBy = createdBy, createdAt = prompt("the created at of this care plan created")) to entity CarePlanContext.CarePlan
-    }
-    on addCareTeamMember: command AddCareTeamMember is {
-      tell event CareTeamMemberAdded(carePlanId = addCareTeamMember.carePlanId, member = addCareTeamMember.member, addedAt = system.now) to entity CarePlanContext.CarePlan
-    }
-    on removeCareTeamMember: command RemoveCareTeamMember is {
-      tell event CareTeamMemberRemoved(carePlanId = removeCareTeamMember.carePlanId, providerId = removeCareTeamMember.providerId, removedAt = system.now) to entity CarePlanContext.CarePlan
-    }
-    on addGoal: command AddGoal is {
-      tell event GoalAdded(carePlanId = addGoal.carePlanId, goal = addGoal.goal) to entity CarePlanContext.CarePlan
-    }
-    on updateGoalStatus: command UpdateGoalStatus is {
-      tell event GoalStatusUpdated(carePlanId = updateGoalStatus.carePlanId, goalId = updateGoalStatus.goalId, goalStatus = updateGoalStatus.goalStatus, progress = updateGoalStatus.progress, updatedAt = system.now) to entity CarePlanContext.CarePlan
-    }
-    on addTask: command AddTask is {
-      tell event TaskAdded(carePlanId = addTask.carePlanId, task = addTask.task) to entity CarePlanContext.CarePlan
-    }
-    on completeTask: command CompleteTask is {
-      tell event TaskCompleted(carePlanId = completeTask.carePlanId, taskId = completeTask.taskId, completedBy = completeTask.completedBy, completedAt = system.now) to entity CarePlanContext.CarePlan
-    }
-    on createReferral: command CreateReferral is {
-      tell event ReferralCreated(carePlanId = createReferral.carePlanId, referral = createReferral.referral) to entity CarePlanContext.CarePlan
-    }
-    on updateReferralStatus: command UpdateReferralStatus is {
-      tell event ReferralStatusUpdated(carePlanId = updateReferralStatus.carePlanId, referralId = updateReferralStatus.referralId, referralStatus = updateReferralStatus.referralStatus, updatedAt = system.now) to entity CarePlanContext.CarePlan
+    on init(patientId: type PatientId, conditions: type Condition+, createdBy: type ProviderId, createdAt: TimeStamp) is {
+      morph entity CarePlanContext.CarePlan to state CarePlanContext.CarePlan.DraftState with record CarePlan.DraftStateData(carePlanId = self.id, patientId = patientId, conditions = conditions, draftCareTeam = empty, draftGoals = empty, tasks = empty, referrals = empty, planStatus = CarePlanStatus.Draft, createdAt = createdAt, referralStatusUpdates = empty)
+      send event CarePlanCreated(carePlanId = self.id, patientId = patientId, conditions = conditions, createdBy = createdBy, createdAt = createdAt) to outlet CarePlanContext.CarePlan.CarePlanEvents2
     }
     on getCarePlan: query GetCarePlan is {
       reply result CarePlanResult(carePlanId = getCarePlan.carePlanId, patientId = prompt("the patient id of this care plan result"), planStatus = prompt("the plan status of this care plan result"))
-    }
-    on carePlanActivated: event CarePlanActivated is {
-      do "apply CarePlanActivated to the carePlan so it can be persisted and replayed"
-    }
-    on carePlanCompleted: event CarePlanCompleted is {
-      do "apply CarePlanCompleted to the carePlan so it can be persisted and replayed"
-    }
-    on carePlanCreated: event CarePlanCreated is {
-      do "apply CarePlanCreated to the carePlan so it can be persisted and replayed"
-    }
-    on careTeamMemberAdded: event CareTeamMemberAdded is {
-      do "apply CareTeamMemberAdded to the carePlan so it can be persisted and replayed"
-    }
-    on careTeamMemberRemoved: event CareTeamMemberRemoved is {
-      do "apply CareTeamMemberRemoved to the carePlan so it can be persisted and replayed"
-    }
-    on goalAdded: event GoalAdded is {
-      do "apply GoalAdded to the carePlan so it can be persisted and replayed"
-    }
-    on goalStatusUpdated: event GoalStatusUpdated is {
-      do "apply GoalStatusUpdated to the carePlan so it can be persisted and replayed"
-    }
-    on referralCreated: event ReferralCreated is {
-      do "apply ReferralCreated to the carePlan so it can be persisted and replayed"
-    }
-    on referralStatusUpdated: event ReferralStatusUpdated is {
-      do "apply ReferralStatusUpdated to the carePlan so it can be persisted and replayed"
-    }
-    on taskAdded: event TaskAdded is {
-      do "apply TaskAdded to the carePlan so it can be persisted and replayed"
-    }
-    on taskCompleted: event TaskCompleted is {
-      do "apply TaskCompleted to the carePlan so it can be persisted and replayed"
     }
   } with {
     briefly "Processes care plan commands"
