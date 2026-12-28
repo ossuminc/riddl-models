@@ -1,5 +1,5 @@
 // Credit Decisioning - Decision Entity
-entity Decision as router is {
+event-sourced entity Decision as router is {
   type DecisionCommand is one of {
     Decision.AddBureauData or Decision.CalculateScore or Decision.ApplyPolicy or Decision.RenderDecision or Decision.ReferToUnderwriter or Decision.ApproveManually or Decision.DeclineManually or Decision.OverrideDecision
   } with {
@@ -24,7 +24,7 @@ entity Decision as router is {
   inlet DecisionCommands is type DecisionCommand
   outlet DecisionEvents2 is type DecisionEvent
   // Commands
-  command AddBureauData is {
+  command AddBureauData yields event BureauDataAdded is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
@@ -43,11 +43,17 @@ entity Decision as router is {
       |Adds credit bureau information.
     }
   }
-  command CalculateScore is {
+  command CalculateScore yields event ScoreCalculated is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
         |Decision identifier.
+      }
+    }
+    score: CreditScore with {
+      briefly "Score"
+      described as {
+        |The score the scoring model produced from the bureau data.
       }
     }
   } with {
@@ -56,11 +62,17 @@ entity Decision as router is {
       |Calculates credit scores.
     }
   }
-  command ApplyPolicy is {
+  command ApplyPolicy yields event PolicyApplied is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
         |Decision identifier.
+      }
+    }
+    rules: PolicyRule+ with {
+      briefly "Rules"
+      described as {
+        |Each credit policy rule as the policy engine evaluated it.
       }
     }
   } with {
@@ -69,7 +81,7 @@ entity Decision as router is {
       |Applies credit policy rules.
     }
   }
-  command RenderDecision is {
+  command RenderDecision yields event DecisionRendered is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
@@ -94,7 +106,7 @@ entity Decision as router is {
       |Renders automated decision.
     }
   }
-  command ReferToUnderwriter is {
+  command ReferToUnderwriter yields event ReferredToUnderwriter is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
@@ -113,7 +125,7 @@ entity Decision as router is {
       |Sends to manual review.
     }
   }
-  command ApproveManually is {
+  command ApproveManually yields event ManuallyApproved is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
@@ -144,7 +156,7 @@ entity Decision as router is {
       |Manual approval decision.
     }
   }
-  command DeclineManually is {
+  command DeclineManually yields event ManuallyDeclined is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
@@ -181,7 +193,7 @@ entity Decision as router is {
       |Manual decline decision.
     }
   }
-  command OverrideDecision is {
+  command OverrideDecision yields event DecisionOverridden is {
     decisionId: DecisionId with {
       briefly "Decision ID"
       described as {
@@ -350,6 +362,12 @@ entity Decision as router is {
         |Decision time.
       }
     }
+    decidedAt: TimeStamp with {
+      briefly "Decided at"
+    }
+    finalScore: CreditScore with {
+      briefly "Final score"
+    }
   } with {
     briefly "Decision rendered"
     described as {
@@ -406,6 +424,12 @@ entity Decision as router is {
         |Approval time.
       }
     }
+    decidedAt: TimeStamp with {
+      briefly "Decided at"
+    }
+    finalScore: CreditScore with {
+      briefly "Final score"
+    }
   } with {
     briefly "Manually approved"
     described as {
@@ -436,6 +460,15 @@ entity Decision as router is {
       described as {
         |Decline time.
       }
+    }
+    decidedAt: TimeStamp with {
+      briefly "Decided at"
+    }
+    finalScore: CreditScore with {
+      briefly "Final score"
+    }
+    result: DecisionResult with {
+      briefly "Result"
     }
   } with {
     briefly "Manually declined"
@@ -475,6 +508,12 @@ entity Decision as router is {
     }
   }
   // State Records
+  type BureauDataLog is CreditBureauData* with {
+    briefly "Bureau data so far"
+    described as {
+      |The bureau reports collected for a decision, in arrival order.
+    }
+  }
   record PendingStateData is {
     decisionId: DecisionId with {
       briefly "Decision"
@@ -567,6 +606,12 @@ entity Decision as router is {
         |Decision status.
       }
     }
+    referralReason: String(1,500)? with {
+      briefly "referralReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "In review state data"
     described as {
@@ -634,6 +679,12 @@ entity Decision as router is {
         |Decision time.
       }
     }
+    override: OverrideInfo? with {
+      briefly "Override"
+      described as {
+        |The override that replaced the original result, if any.
+      }
+    }
   } with {
     briefly "Decided state data"
     described as {
@@ -684,8 +735,10 @@ entity Decision as router is {
   state PendingState of record Decision.PendingStateData is {
     initial handler PendingStateHandler is {
       on addBureauData: command AddBureauData is {
-        morph entity DecisionContext.Decision to state DecisionContext.Decision.InReviewState with record Decision.InReviewStateData(decisionId = addBureauData.decisionId, applicationId = PendingStateData.applicationId, applicant = PendingStateData.applicant, request = PendingStateData.request, collectedBureauData = empty, calculatedScore = empty, policyResults = empty, status = PendingStateData.status)
-        tell event BureauDataAdded(decisionId = addBureauData.decisionId, bureauData = addBureauData.bureauData, addedAt = system.now) to entity DecisionContext.Decision
+        yield event BureauDataAdded(decisionId = addBureauData.decisionId, bureauData = addBureauData.bureauData, addedAt = system.now)
+      }
+      on bureauDataAdded: event BureauDataAdded is {
+        morph entity DecisionContext.Decision to state DecisionContext.Decision.InReviewState with record Decision.InReviewStateData(decisionId = bureauDataAdded.decisionId, applicationId = PendingStateData.applicationId, applicant = PendingStateData.applicant, request = PendingStateData.request, collectedBureauData = appending bureauDataAdded.bureauData to empty BureauDataLog, calculatedScore = empty, policyResults = empty, status = DecisionStatus.InReview, referralReason = empty)
       }
     } with {
       briefly "While PendingState"
@@ -702,16 +755,41 @@ entity Decision as router is {
   state InReviewState of record Decision.InReviewStateData is {
     initial handler InReviewStateHandler is {
       on renderDecision: command RenderDecision is {
-        morph entity DecisionContext.Decision to state DecisionContext.Decision.DecidedState with record Decision.DecidedStateData(decisionId = renderDecision.decisionId, applicationId = InReviewStateData.applicationId, applicant = InReviewStateData.applicant, request = InReviewStateData.request, collectedBureauData = empty, finalScore = renderDecision.finalScore, result = renderDecision.result, automated = true, decidedBy = empty, decidedAt = system.now)
-        tell event DecisionRendered(decisionId = renderDecision.decisionId, result = prompt("the result of this decision rendered"), automated = prompt("the automated of this decision rendered"), renderedAt = system.now) to entity DecisionContext.Decision
+        yield event DecisionRendered(decisionId = renderDecision.decisionId, result = renderDecision.result, automated = true, renderedAt = system.now, finalScore = renderDecision.finalScore, decidedAt = system.now)
       }
       on approveManually: command ApproveManually is {
-        morph entity DecisionContext.Decision to state DecisionContext.Decision.DecidedState with record Decision.DecidedStateData(decisionId = approveManually.decisionId, result = approveManually.result, applicationId = InReviewStateData.applicationId, applicant = InReviewStateData.applicant, request = InReviewStateData.request, collectedBureauData = empty, finalScore = approveManually.finalScore, automated = false, decidedBy = empty, decidedAt = system.now)
-        tell event ManuallyApproved(decisionId = approveManually.decisionId, result = approveManually.result, approvedBy = approveManually.approvedBy, approvedAt = system.now) to entity DecisionContext.Decision
+        yield event ManuallyApproved(decisionId = approveManually.decisionId, result = approveManually.result, approvedBy = approveManually.approvedBy, approvedAt = system.now, finalScore = approveManually.finalScore, decidedAt = system.now)
       }
       on declineManually: command DeclineManually is {
-        morph entity DecisionContext.Decision to state DecisionContext.Decision.DecidedState with record Decision.DecidedStateData(decisionId = declineManually.decisionId, applicationId = InReviewStateData.applicationId, applicant = InReviewStateData.applicant, request = InReviewStateData.request, collectedBureauData = empty, finalScore = declineManually.finalScore, result = declineManually.result, automated = false, decidedBy = empty, decidedAt = system.now)
-        tell event ManuallyDeclined(decisionId = declineManually.decisionId, reasons = declineManually.reasons, declinedBy = declineManually.declinedBy, declinedAt = system.now) to entity DecisionContext.Decision
+        yield event ManuallyDeclined(decisionId = declineManually.decisionId, reasons = declineManually.reasons, declinedBy = declineManually.declinedBy, declinedAt = system.now, finalScore = declineManually.finalScore, result = declineManually.result, decidedAt = system.now)
+      }
+      on decisionRendered: event DecisionRendered is {
+        morph entity DecisionContext.Decision to state DecisionContext.Decision.DecidedState with record Decision.DecidedStateData(override = empty, decisionId = decisionRendered.decisionId, applicationId = InReviewStateData.applicationId, applicant = InReviewStateData.applicant, request = InReviewStateData.request, collectedBureauData = InReviewStateData.collectedBureauData, finalScore = decisionRendered.finalScore, result = decisionRendered.result, automated = true, decidedBy = empty, decidedAt = decisionRendered.decidedAt)
+      }
+      on manuallyApproved: event ManuallyApproved is {
+        morph entity DecisionContext.Decision to state DecisionContext.Decision.DecidedState with record Decision.DecidedStateData(override = empty, decisionId = manuallyApproved.decisionId, result = manuallyApproved.result, applicationId = InReviewStateData.applicationId, applicant = InReviewStateData.applicant, request = InReviewStateData.request, collectedBureauData = InReviewStateData.collectedBureauData, finalScore = manuallyApproved.finalScore, automated = false, decidedBy = empty, decidedAt = manuallyApproved.decidedAt)
+      }
+      on manuallyDeclined: event ManuallyDeclined is {
+        morph entity DecisionContext.Decision to state DecisionContext.Decision.DecidedState with record Decision.DecidedStateData(override = empty, decisionId = manuallyDeclined.decisionId, applicationId = InReviewStateData.applicationId, applicant = InReviewStateData.applicant, request = InReviewStateData.request, collectedBureauData = InReviewStateData.collectedBureauData, finalScore = manuallyDeclined.finalScore, result = manuallyDeclined.result, automated = false, decidedBy = empty, decidedAt = manuallyDeclined.decidedAt)
+      }
+      on calculateScore: command CalculateScore is {
+        yield event ScoreCalculated(decisionId = calculateScore.decisionId, score = calculateScore.score, calculatedAt = system.now)
+      }
+      on scoreCalculated: event ScoreCalculated is {
+        set field Decision.InReviewState.calculatedScore to scoreCalculated.score
+      }
+      on applyPolicy: command ApplyPolicy is {
+        yield event PolicyApplied(decisionId = applyPolicy.decisionId, rules = applyPolicy.rules, allPassed = all of applyPolicy.rules as rule where rule.passed, appliedAt = system.now)
+      }
+      on policyApplied: event PolicyApplied is {
+        set field Decision.InReviewState.policyResults to policyApplied.rules
+      }
+      on referToUnderwriter: command ReferToUnderwriter is {
+        yield event ReferredToUnderwriter(decisionId = referToUnderwriter.decisionId, reason = referToUnderwriter.reason, referredAt = system.now)
+      }
+      on referredToUnderwriter: event ReferredToUnderwriter is {
+        set field Decision.InReviewState.status to DecisionStatus.ManualReview
+        set field Decision.InReviewState.referralReason to referredToUnderwriter.reason
       }
     } with {
       briefly "While InReviewState"
@@ -725,7 +803,22 @@ entity Decision as router is {
       |Application is under review with scoring and policy evaluation.
     }
   }
-  state DecidedState of record Decision.DecidedStateData with {
+  state DecidedState of record Decision.DecidedStateData is {
+    initial handler DecidedStateHandler is {
+      on overrideDecision: command OverrideDecision is {
+        yield event DecisionOverridden(decisionId = overrideDecision.decisionId, newResult = overrideDecision.newResult, override = overrideDecision.override, previousResult = DecidedStateData.result)
+      }
+      on decisionOverridden: event DecisionOverridden is {
+        set field Decision.DecidedState.result to decisionOverridden.newResult
+        set field Decision.DecidedState.override to decisionOverridden.override
+      }
+    } with {
+      briefly "While DecidedState"
+      described as {
+        |The commands and folds accepted once the decision is made.
+      }
+    }
+  } with {
     briefly "Decided state"
     described as {
       |Final credit decision has been rendered.
@@ -733,51 +826,12 @@ entity Decision as router is {
   }
   // Handler
   handler DecisionHandler is {
-    on init(applicationId: type ApplicationId, applicant: type ApplicantInfo, request: type CreditRequest) is {
-      morph entity DecisionContext.Decision to state DecisionContext.Decision.PendingState with record Decision.PendingStateData(decisionId = self.id, applicationId = applicationId, applicant = applicant, request = request, status = prompt("the status of this pending state data"), startedAt = prompt("the started at of this pending state data"))
-      tell event ApplicationEvaluationStarted(decisionId = self.id, applicationId = applicationId, applicant = applicant, request = request, startedAt = prompt("the started at of this application evaluation started")) to entity DecisionContext.Decision
-    }
-    on calculateScore: command CalculateScore is {
-      tell event ScoreCalculated(decisionId = calculateScore.decisionId, score = prompt("the score of this score calculated"), calculatedAt = system.now) to entity DecisionContext.Decision
-    }
-    on applyPolicy: command ApplyPolicy is {
-      tell event PolicyApplied(decisionId = applyPolicy.decisionId, rules = prompt("the rules of this policy applied"), allPassed = prompt("the all passed of this policy applied"), appliedAt = system.now) to entity DecisionContext.Decision
-    }
-    on referToUnderwriter: command ReferToUnderwriter is {
-      tell event ReferredToUnderwriter(decisionId = referToUnderwriter.decisionId, reason = referToUnderwriter.reason, referredAt = system.now) to entity DecisionContext.Decision
-    }
-    on overrideDecision: command OverrideDecision is {
-      tell event DecisionOverridden(decisionId = overrideDecision.decisionId, newResult = overrideDecision.newResult, override = overrideDecision.override, previousResult = prompt("the previous result of this decision overridden")) to entity DecisionContext.Decision
+    on init(applicationId: type ApplicationId, applicant: type ApplicantInfo, request: type CreditRequest, startedAt: TimeStamp) is {
+      morph entity DecisionContext.Decision to state DecisionContext.Decision.PendingState with record Decision.PendingStateData(decisionId = self.id, applicationId = applicationId, applicant = applicant, request = request, status = DecisionStatus.Pending, startedAt = startedAt)
+      send event ApplicationEvaluationStarted(decisionId = self.id, applicationId = applicationId, applicant = applicant, request = request, startedAt = startedAt) to outlet DecisionContext.Decision.DecisionEvents2
     }
     on getDecision: query GetDecision is {
       reply result DecisionQueryResult(decisionId = getDecision.decisionId, applicationId = prompt("the application id of this decision query result"), result = prompt("the result of this decision query result"))
-    }
-    on applicationEvaluationStarted: event ApplicationEvaluationStarted is {
-      do "apply ApplicationEvaluationStarted to the decision so it can be persisted and replayed"
-    }
-    on bureauDataAdded: event BureauDataAdded is {
-      do "apply BureauDataAdded to the decision so it can be persisted and replayed"
-    }
-    on decisionOverridden: event DecisionOverridden is {
-      do "apply DecisionOverridden to the decision so it can be persisted and replayed"
-    }
-    on decisionRendered: event DecisionRendered is {
-      do "apply DecisionRendered to the decision so it can be persisted and replayed"
-    }
-    on manuallyApproved: event ManuallyApproved is {
-      do "apply ManuallyApproved to the decision so it can be persisted and replayed"
-    }
-    on manuallyDeclined: event ManuallyDeclined is {
-      do "apply ManuallyDeclined to the decision so it can be persisted and replayed"
-    }
-    on policyApplied: event PolicyApplied is {
-      do "apply PolicyApplied to the decision so it can be persisted and replayed"
-    }
-    on referredToUnderwriter: event ReferredToUnderwriter is {
-      do "apply ReferredToUnderwriter to the decision so it can be persisted and replayed"
-    }
-    on scoreCalculated: event ScoreCalculated is {
-      do "apply ScoreCalculated to the decision so it can be persisted and replayed"
     }
   } with {
     briefly "Processes decision commands"

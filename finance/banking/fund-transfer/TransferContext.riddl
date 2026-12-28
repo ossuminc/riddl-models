@@ -132,32 +132,32 @@ context TransferContext as router is {
       forward getTransfer to outlet TransferContext.TransferQueriesOut
     }
     on submitTransfer: command TransferContext.SubmitTransfer is {
-      let newTransfer = create entity TransferContext.Transfer(info = submitTransfer.info, domesticRecipient = submitTransfer.domesticRecipient, internationalRecipient = submitTransfer.internationalRecipient, customerId = submitTransfer.customerId)
+      let newTransfer = create entity TransferContext.Transfer(info = submitTransfer.info, domesticRecipient = submitTransfer.domesticRecipient, internationalRecipient = submitTransfer.internationalRecipient, customerId = submitTransfer.customerId, submittedAt = system.now)
       log newTransfer
     }
     on validateTransfer: command Transfer.ValidateTransfer is {
-      send validateTransfer to outlet TransferContext.TransferCommandStreamOut
+      forward validateTransfer to outlet TransferContext.TransferCommandStreamOut
     }
     on applyFees: command Transfer.ApplyFees is {
-      send applyFees to outlet TransferContext.TransferCommandStreamOut
+      forward applyFees to outlet TransferContext.TransferCommandStreamOut
     }
     on applyExchangeRate: command Transfer.ApplyExchangeRate is {
-      send applyExchangeRate to outlet TransferContext.TransferCommandStreamOut
+      forward applyExchangeRate to outlet TransferContext.TransferCommandStreamOut
     }
     on routeTransfer: command Transfer.RouteTransfer is {
-      send routeTransfer to outlet TransferContext.TransferCommandStreamOut
+      forward routeTransfer to outlet TransferContext.TransferCommandStreamOut
     }
     on processTransfer: command Transfer.ProcessTransfer is {
-      send processTransfer to outlet TransferContext.TransferCommandStreamOut
+      forward processTransfer to outlet TransferContext.TransferCommandStreamOut
     }
     on completeTransfer: command Transfer.CompleteTransfer is {
-      send completeTransfer to outlet TransferContext.TransferCommandStreamOut
+      forward completeTransfer to outlet TransferContext.TransferCommandStreamOut
     }
     on returnTransfer: command Transfer.ReturnTransfer is {
-      send returnTransfer to outlet TransferContext.TransferCommandStreamOut
+      forward returnTransfer to outlet TransferContext.TransferCommandStreamOut
     }
     on cancelTransfer: command Transfer.CancelTransfer is {
-      send cancelTransfer to outlet TransferContext.TransferCommandStreamOut
+      forward cancelTransfer to outlet TransferContext.TransferCommandStreamOut
     }
     on transferResult: result Transfer.TransferResult is {
       send transferResult to outlet TransferContext.TransferResultStreamOut
@@ -175,7 +175,8 @@ context TransferContext as router is {
   }
   connector 'TransferCommand Stream Intake' is from outlet TransferContext.TransferCommandStreamOut to inlet TransferContext.Transfer.TransferCommands
   connector 'TransferResult Stream Egress' is from outlet TransferContext.Transfer.TransferReplies to inlet TransferContext.TransferResultStreamIn
-  adaptor FromACHNetworkService from context ACHNetworkService as flow is { 
+  adaptor FromACHNetworkService from context ACHNetworkService as merge is { 
+    inlet TransferAnswers is type TransferEvent
     inlet FromACHNetworkServiceIn is type ACHNetworkService.ACHNetworkServiceEvent
     outlet FromACHNetworkServiceToTransferContext is type TransferContext.FromACHNetworkServiceCommand
     handler FromACHNetworkServiceHandler is {
@@ -184,6 +185,12 @@ context TransferContext as router is {
       }
       on aCHReturnReceived: event ACHNetworkService.ACHReturnReceived is {
         send command Transfer.ReturnTransfer(transferId = aCHReturnReceived.transferId, returnReason = aCHReturnReceived.returnReason) to outlet TransferContext.FromACHNetworkService.FromACHNetworkServiceToTransferContext
+      }
+      on transferCompleted: event Transfer.TransferCompleted is {
+        log transferCompleted
+      }
+      on transferReturned: event Transfer.TransferReturned is {
+        log transferReturned
       }
       on other is {
         error "Unexpected message for adaptor FromACHNetworkService"
@@ -278,6 +285,9 @@ context TransferContext as router is {
         do "a validated cross-currency transfer needing a rate before it is priced"
         send command Transfer.ApplyExchangeRate(transferId = transferValidated.transferId, exchangeRate = askAnswer.quotedRate) to outlet TransferContext.ToFXService.ToFXServiceToTransferContext
       }
+      on exchangeRateApplied: event Transfer.ExchangeRateApplied is {
+        log exchangeRateApplied
+      }
       on other is {
         error "Unexpected message for adaptor ToFXService"
       }
@@ -324,12 +334,16 @@ context TransferContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromSanctionsService from context SanctionsService as flow is { 
+  adaptor FromSanctionsService from context SanctionsService as merge is { 
+    inlet TransferAnswers is event Transfer.TransferValidated
     inlet FromSanctionsServiceIn is event SanctionsService.ScreeningCompleted
     outlet FromSanctionsServiceToTransferContext is command Transfer.ValidateTransfer
     handler FromSanctionsServiceHandler is {
       on screeningCompleted: event SanctionsService.ScreeningCompleted is {
         send command Transfer.ValidateTransfer(transferId = screeningCompleted.transferId) to outlet TransferContext.FromSanctionsService.FromSanctionsServiceToTransferContext
+      }
+      on transferValidated: event Transfer.TransferValidated is {
+        log transferValidated
       }
       on other is {
         error "Unexpected message for adaptor FromSanctionsService"
@@ -369,12 +383,16 @@ context TransferContext as router is {
       |The model's side of the SanctionsService conversation.
     }
   }
-  adaptor FromWireNetworkService from context WireNetworkService as flow is { 
+  adaptor FromWireNetworkService from context WireNetworkService as merge is { 
+    inlet TransferAnswers is event Transfer.TransferCompleted
     inlet FromWireNetworkServiceIn is event WireNetworkService.WireProcessed
     outlet FromWireNetworkServiceToTransferContext is command Transfer.CompleteTransfer
     handler FromWireNetworkServiceHandler is {
       on wireProcessed: event WireNetworkService.WireProcessed is {
         send command Transfer.CompleteTransfer(transferId = wireProcessed.transferId) to outlet TransferContext.FromWireNetworkService.FromWireNetworkServiceToTransferContext
+      }
+      on transferCompleted: event Transfer.TransferCompleted is {
+        log transferCompleted
       }
       on other is {
         error "Unexpected message for adaptor FromWireNetworkService"
@@ -968,7 +986,13 @@ context TransferContext as router is {
       |Maintains fund transfer analytics data.
     }
   }
+  connector 'FromACHNetworkService Transfer Answers' is from outlet TransferContext.TransferEventSplit.TransferEventSplitToFromACHNetworkService to inlet TransferContext.FromACHNetworkService.TransferAnswers
+  connector 'FromSanctionsService Transfer Answers' is from outlet TransferContext.TransferEventSplit.TransferEventSplitToFromSanctionsService to inlet TransferContext.FromSanctionsService.TransferAnswers
+  connector 'FromWireNetworkService Transfer Answers' is from outlet TransferContext.TransferEventSplit.TransferEventSplitToFromWireNetworkService to inlet TransferContext.FromWireNetworkService.TransferAnswers
   streamlet TransferEventSplit as split is {
+    outlet TransferEventSplitToFromACHNetworkService is type TransferEvent
+    outlet TransferEventSplitToFromSanctionsService is event Transfer.TransferValidated
+    outlet TransferEventSplitToFromWireNetworkService is event Transfer.TransferCompleted
     outlet TransferEventSplitToToWireNetworkService is type TransferEvent
     outlet TransferEventSplitToToSanctionsService is type TransferEvent
     outlet TransferEventSplitToToNotificationService is type TransferEvent
@@ -983,6 +1007,7 @@ context TransferContext as router is {
         send transferSubmitted to outlet TransferEventSplitToToSanctionsService
       }
       on transferValidated: event Transfer.TransferValidated is {
+        send transferValidated to outlet TransferEventSplitToFromSanctionsService
         send transferValidated to outlet TransferEventSplitToTransferAnalytics
         send transferValidated to outlet TransferEventSplitToToFXService
         send transferValidated to outlet TransferEventSplitToToAccountService
@@ -991,6 +1016,7 @@ context TransferContext as router is {
         send feesApplied to outlet TransferEventSplitToTransferAnalytics
       }
       on exchangeRateApplied: event Transfer.ExchangeRateApplied is {
+        send exchangeRateApplied to outlet TransferEventSplitToToFXService
         send exchangeRateApplied to outlet TransferEventSplitToTransferAnalytics
       }
       on transferRouted: event Transfer.TransferRouted is {
@@ -1002,10 +1028,13 @@ context TransferContext as router is {
         send transferProcessed to outlet TransferEventSplitToTransferAnalytics
       }
       on transferCompleted: event Transfer.TransferCompleted is {
+        send transferCompleted to outlet TransferEventSplitToFromACHNetworkService
+        send transferCompleted to outlet TransferEventSplitToFromWireNetworkService
         send transferCompleted to outlet TransferEventSplitToTransferAnalytics
         send transferCompleted to outlet TransferEventSplitToToNotificationService
       }
       on transferReturned: event Transfer.TransferReturned is {
+        send transferReturned to outlet TransferEventSplitToFromACHNetworkService
         send transferReturned to outlet TransferEventSplitToTransferAnalytics
         send transferReturned to outlet TransferEventSplitToToNotificationService
       }

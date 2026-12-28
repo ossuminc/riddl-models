@@ -1,5 +1,5 @@
 // Merchant Acquiring - Merchant Entity
-entity Merchant as router is {
+event-sourced entity Merchant as router is {
   type MerchantCommand is one of {
     Merchant.ApproveApplication or Merchant.DeclineApplication or Merchant.ActivateMerchant or Merchant.UpdatePricing or Merchant.SuspendMerchant or Merchant.ReactivateMerchant or Merchant.TerminateMerchant
   } with {
@@ -24,7 +24,7 @@ entity Merchant as router is {
   inlet MerchantCommands is type MerchantCommand
   outlet MerchantEvents2 is type MerchantEvent
   // Commands
-  command ApproveApplication is {
+  command ApproveApplication yields event ApplicationApproved is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -49,7 +49,7 @@ entity Merchant as router is {
       |Approves merchant application.
     }
   }
-  command DeclineApplication is {
+  command DeclineApplication yields event ApplicationDeclined is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -68,7 +68,7 @@ entity Merchant as router is {
       |Declines merchant application.
     }
   }
-  command ActivateMerchant is {
+  command ActivateMerchant yields event MerchantActivated is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -93,7 +93,7 @@ entity Merchant as router is {
       |Activates merchant for processing.
     }
   }
-  command UpdatePricing is {
+  command UpdatePricing yields event PricingUpdated is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -118,7 +118,7 @@ entity Merchant as router is {
       |Updates merchant pricing.
     }
   }
-  command SuspendMerchant is {
+  command SuspendMerchant yields event MerchantSuspended is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -143,7 +143,7 @@ entity Merchant as router is {
       |Suspends merchant processing.
     }
   }
-  command ReactivateMerchant is {
+  command ReactivateMerchant yields event MerchantReactivated is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -162,7 +162,7 @@ entity Merchant as router is {
       |Reactivates suspended merchant.
     }
   }
-  command TerminateMerchant is {
+  command TerminateMerchant yields event MerchantTerminated is {
     merchantId: MerchantId with {
       briefly "Merchant ID"
       described as {
@@ -294,6 +294,9 @@ entity Merchant as router is {
         |Activation time.
       }
     }
+    riskLevel: RiskLevel with {
+      briefly "Risk level"
+    }
   } with {
     briefly "Merchant activated"
     described as {
@@ -356,6 +359,9 @@ entity Merchant as router is {
         |Suspension time.
       }
     }
+    suspension: SuspensionInfo with {
+      briefly "Suspension"
+    }
   } with {
     briefly "Merchant suspended"
     described as {
@@ -412,6 +418,9 @@ entity Merchant as router is {
         |Termination time.
       }
     }
+    addToMatchList: Boolean with {
+      briefly "Add to match list"
+    }
   } with {
     briefly "Merchant terminated"
     described as {
@@ -460,6 +469,12 @@ entity Merchant as router is {
       briefly "Submitted"
       described as {
         |Submission time.
+      }
+    }
+    declineReason: String(1,500)? with {
+      briefly "declineReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -719,8 +734,17 @@ entity Merchant as router is {
   state ApplicationState of record Merchant.ApplicationStateData is {
     initial handler ApplicationStateHandler is {
       on approveApplication: command ApproveApplication is {
-        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ApprovedState with record Merchant.ApprovedStateData(merchantId = approveApplication.merchantId, decision = approveApplication.decision, pricing = approveApplication.pricing, business = ApplicationStateData.business, contact = ApplicationStateData.contact, banking = ApplicationStateData.banking, status = ApplicationStateData.status, approvedAt = system.now)
-        tell event ApplicationApproved(merchantId = approveApplication.merchantId, decision = approveApplication.decision, pricing = approveApplication.pricing, approvedAt = system.now) to entity MerchantContext.Merchant
+        yield event ApplicationApproved(merchantId = approveApplication.merchantId, decision = approveApplication.decision, pricing = approveApplication.pricing, approvedAt = system.now)
+      }
+      on applicationApproved: event ApplicationApproved is {
+        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ApprovedState with record Merchant.ApprovedStateData(merchantId = applicationApproved.merchantId, decision = applicationApproved.decision, pricing = applicationApproved.pricing, business = ApplicationStateData.business, contact = ApplicationStateData.contact, banking = ApplicationStateData.banking, status = MerchantStatus.Approved, approvedAt = applicationApproved.approvedAt)
+      }
+      on declineApplication: command DeclineApplication is {
+        yield event ApplicationDeclined(merchantId = declineApplication.merchantId, reason = declineApplication.reason, declinedAt = system.now)
+      }
+      on applicationDeclined: event ApplicationDeclined is {
+        set field Merchant.ApplicationState.status to MerchantStatus.Declined
+        set field Merchant.ApplicationState.declineReason to applicationDeclined.reason
       }
     } with {
       briefly "While ApplicationState"
@@ -737,8 +761,16 @@ entity Merchant as router is {
   state ApprovedState of record Merchant.ApprovedStateData is {
     initial handler ApprovedStateHandler is {
       on activateMerchant: command ActivateMerchant is {
-        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ActiveState with record Merchant.ActiveStateData(merchantId = activateMerchant.merchantId, business = ApprovedStateData.business, contact = ApprovedStateData.contact, banking = ApprovedStateData.banking, pricing = ApprovedStateData.pricing, riskLevel = activateMerchant.riskLevel, status = ApprovedStateData.status, activatedAt = system.now)
-        tell event MerchantActivated(merchantId = activateMerchant.merchantId, activatedBy = activateMerchant.activatedBy, activatedAt = system.now) to entity MerchantContext.Merchant
+        yield event MerchantActivated(merchantId = activateMerchant.merchantId, activatedBy = activateMerchant.activatedBy, activatedAt = system.now, riskLevel = activateMerchant.riskLevel)
+      }
+      on merchantActivated: event MerchantActivated is {
+        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ActiveState with record Merchant.ActiveStateData(merchantId = merchantActivated.merchantId, business = ApprovedStateData.business, contact = ApprovedStateData.contact, banking = ApprovedStateData.banking, pricing = ApprovedStateData.pricing, riskLevel = merchantActivated.riskLevel, status = MerchantStatus.Active, activatedAt = merchantActivated.activatedAt)
+      }
+      on updatePricing: command UpdatePricing is {
+        yield event PricingUpdated(merchantId = updatePricing.merchantId, newPricing = updatePricing.newPricing, effectiveDate = updatePricing.effectiveDate, oldPricing = ApprovedStateData.pricing, updatedAt = system.now)
+      }
+      on pricingUpdated: event PricingUpdated is {
+        set field Merchant.ApprovedState.pricing to pricingUpdated.newPricing
       }
     } with {
       briefly "While ApprovedState"
@@ -755,12 +787,22 @@ entity Merchant as router is {
   state ActiveState of record Merchant.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on suspendMerchant: command SuspendMerchant is {
-        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.SuspendedState with record Merchant.SuspendedStateData(merchantId = suspendMerchant.merchantId, business = ActiveStateData.business, suspension = suspendMerchant.suspension, status = ActiveStateData.status, contact = ActiveStateData.contact, banking = ActiveStateData.banking, pricing = ActiveStateData.pricing, riskLevel = ActiveStateData.riskLevel, activatedAt = ActiveStateData.activatedAt)
-        tell event MerchantSuspended(merchantId = suspendMerchant.merchantId, reason = suspendMerchant.reason, suspendedAt = system.now) to entity MerchantContext.Merchant
+        yield event MerchantSuspended(merchantId = suspendMerchant.merchantId, reason = suspendMerchant.reason, suspendedAt = system.now, suspension = suspendMerchant.suspension)
       }
       on terminateMerchant: command TerminateMerchant is {
-        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.TerminatedState with record Merchant.TerminatedStateData(merchantId = terminateMerchant.merchantId, reason = terminateMerchant.reason, business = ActiveStateData.business, addedToMatchList = terminateMerchant.addToMatchList, terminatedAt = system.now)
-        tell event MerchantTerminated(merchantId = terminateMerchant.merchantId, reason = terminateMerchant.reason, addedToMatchList = terminateMerchant.addToMatchList, terminatedAt = system.now) to entity MerchantContext.Merchant
+        yield event MerchantTerminated(merchantId = terminateMerchant.merchantId, reason = terminateMerchant.reason, addedToMatchList = terminateMerchant.addToMatchList, terminatedAt = system.now, addToMatchList = terminateMerchant.addToMatchList)
+      }
+      on merchantSuspended: event MerchantSuspended is {
+        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.SuspendedState with record Merchant.SuspendedStateData(merchantId = merchantSuspended.merchantId, business = ActiveStateData.business, suspension = merchantSuspended.suspension, status = MerchantStatus.Suspended, contact = ActiveStateData.contact, banking = ActiveStateData.banking, pricing = ActiveStateData.pricing, riskLevel = ActiveStateData.riskLevel, activatedAt = ActiveStateData.activatedAt)
+      }
+      on merchantTerminated: event MerchantTerminated is {
+        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.TerminatedState with record Merchant.TerminatedStateData(merchantId = merchantTerminated.merchantId, reason = merchantTerminated.reason, business = ActiveStateData.business, addedToMatchList = merchantTerminated.addToMatchList, terminatedAt = merchantTerminated.terminatedAt)
+      }
+      on updatePricing: command UpdatePricing is {
+        yield event PricingUpdated(merchantId = updatePricing.merchantId, newPricing = updatePricing.newPricing, effectiveDate = updatePricing.effectiveDate, oldPricing = ActiveStateData.pricing, updatedAt = system.now)
+      }
+      on pricingUpdated: event PricingUpdated is {
+        set field Merchant.ActiveState.pricing to pricingUpdated.newPricing
       }
     } with {
       briefly "While ActiveState"
@@ -777,12 +819,16 @@ entity Merchant as router is {
   state SuspendedState of record Merchant.SuspendedStateData is {
     initial handler SuspendedStateHandler is {
       on reactivateMerchant: command ReactivateMerchant is {
-        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ActiveState with record Merchant.ActiveStateData(merchantId = reactivateMerchant.merchantId, business = SuspendedStateData.business, contact = SuspendedStateData.contact, banking = SuspendedStateData.banking, pricing = SuspendedStateData.pricing, riskLevel = SuspendedStateData.riskLevel, status = SuspendedStateData.status, activatedAt = SuspendedStateData.activatedAt)
-        tell event MerchantReactivated(merchantId = reactivateMerchant.merchantId, notes = reactivateMerchant.notes, reactivatedAt = system.now) to entity MerchantContext.Merchant
+        yield event MerchantReactivated(merchantId = reactivateMerchant.merchantId, notes = reactivateMerchant.notes, reactivatedAt = system.now)
       }
       on terminateMerchant: command TerminateMerchant is {
-        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.TerminatedState with record Merchant.TerminatedStateData(merchantId = terminateMerchant.merchantId, reason = terminateMerchant.reason, business = SuspendedStateData.business, addedToMatchList = terminateMerchant.addToMatchList, terminatedAt = system.now)
-        tell event MerchantTerminated(merchantId = terminateMerchant.merchantId, reason = terminateMerchant.reason, addedToMatchList = terminateMerchant.addToMatchList, terminatedAt = system.now) to entity MerchantContext.Merchant
+        yield event MerchantTerminated(merchantId = terminateMerchant.merchantId, reason = terminateMerchant.reason, addedToMatchList = terminateMerchant.addToMatchList, terminatedAt = system.now, addToMatchList = terminateMerchant.addToMatchList)
+      }
+      on merchantTerminated: event MerchantTerminated is {
+        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.TerminatedState with record Merchant.TerminatedStateData(merchantId = merchantTerminated.merchantId, reason = merchantTerminated.reason, business = SuspendedStateData.business, addedToMatchList = merchantTerminated.addToMatchList, terminatedAt = merchantTerminated.terminatedAt)
+      }
+      on merchantReactivated: event MerchantReactivated is {
+        morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ActiveState with record Merchant.ActiveStateData(merchantId = merchantReactivated.merchantId, business = SuspendedStateData.business, contact = SuspendedStateData.contact, banking = SuspendedStateData.banking, pricing = SuspendedStateData.pricing, riskLevel = SuspendedStateData.riskLevel, status = MerchantStatus.Active, activatedAt = SuspendedStateData.activatedAt)
       }
     } with {
       briefly "While SuspendedState"
@@ -804,42 +850,12 @@ entity Merchant as router is {
   }
   // Handler
   handler MerchantHandler is {
-    on init(business: type BusinessInfo, contact: type ContactInfo, banking: type BankingInfo, volume: type ProcessingVolume) is {
-      morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ApplicationState with record Merchant.ApplicationStateData(merchantId = self.id, business = business, contact = contact, banking = banking, volume = volume, status = prompt("the status of this application state data"), submittedAt = prompt("the submitted at of this application state data"))
-      tell event ApplicationSubmitted(merchantId = self.id, business = business, contact = contact, submittedAt = prompt("the submitted at of this application submitted")) to entity MerchantContext.Merchant
-    }
-    on declineApplication: command DeclineApplication is {
-      tell event ApplicationDeclined(merchantId = declineApplication.merchantId, reason = declineApplication.reason, declinedAt = system.now) to entity MerchantContext.Merchant
-    }
-    on updatePricing: command UpdatePricing is {
-      tell event PricingUpdated(merchantId = updatePricing.merchantId, newPricing = updatePricing.newPricing, effectiveDate = updatePricing.effectiveDate, oldPricing = prompt("the old pricing of this pricing updated"), updatedAt = system.now) to entity MerchantContext.Merchant
+    on init(business: type BusinessInfo, contact: type ContactInfo, banking: type BankingInfo, volume: type ProcessingVolume, submittedAt: TimeStamp) is {
+      morph entity MerchantContext.Merchant to state MerchantContext.Merchant.ApplicationState with record Merchant.ApplicationStateData(merchantId = self.id, business = business, contact = contact, banking = banking, volume = volume, status = MerchantStatus.Applied, submittedAt = submittedAt, declineReason = empty)
+      send event ApplicationSubmitted(merchantId = self.id, business = business, contact = contact, submittedAt = submittedAt) to outlet MerchantContext.Merchant.MerchantEvents2
     }
     on getMerchant: query GetMerchant is {
       reply result MerchantResult(merchantId = getMerchant.merchantId, business = prompt("the business of this merchant result"), status = prompt("the status of this merchant result"))
-    }
-    on applicationApproved: event ApplicationApproved is {
-      do "apply ApplicationApproved to the merchant so it can be persisted and replayed"
-    }
-    on applicationDeclined: event ApplicationDeclined is {
-      do "apply ApplicationDeclined to the merchant so it can be persisted and replayed"
-    }
-    on applicationSubmitted: event ApplicationSubmitted is {
-      do "apply ApplicationSubmitted to the merchant so it can be persisted and replayed"
-    }
-    on merchantActivated: event MerchantActivated is {
-      do "apply MerchantActivated to the merchant so it can be persisted and replayed"
-    }
-    on merchantReactivated: event MerchantReactivated is {
-      do "apply MerchantReactivated to the merchant so it can be persisted and replayed"
-    }
-    on merchantSuspended: event MerchantSuspended is {
-      do "apply MerchantSuspended to the merchant so it can be persisted and replayed"
-    }
-    on merchantTerminated: event MerchantTerminated is {
-      do "apply MerchantTerminated to the merchant so it can be persisted and replayed"
-    }
-    on pricingUpdated: event PricingUpdated is {
-      do "apply PricingUpdated to the merchant so it can be persisted and replayed"
     }
   } with {
     briefly "Processes merchant commands"

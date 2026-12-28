@@ -103,41 +103,41 @@ context LoanContext as router is {
       forward getLoan to outlet LoanContext.LoanQueriesOut
     }
     on submitApplication: command LoanContext.SubmitApplication is {
-      let newLoan = create entity LoanContext.Loan(borrower = submitApplication.borrower, request = submitApplication.request)
+      let newLoan = create entity LoanContext.Loan(borrower = submitApplication.borrower, request = submitApplication.request, submittedAt = system.now)
       log newLoan
     }
     on requestDocuments: command Loan.RequestDocuments is {
-      send requestDocuments to outlet LoanContext.LoanCommandStreamOut
+      forward requestDocuments to outlet LoanContext.LoanCommandStreamOut
     }
     on uploadDocument: command Loan.UploadDocument is {
-      send uploadDocument to outlet LoanContext.LoanCommandStreamOut
+      forward uploadDocument to outlet LoanContext.LoanCommandStreamOut
     }
     on reviewDocument: command Loan.ReviewDocument is {
-      send reviewDocument to outlet LoanContext.LoanCommandStreamOut
+      forward reviewDocument to outlet LoanContext.LoanCommandStreamOut
     }
     on sendToUnderwriting: command Loan.SendToUnderwriting is {
-      send sendToUnderwriting to outlet LoanContext.LoanCommandStreamOut
+      forward sendToUnderwriting to outlet LoanContext.LoanCommandStreamOut
     }
     on approveLoan: command Loan.ApproveLoan is {
-      send approveLoan to outlet LoanContext.LoanCommandStreamOut
+      forward approveLoan to outlet LoanContext.LoanCommandStreamOut
     }
     on conditionallyApproveLoan: command Loan.ConditionallyApproveLoan is {
-      send conditionallyApproveLoan to outlet LoanContext.LoanCommandStreamOut
+      forward conditionallyApproveLoan to outlet LoanContext.LoanCommandStreamOut
     }
     on declineLoan: command Loan.DeclineLoan is {
-      send declineLoan to outlet LoanContext.LoanCommandStreamOut
+      forward declineLoan to outlet LoanContext.LoanCommandStreamOut
     }
     on acceptOffer: command Loan.AcceptOffer is {
-      send acceptOffer to outlet LoanContext.LoanCommandStreamOut
+      forward acceptOffer to outlet LoanContext.LoanCommandStreamOut
     }
     on scheduleClosing: command Loan.ScheduleClosing is {
-      send scheduleClosing to outlet LoanContext.LoanCommandStreamOut
+      forward scheduleClosing to outlet LoanContext.LoanCommandStreamOut
     }
     on fundLoan: command Loan.FundLoan is {
-      send fundLoan to outlet LoanContext.LoanCommandStreamOut
+      forward fundLoan to outlet LoanContext.LoanCommandStreamOut
     }
     on withdrawApplication: command Loan.WithdrawApplication is {
-      send withdrawApplication to outlet LoanContext.LoanCommandStreamOut
+      forward withdrawApplication to outlet LoanContext.LoanCommandStreamOut
     }
     on loanResult: result Loan.LoanResult is {
       send loanResult to outlet LoanContext.LoanResultStreamOut
@@ -199,13 +199,17 @@ context LoanContext as router is {
       |The model's side of the CreditDecisioningService conversation.
     }
   }
-  adaptor FromDisbursementService from context DisbursementService as flow is { 
+  adaptor FromDisbursementService from context DisbursementService as merge is { 
+    inlet LoanAnswers is event Loan.LoanFunded
     inlet FromDisbursementServiceIn is event DisbursementService.FundsDisbursed
     outlet FromDisbursementServiceToLoanContext is command Loan.FundLoan
     handler FromDisbursementServiceHandler is {
       on fundsDisbursed: event DisbursementService.FundsDisbursed is {
         let item0: type Loan.FundLoan = prompt("translate the fundsDisbursed event into a FundLoan, money actually reaching the borrower is what funds the loan")
         send item0 to outlet LoanContext.FromDisbursementService.FromDisbursementServiceToLoanContext
+      }
+      on loanFunded: event Loan.LoanFunded is {
+        log loanFunded
       }
       on other is {
         error "Unexpected message for adaptor FromDisbursementService"
@@ -289,13 +293,17 @@ context LoanContext as router is {
       |The model's side of the DocumentStorageService conversation.
     }
   }
-  adaptor FromDocumentVerificationService from context DocumentVerificationService as flow is { 
+  adaptor FromDocumentVerificationService from context DocumentVerificationService as merge is { 
+    inlet LoanAnswers is event Loan.DocumentReviewed
     inlet FromDocumentVerificationServiceIn is event DocumentVerificationService.DocumentVerified
     outlet FromDocumentVerificationServiceToLoanContext is command Loan.ReviewDocument
     handler FromDocumentVerificationServiceHandler is {
       on documentVerified: event DocumentVerificationService.DocumentVerified is {
         let item0: type Loan.ReviewDocument = prompt("translate the documentVerified event into a ReviewDocument, a verified document is what the review records")
         send item0 to outlet LoanContext.FromDocumentVerificationService.FromDocumentVerificationServiceToLoanContext
+      }
+      on documentReviewed: event Loan.DocumentReviewed is {
+        log documentReviewed
       }
       on other is {
         error "Unexpected message for adaptor FromDocumentVerificationService"
@@ -1183,7 +1191,11 @@ context LoanContext as router is {
       |Maintains loan origination analytics data.
     }
   }
+  connector 'FromDisbursementService Loan Answers' is from outlet LoanContext.LoanEventSplit.LoanEventSplitToFromDisbursementService to inlet LoanContext.FromDisbursementService.LoanAnswers
+  connector 'FromDocumentVerificationService Loan Answers' is from outlet LoanContext.LoanEventSplit.LoanEventSplitToFromDocumentVerificationService to inlet LoanContext.FromDocumentVerificationService.LoanAnswers
   streamlet LoanEventSplit as split is {
+    outlet LoanEventSplitToFromDisbursementService is event Loan.LoanFunded
+    outlet LoanEventSplitToFromDocumentVerificationService is event Loan.DocumentReviewed
     outlet LoanEventSplitToToNotificationService is type LoanEvent
     outlet LoanEventSplitToToIncomeVerificationService is type LoanEvent
     outlet LoanEventSplitToToEmploymentVerificationService is type LoanEvent
@@ -1209,6 +1221,7 @@ context LoanContext as router is {
         send documentUploaded to outlet LoanEventSplitToToDocumentStorageService
       }
       on documentReviewed: event Loan.DocumentReviewed is {
+        send documentReviewed to outlet LoanEventSplitToFromDocumentVerificationService
         send documentReviewed to outlet LoanEventSplitToLoanAnalytics
       }
       on sentToUnderwriting: event Loan.SentToUnderwriting is {
@@ -1234,6 +1247,7 @@ context LoanContext as router is {
         send closingScheduled to outlet LoanEventSplitToLoanAnalytics
       }
       on loanFunded: event Loan.LoanFunded is {
+        send loanFunded to outlet LoanEventSplitToFromDisbursementService
         send loanFunded to outlet LoanEventSplitToLoanAnalytics
         send loanFunded to outlet LoanEventSplitToToNotificationService
         send loanFunded to outlet LoanEventSplitToToDisbursementService

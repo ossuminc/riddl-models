@@ -119,32 +119,32 @@ context DecisionContext as router is {
       forward getDecision to outlet DecisionContext.DecisionQueriesOut
     }
     on evaluateApplication: command DecisionContext.EvaluateApplication is {
-      let newDecision = create entity DecisionContext.Decision(applicationId = evaluateApplication.applicationId, applicant = evaluateApplication.applicant, request = evaluateApplication.request)
+      let newDecision = create entity DecisionContext.Decision(applicationId = evaluateApplication.applicationId, applicant = evaluateApplication.applicant, request = evaluateApplication.request, startedAt = system.now)
       log newDecision
     }
     on addBureauData: command Decision.AddBureauData is {
-      send addBureauData to outlet DecisionContext.DecisionCommandStreamOut
+      forward addBureauData to outlet DecisionContext.DecisionCommandStreamOut
     }
     on calculateScore: command Decision.CalculateScore is {
-      send calculateScore to outlet DecisionContext.DecisionCommandStreamOut
+      forward calculateScore to outlet DecisionContext.DecisionCommandStreamOut
     }
     on applyPolicy: command Decision.ApplyPolicy is {
-      send applyPolicy to outlet DecisionContext.DecisionCommandStreamOut
+      forward applyPolicy to outlet DecisionContext.DecisionCommandStreamOut
     }
     on renderDecision: command Decision.RenderDecision is {
-      send renderDecision to outlet DecisionContext.DecisionCommandStreamOut
+      forward renderDecision to outlet DecisionContext.DecisionCommandStreamOut
     }
     on referToUnderwriter: command Decision.ReferToUnderwriter is {
-      send referToUnderwriter to outlet DecisionContext.DecisionCommandStreamOut
+      forward referToUnderwriter to outlet DecisionContext.DecisionCommandStreamOut
     }
     on approveManually: command Decision.ApproveManually is {
-      send approveManually to outlet DecisionContext.DecisionCommandStreamOut
+      forward approveManually to outlet DecisionContext.DecisionCommandStreamOut
     }
     on declineManually: command Decision.DeclineManually is {
-      send declineManually to outlet DecisionContext.DecisionCommandStreamOut
+      forward declineManually to outlet DecisionContext.DecisionCommandStreamOut
     }
     on overrideDecision: command Decision.OverrideDecision is {
-      send overrideDecision to outlet DecisionContext.DecisionCommandStreamOut
+      forward overrideDecision to outlet DecisionContext.DecisionCommandStreamOut
     }
     on decisionQueryResult: result Decision.DecisionQueryResult is {
       send decisionQueryResult to outlet DecisionContext.DecisionQueryResultStreamOut
@@ -162,7 +162,8 @@ context DecisionContext as router is {
   }
   connector 'DecisionCommand Stream Intake' is from outlet DecisionContext.DecisionCommandStreamOut to inlet DecisionContext.Decision.DecisionCommands
   connector 'DecisionQueryResult Stream Egress' is from outlet DecisionContext.Decision.DecisionReplies to inlet DecisionContext.DecisionQueryResultStreamIn
-  adaptor FromCreditBureauService from context CreditBureauService as flow is { 
+  adaptor FromCreditBureauService from context CreditBureauService as merge is { 
+    inlet DecisionAnswers is type DecisionEvent
     inlet FromCreditBureauServiceIn is event CreditBureauService.CreditReportReceived
     outlet FromCreditBureauServiceToDecisionContext is type DecisionContext.FromCreditBureauServiceCommand
     handler FromCreditBureauServiceHandler is {
@@ -170,6 +171,12 @@ context DecisionContext as router is {
         send command Decision.AddBureauData(decisionId = creditReportReceived.decisionId, bureauData = creditReportReceived.bureauData) to outlet DecisionContext.FromCreditBureauService.FromCreditBureauServiceToDecisionContext
         let calculateScore: type Decision.CalculateScore = prompt("the score the decision computes once the bureau's report is in")
         send calculateScore to outlet DecisionContext.FromCreditBureauService.FromCreditBureauServiceToDecisionContext
+      }
+      on bureauDataAdded: event Decision.BureauDataAdded is {
+        log bureauDataAdded
+      }
+      on scoreCalculated: event Decision.ScoreCalculated is {
+        log scoreCalculated
       }
       on other is {
         error "Unexpected message for adaptor FromCreditBureauService"
@@ -379,7 +386,8 @@ context DecisionContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromPolicyEngineService from context PolicyEngineService as flow is { 
+  adaptor FromPolicyEngineService from context PolicyEngineService as merge is { 
+    inlet DecisionAnswers is type DecisionEvent
     inlet FromPolicyEngineServiceIn is event PolicyEngineService.PolicyEvaluated
     outlet FromPolicyEngineServiceToDecisionContext is type DecisionContext.FromPolicyEngineServiceCommand
     handler FromPolicyEngineServiceHandler is {
@@ -387,6 +395,12 @@ context DecisionContext as router is {
         let applyPolicy: type Decision.ApplyPolicy = prompt("the policy rules the engine evaluated, recorded on the decision before it is rendered")
         send applyPolicy to outlet DecisionContext.FromPolicyEngineService.FromPolicyEngineServiceToDecisionContext
         send command Decision.RenderDecision(decisionId = policyEvaluated.decisionId, result = prompt("the result for this RenderDecision"), finalScore = prompt("the finalScore for this RenderDecision")) to outlet DecisionContext.FromPolicyEngineService.FromPolicyEngineServiceToDecisionContext
+      }
+      on policyApplied: event Decision.PolicyApplied is {
+        log policyApplied
+      }
+      on decisionRendered: event Decision.DecisionRendered is {
+        log decisionRendered
       }
       on other is {
         error "Unexpected message for adaptor FromPolicyEngineService"
@@ -1063,7 +1077,11 @@ context DecisionContext as router is {
       |Maintains credit decisioning analytics data.
     }
   }
+  connector 'FromCreditBureauService Decision Answers' is from outlet DecisionContext.DecisionEventSplit.DecisionEventSplitToFromCreditBureauService to inlet DecisionContext.FromCreditBureauService.DecisionAnswers
+  connector 'FromPolicyEngineService Decision Answers' is from outlet DecisionContext.DecisionEventSplit.DecisionEventSplitToFromPolicyEngineService to inlet DecisionContext.FromPolicyEngineService.DecisionAnswers
   streamlet DecisionEventSplit as split is {
+    outlet DecisionEventSplitToFromCreditBureauService is type DecisionEvent
+    outlet DecisionEventSplitToFromPolicyEngineService is type DecisionEvent
     outlet DecisionEventSplitToToPolicyEngineService is type DecisionEvent
     outlet DecisionEventSplitToToNotificationService is type DecisionEvent
     outlet DecisionEventSplitToToIncomeService is type DecisionEvent
@@ -1081,16 +1099,20 @@ context DecisionContext as router is {
         send applicationEvaluationStarted to outlet DecisionEventSplitToToCreditBureauService
       }
       on bureauDataAdded: event Decision.BureauDataAdded is {
+        send bureauDataAdded to outlet DecisionEventSplitToFromCreditBureauService
         send bureauDataAdded to outlet DecisionEventSplitToDecisionAnalytics
       }
       on scoreCalculated: event Decision.ScoreCalculated is {
+        send scoreCalculated to outlet DecisionEventSplitToFromCreditBureauService
         send scoreCalculated to outlet DecisionEventSplitToDecisionAnalytics
         send scoreCalculated to outlet DecisionEventSplitToToPolicyEngineService
       }
       on policyApplied: event Decision.PolicyApplied is {
+        send policyApplied to outlet DecisionEventSplitToFromPolicyEngineService
         send policyApplied to outlet DecisionEventSplitToDecisionAnalytics
       }
       on decisionRendered: event Decision.DecisionRendered is {
+        send decisionRendered to outlet DecisionEventSplitToFromPolicyEngineService
         send decisionRendered to outlet DecisionEventSplitToDecisionAnalytics
         send decisionRendered to outlet DecisionEventSplitToToNotificationService
       }

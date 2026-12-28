@@ -1,5 +1,5 @@
 // Trade Settlement - Settlement Entity
-entity Settlement as router is {
+event-sourced entity Settlement as router is {
   type SettlementCommand is one of {
     Settlement.MatchTrade or Settlement.AffirmTrade or Settlement.SendInstructions or Settlement.ConfirmSettlement or Settlement.RecordPartialSettlement or Settlement.FailSettlement or Settlement.RetrySettlement or Settlement.CancelSettlement or Settlement.HoldSettlement or Settlement.ReleaseHold
   } with {
@@ -24,7 +24,7 @@ entity Settlement as router is {
   inlet SettlementCommands is type SettlementCommand
   outlet SettlementEvents2 is type SettlementEvent
   // Commands
-  command MatchTrade is {
+  command MatchTrade yields event TradeMatched is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -43,7 +43,7 @@ entity Settlement as router is {
       |Records trade match with counterparty.
     }
   }
-  command AffirmTrade is {
+  command AffirmTrade yields event TradeAffirmed is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -62,7 +62,7 @@ entity Settlement as router is {
       |Counterparty affirms trade details.
     }
   }
-  command SendInstructions is {
+  command SendInstructions yields event InstructionsSent is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -81,7 +81,7 @@ entity Settlement as router is {
       |Sends settlement instructions to custodian.
     }
   }
-  command ConfirmSettlement is {
+  command ConfirmSettlement yields event SettlementConfirmed is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -100,7 +100,7 @@ entity Settlement as router is {
       |Confirms successful settlement.
     }
   }
-  command RecordPartialSettlement is {
+  command RecordPartialSettlement yields event PartialSettlementRecorded is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -119,7 +119,7 @@ entity Settlement as router is {
       |Records partial settlement.
     }
   }
-  command FailSettlement is {
+  command FailSettlement yields event SettlementFailed is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -138,7 +138,7 @@ entity Settlement as router is {
       |Records settlement failure.
     }
   }
-  command RetrySettlement is {
+  command RetrySettlement yields event SettlementRetried is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -157,7 +157,7 @@ entity Settlement as router is {
       |Retries failed settlement.
     }
   }
-  command CancelSettlement is {
+  command CancelSettlement yields event SettlementCanceled is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -182,7 +182,7 @@ entity Settlement as router is {
       |Cancels pending settlement.
     }
   }
-  command HoldSettlement is {
+  command HoldSettlement yields event SettlementOnHold is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -201,7 +201,7 @@ entity Settlement as router is {
       |Places settlement on hold.
     }
   }
-  command ReleaseHold is {
+  command ReleaseHold yields event HoldReleased is {
     settlementId: SettlementId with {
       briefly "Settlement ID"
       described as {
@@ -303,6 +303,9 @@ entity Settlement as router is {
         |Send time.
       }
     }
+    instructionsSentAt: TimeStamp with {
+      briefly "Instructions sent at"
+    }
   } with {
     briefly "Instructions sent"
     described as {
@@ -397,6 +400,9 @@ entity Settlement as router is {
         |Retry time.
       }
     }
+    initiatedAt: TimeStamp with {
+      briefly "Initiated at"
+    }
   } with {
     briefly "Settlement retried"
     described as {
@@ -421,6 +427,9 @@ entity Settlement as router is {
       described as {
         |Cancel time.
       }
+    }
+    failure: FailureInfo with {
+      briefly "Failure"
     }
   } with {
     briefly "Settlement canceled"
@@ -516,6 +525,18 @@ entity Settlement as router is {
         |Number of failed attempts so far; RetrySettlement adds one.
       }
     }
+    affirmedBy: CounterpartyId? with {
+      briefly "affirmedBy"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    holdReason: String(1,200)? with {
+      briefly "holdReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Pending state data"
     described as {
@@ -569,6 +590,12 @@ entity Settlement as router is {
       briefly "Retries"
       described as {
         |Number of failed attempts so far; RetrySettlement adds one.
+      }
+    }
+    holdReason: String(1,200)? with {
+      briefly "holdReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -700,12 +727,43 @@ entity Settlement as router is {
   state PendingState of record Settlement.PendingStateData is {
     initial handler PendingStateHandler is {
       on sendInstructions: command SendInstructions is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = sendInstructions.settlementId, instructions = sendInstructions.instructions, trade = PendingStateData.trade, status = PendingStateData.status, settledQuantity = 0, settledAmount = 0, instructionsSentAt = system.now, retryCount = PendingStateData.retryCount)
-        tell event InstructionsSent(settlementId = sendInstructions.settlementId, instructions = sendInstructions.instructions, sentAt = system.now) to entity SettlementContext.Settlement
+        yield event InstructionsSent(settlementId = sendInstructions.settlementId, instructions = sendInstructions.instructions, sentAt = system.now, instructionsSentAt = system.now)
       }
       on cancelSettlement: command CancelSettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = cancelSettlement.settlementId, trade = PendingStateData.trade, failure = cancelSettlement.failure, settledQuantity = 0, retryCount = PendingStateData.retryCount, status = PendingStateData.status)
-        tell event SettlementCanceled(settlementId = cancelSettlement.settlementId, reason = cancelSettlement.reason, canceledAt = system.now) to entity SettlementContext.Settlement
+        yield event SettlementCanceled(settlementId = cancelSettlement.settlementId, reason = cancelSettlement.reason, canceledAt = system.now, failure = cancelSettlement.failure)
+      }
+      on instructionsSent: event InstructionsSent is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = instructionsSent.settlementId, instructions = instructionsSent.instructions, trade = PendingStateData.trade, status = PendingStateData.status, settledQuantity = 0, settledAmount = 0, instructionsSentAt = instructionsSent.instructionsSentAt, retryCount = PendingStateData.retryCount, holdReason = empty)
+      }
+      on settlementCanceled: event SettlementCanceled is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = settlementCanceled.settlementId, trade = PendingStateData.trade, failure = settlementCanceled.failure, settledQuantity = 0, retryCount = PendingStateData.retryCount, status = SettlementStatus.Failed)
+      }
+      on matchTrade: command MatchTrade is {
+        yield event TradeMatched(settlementId = matchTrade.settlementId, matching = matchTrade.matching)
+      }
+      on tradeMatched: event TradeMatched is {
+        set field Settlement.PendingState.matchingResult to tradeMatched.matching
+      }
+      on releaseHold: command ReleaseHold is {
+        yield event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now)
+      }
+      on holdReleased: event HoldReleased is {
+        set field Settlement.PendingState.holdReason to empty
+      }
+      on holdSettlement: command HoldSettlement is {
+        yield event SettlementOnHold(settlementId = holdSettlement.settlementId, reason = holdSettlement.reason, heldAt = system.now)
+      }
+      on settlementOnHold: event SettlementOnHold is {
+        set field Settlement.PendingState.status to SettlementStatus.OnHold
+        set field Settlement.PendingState.holdReason to settlementOnHold.reason
+      }
+      on affirmTrade: command AffirmTrade is {
+        yield event TradeAffirmed(settlementId = affirmTrade.settlementId, affirmedBy = affirmTrade.affirmedBy, affirmedAt = system.now)
+      }
+      on tradeAffirmed: event TradeAffirmed is {
+        set field Settlement.PendingState.affirmed to true
+        set field Settlement.PendingState.affirmedBy to tradeAffirmed.affirmedBy
+        set field Settlement.PendingState.status to SettlementStatus.Affirmed
       }
     } with {
       briefly "While PendingState"
@@ -722,12 +780,37 @@ entity Settlement as router is {
   state InProcessState of record Settlement.InProcessStateData is {
     initial handler InProcessStateHandler is {
       on confirmSettlement: command ConfirmSettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.SettledState with record Settlement.SettledStateData(settlementId = confirmSettlement.settlementId, confirmation = confirmSettlement.confirmation, trade = InProcessStateData.trade, totalSettledQuantity = InProcessStateData.settledQuantity, totalSettledAmount = InProcessStateData.settledAmount)
-        tell event SettlementConfirmed(settlementId = confirmSettlement.settlementId, confirmation = confirmSettlement.confirmation) to entity SettlementContext.Settlement
+        yield event SettlementConfirmed(settlementId = confirmSettlement.settlementId, confirmation = confirmSettlement.confirmation)
       }
       on failSettlement: command FailSettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = failSettlement.settlementId, failure = failSettlement.failure, trade = InProcessStateData.trade, settledQuantity = InProcessStateData.settledQuantity, retryCount = InProcessStateData.retryCount, status = InProcessStateData.status)
-        tell event SettlementFailed(settlementId = failSettlement.settlementId, failure = failSettlement.failure) to entity SettlementContext.Settlement
+        yield event SettlementFailed(settlementId = failSettlement.settlementId, failure = failSettlement.failure)
+      }
+      on settlementConfirmed: event SettlementConfirmed is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.SettledState with record Settlement.SettledStateData(settlementId = settlementConfirmed.settlementId, confirmation = settlementConfirmed.confirmation, trade = InProcessStateData.trade, totalSettledQuantity = InProcessStateData.settledQuantity, totalSettledAmount = InProcessStateData.settledAmount)
+      }
+      on settlementFailed: event SettlementFailed is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = settlementFailed.settlementId, failure = settlementFailed.failure, trade = InProcessStateData.trade, settledQuantity = InProcessStateData.settledQuantity, retryCount = InProcessStateData.retryCount, status = SettlementStatus.Failed)
+      }
+      on recordPartialSettlement: command RecordPartialSettlement is {
+        yield event PartialSettlementRecorded(settlementId = recordPartialSettlement.settlementId, partialConfirmation = recordPartialSettlement.partialConfirmation, remainingQuantity = InProcessStateData.trade.quantity - (InProcessStateData.settledQuantity + recordPartialSettlement.partialConfirmation.settledQuantity), remainingAmount = InProcessStateData.trade.netAmount - (InProcessStateData.settledAmount + recordPartialSettlement.partialConfirmation.settledAmount))
+      }
+      on partialSettlementRecorded: event PartialSettlementRecorded is {
+        set field Settlement.InProcessState.settledQuantity to InProcessStateData.settledQuantity + partialSettlementRecorded.partialConfirmation.settledQuantity
+        set field Settlement.InProcessState.settledAmount to InProcessStateData.settledAmount + partialSettlementRecorded.partialConfirmation.settledAmount
+        set field Settlement.InProcessState.status to SettlementStatus.PartiallySettled
+      }
+      on releaseHold: command ReleaseHold is {
+        yield event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now)
+      }
+      on holdReleased: event HoldReleased is {
+        set field Settlement.InProcessState.holdReason to empty
+      }
+      on holdSettlement: command HoldSettlement is {
+        yield event SettlementOnHold(settlementId = holdSettlement.settlementId, reason = holdSettlement.reason, heldAt = system.now)
+      }
+      on settlementOnHold: event SettlementOnHold is {
+        set field Settlement.InProcessState.status to SettlementStatus.OnHold
+        set field Settlement.InProcessState.holdReason to settlementOnHold.reason
       }
     } with {
       briefly "While InProcessState"
@@ -750,8 +833,10 @@ entity Settlement as router is {
   state FailedState of record Settlement.FailedStateData is {
     initial handler FailedStateHandler is {
       on retrySettlement: command RetrySettlement is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = retrySettlement.settlementId, trade = FailedStateData.trade, status = FailedStateData.status, matchingResult = empty, affirmed = false, initiatedAt = system.now, retryCount = FailedStateData.retryCount + 1)
-        tell event SettlementRetried(settlementId = retrySettlement.settlementId, newSettlementDate = retrySettlement.newSettlementDate, retriedAt = system.now) to entity SettlementContext.Settlement
+        yield event SettlementRetried(settlementId = retrySettlement.settlementId, newSettlementDate = retrySettlement.newSettlementDate, retriedAt = system.now, initiatedAt = system.now)
+      }
+      on settlementRetried: event SettlementRetried is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = settlementRetried.settlementId, trade = FailedStateData.trade, status = SettlementStatus.Pending, matchingResult = empty, affirmed = false, initiatedAt = settlementRetried.initiatedAt, retryCount = FailedStateData.retryCount + 1, affirmedBy = empty, holdReason = empty)
       }
     } with {
       briefly "While FailedState"
@@ -767,60 +852,12 @@ entity Settlement as router is {
   }
   // Handler
   handler SettlementHandler is {
-    on init(trade: type TradeDetails) is {
-      morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = self.id, trade = trade, status = prompt("the status of this pending state data"), matchingResult = empty, affirmed = prompt("the affirmed of this pending state data"), initiatedAt = prompt("the initiated at of this pending state data"), retryCount = 0)
-      tell event SettlementInitiated(settlementId = self.id, trade = trade, initiatedAt = prompt("the initiated at of this settlement initiated")) to entity SettlementContext.Settlement
-    }
-    on matchTrade: command MatchTrade is {
-      tell event TradeMatched(settlementId = matchTrade.settlementId, matching = matchTrade.matching) to entity SettlementContext.Settlement
-    }
-    on affirmTrade: command AffirmTrade is {
-      tell event TradeAffirmed(settlementId = affirmTrade.settlementId, affirmedBy = affirmTrade.affirmedBy, affirmedAt = system.now) to entity SettlementContext.Settlement
-    }
-    on recordPartialSettlement: command RecordPartialSettlement is {
-      tell event PartialSettlementRecorded(settlementId = recordPartialSettlement.settlementId, partialConfirmation = recordPartialSettlement.partialConfirmation, remainingQuantity = prompt("the remaining quantity of this partial settlement recorded"), remainingAmount = prompt("the remaining amount of this partial settlement recorded")) to entity SettlementContext.Settlement
-    }
-    on holdSettlement: command HoldSettlement is {
-      tell event SettlementOnHold(settlementId = holdSettlement.settlementId, reason = holdSettlement.reason, heldAt = system.now) to entity SettlementContext.Settlement
-    }
-    on releaseHold: command ReleaseHold is {
-      tell event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now) to entity SettlementContext.Settlement
+    on init(trade: type TradeDetails, initiatedAt: TimeStamp) is {
+      morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = self.id, trade = trade, status = SettlementStatus.Pending, matchingResult = empty, affirmed = false, initiatedAt = initiatedAt, retryCount = 0, affirmedBy = empty, holdReason = empty)
+      send event SettlementInitiated(settlementId = self.id, trade = trade, initiatedAt = initiatedAt) to outlet SettlementContext.Settlement.SettlementEvents2
     }
     on getSettlement: query GetSettlement is {
       reply result SettlementResult(settlementId = getSettlement.settlementId, trade = prompt("the trade of this settlement result"), status = prompt("the status of this settlement result"))
-    }
-    on holdReleased: event HoldReleased is {
-      do "apply HoldReleased to the settlement so it can be persisted and replayed"
-    }
-    on instructionsSent: event InstructionsSent is {
-      do "apply InstructionsSent to the settlement so it can be persisted and replayed"
-    }
-    on partialSettlementRecorded: event PartialSettlementRecorded is {
-      do "apply PartialSettlementRecorded to the settlement so it can be persisted and replayed"
-    }
-    on settlementCanceled: event SettlementCanceled is {
-      do "apply SettlementCanceled to the settlement so it can be persisted and replayed"
-    }
-    on settlementConfirmed: event SettlementConfirmed is {
-      do "apply SettlementConfirmed to the settlement so it can be persisted and replayed"
-    }
-    on settlementFailed: event SettlementFailed is {
-      do "apply SettlementFailed to the settlement so it can be persisted and replayed"
-    }
-    on settlementInitiated: event SettlementInitiated is {
-      do "apply SettlementInitiated to the settlement so it can be persisted and replayed"
-    }
-    on settlementOnHold: event SettlementOnHold is {
-      do "apply SettlementOnHold to the settlement so it can be persisted and replayed"
-    }
-    on settlementRetried: event SettlementRetried is {
-      do "apply SettlementRetried to the settlement so it can be persisted and replayed"
-    }
-    on tradeAffirmed: event TradeAffirmed is {
-      do "apply TradeAffirmed to the settlement so it can be persisted and replayed"
-    }
-    on tradeMatched: event TradeMatched is {
-      do "apply TradeMatched to the settlement so it can be persisted and replayed"
     }
   } with {
     briefly "Processes settlement commands"

@@ -1,5 +1,5 @@
 // Order Management - Trading Order Entity
-entity TradingOrder as router is {
+event-sourced entity TradingOrder as router is {
   type TradingOrderCommand is one of {
     TradingOrder.AcknowledgeOrder or TradingOrder.ReportExecution or TradingOrder.AmendOrder or TradingOrder.CancelOrder or TradingOrder.RejectOrder or TradingOrder.ExpireOrder or TradingOrder.FillOrder or TradingOrder.SuspendOrder or TradingOrder.ResumeOrder
   } with {
@@ -24,7 +24,7 @@ entity TradingOrder as router is {
   inlet TradingOrderCommands is type TradingOrderCommand
   outlet TradingOrderEvents is type TradingOrderEvent
   // Commands
-  command AcknowledgeOrder is {
+  command AcknowledgeOrder yields event OrderAcknowledged is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -43,7 +43,7 @@ entity TradingOrder as router is {
       |Confirms order received by broker.
     }
   }
-  command ReportExecution is {
+  command ReportExecution yields event ExecutionReported is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -62,7 +62,7 @@ entity TradingOrder as router is {
       |Reports a trade execution.
     }
   }
-  command AmendOrder is {
+  command AmendOrder yields event OrderAmended is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -87,7 +87,7 @@ entity TradingOrder as router is {
       |Modifies an existing order.
     }
   }
-  command CancelOrder is {
+  command CancelOrder yields event OrderCanceled is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -118,7 +118,7 @@ entity TradingOrder as router is {
       |Cancels an open order.
     }
   }
-  command RejectOrder is {
+  command RejectOrder yields event OrderRejected is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -143,7 +143,7 @@ entity TradingOrder as router is {
       |Rejects an order.
     }
   }
-  command ExpireOrder is {
+  command ExpireOrder yields event OrderExpired is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -162,7 +162,7 @@ entity TradingOrder as router is {
       |Marks order as expired.
     }
   }
-  command FillOrder is {
+  command FillOrder yields event OrderFilled is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -187,7 +187,7 @@ entity TradingOrder as router is {
       |Marks order as completely filled.
     }
   }
-  command SuspendOrder is {
+  command SuspendOrder yields event OrderSuspended is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -206,7 +206,7 @@ entity TradingOrder as router is {
       |Suspends order execution.
     }
   }
-  command ResumeOrder is {
+  command ResumeOrder yields event OrderResumed is {
     orderId: OrderId with {
       briefly "Order ID"
       described as {
@@ -418,6 +418,12 @@ entity TradingOrder as router is {
         |Quantity filled before cancel.
       }
     }
+    closedAt: TimeStamp with {
+      briefly "Closed at"
+    }
+    closedReason: String(1,200) with {
+      briefly "Closed reason"
+    }
   } with {
     briefly "Order canceled"
     described as {
@@ -442,6 +448,12 @@ entity TradingOrder as router is {
       described as {
         |Rejection time.
       }
+    }
+    closedAt: TimeStamp with {
+      briefly "Closed at"
+    }
+    closedReason: String(1,200) with {
+      briefly "Closed reason"
     }
   } with {
     briefly "Order rejected"
@@ -578,6 +590,18 @@ entity TradingOrder as router is {
       briefly "Placed"
       described as {
         |Placement time.
+      }
+    }
+    amendments: OrderAmended* with {
+      briefly "amendments"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    suspensionReason: String(1,200)? with {
+      briefly "suspensionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -736,27 +760,67 @@ entity TradingOrder as router is {
         when OpenStateData.partialExecutions == empty then
           error "an order cannot be filled before an execution is reported"
         else
-          morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.FilledState with record TradingOrder.FilledStateData(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, details = OpenStateData.details, executions = OpenStateData.partialExecutions, totalCommission = sum of OpenStateData.partialExecutions as e by e.commission, totalFees = sum of OpenStateData.partialExecutions as e by e.fees, filledAt = system.now)
-          tell event OrderFilled(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, totalCommission = prompt("the total commission of this order filled"), totalFees = prompt("the total fees of this order filled"), filledAt = system.now) to entity OrderContext.TradingOrder
+          yield event OrderFilled(orderId = fillOrder.orderId, totalQuantity = fillOrder.totalQuantity, avgPrice = fillOrder.avgPrice, totalCommission = sum of OpenStateData.partialExecutions as execution by execution.commission, totalFees = sum of OpenStateData.partialExecutions as execution by execution.fees, filledAt = system.now)
         end
       }
       on cancelOrder: command CancelOrder is {
-        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = cancelOrder.orderId, details = OpenStateData.details, finalStatus = OrderStatus.Canceled, priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = cancelOrder.closedReason, closedAt = system.now)
-        tell event OrderCanceled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, canceledBy = cancelOrder.canceledBy, canceledAt = system.now, filledQuantity = prompt("the filled quantity of this order canceled")) to entity OrderContext.TradingOrder
+        yield event OrderCanceled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, canceledBy = cancelOrder.canceledBy, canceledAt = system.now, filledQuantity = OpenStateData.filledQuantity, closedReason = cancelOrder.closedReason, closedAt = system.now)
       }
       on rejectOrder: command RejectOrder is {
-        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = rejectOrder.orderId, details = OpenStateData.details, finalStatus = OrderStatus.Rejected, priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = rejectOrder.closedReason, closedAt = system.now)
-        tell event OrderRejected(orderId = rejectOrder.orderId, rejection = rejectOrder.rejection, rejectedAt = system.now) to entity OrderContext.TradingOrder
+        yield event OrderRejected(orderId = rejectOrder.orderId, rejection = rejectOrder.rejection, rejectedAt = system.now, closedReason = rejectOrder.closedReason, closedAt = system.now)
       }
       on expireOrder: command ExpireOrder is {
-        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = expireOrder.orderId, details = OpenStateData.details, finalStatus = OrderStatus.Expired, priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = "Expired before it filled", closedAt = expireOrder.expiredAt)
-        tell event OrderExpired(orderId = expireOrder.orderId, expiredAt = expireOrder.expiredAt, filledQuantity = prompt("the filled quantity of this order expired")) to entity OrderContext.TradingOrder
+        yield event OrderExpired(orderId = expireOrder.orderId, expiredAt = expireOrder.expiredAt, filledQuantity = OpenStateData.filledQuantity)
       }
       on executionReported: event ExecutionReported is {
         append executionReported.execution to field TradingOrder.OpenState.partialExecutions
+        set field TradingOrder.OpenState.filledQuantity to executionReported.cumulativeQuantity
+        set field TradingOrder.OpenState.remainingQuantity to executionReported.remainingQuantity
+        set field TradingOrder.OpenState.avgPrice to executionReported.avgPrice
+        set field TradingOrder.OpenState.status to OrderStatus.PartiallyFilled
       }
       on reportExecution: command ReportExecution is {
-        tell event ExecutionReported(orderId = reportExecution.orderId, execution = reportExecution.execution, cumulativeQuantity = prompt("the cumulative quantity of this execution reported"), remainingQuantity = prompt("the remaining quantity of this execution reported"), avgPrice = prompt("the avg price of this execution reported")) to entity OrderContext.TradingOrder
+        yield event ExecutionReported(orderId = reportExecution.orderId, execution = reportExecution.execution, cumulativeQuantity = OpenStateData.filledQuantity + reportExecution.execution.filledQuantity, remainingQuantity = OpenStateData.remainingQuantity - reportExecution.execution.filledQuantity, avgPrice = (OpenStateData.avgPrice * OpenStateData.filledQuantity + reportExecution.execution.executionPrice * reportExecution.execution.filledQuantity) / (OpenStateData.filledQuantity + reportExecution.execution.filledQuantity))
+      }
+      on orderFilled: event OrderFilled is {
+        when OpenStateData.partialExecutions != empty then
+          morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.FilledState with record TradingOrder.FilledStateData(orderId = orderFilled.orderId, totalQuantity = orderFilled.totalQuantity, avgPrice = orderFilled.avgPrice, details = OpenStateData.details, executions = OpenStateData.partialExecutions, totalCommission = sum of OpenStateData.partialExecutions as e by e.commission, totalFees = sum of OpenStateData.partialExecutions as e by e.fees, filledAt = orderFilled.filledAt)
+        end
+      }
+      on orderCanceled: event OrderCanceled is {
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = orderCanceled.orderId, details = OpenStateData.details, finalStatus = OrderStatus.Canceled, priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = orderCanceled.closedReason, closedAt = orderCanceled.closedAt)
+      }
+      on orderRejected: event OrderRejected is {
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = orderRejected.orderId, details = OpenStateData.details, finalStatus = OrderStatus.Rejected, priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = orderRejected.closedReason, closedAt = orderRejected.closedAt)
+      }
+      on orderExpired: event OrderExpired is {
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = orderExpired.orderId, details = OpenStateData.details, finalStatus = OrderStatus.Expired, priorExecutions = empty, filledQuantity = OpenStateData.filledQuantity, closedReason = "Expired before it filled", closedAt = orderExpired.expiredAt)
+      }
+      on acknowledgeOrder: command AcknowledgeOrder is {
+        yield event OrderAcknowledged(orderId = acknowledgeOrder.orderId, brokerOrderId = acknowledgeOrder.brokerOrderId, acknowledgedAt = system.now)
+      }
+      on orderAcknowledged: event OrderAcknowledged is {
+        set field TradingOrder.OpenState.assignedBrokerOrderId to orderAcknowledged.brokerOrderId
+      }
+      on amendOrder: command AmendOrder is {
+        yield event OrderAmended(orderId = amendOrder.orderId, amendment = amendOrder.amendment, amendedBy = amendOrder.amendedBy, amendedAt = system.now)
+      }
+      on orderAmended: event OrderAmended is {
+        append orderAmended to field TradingOrder.OpenState.amendments
+      }
+      on resumeOrder: command ResumeOrder is {
+        yield event OrderResumed(orderId = resumeOrder.orderId, resumedAt = system.now)
+      }
+      on orderResumed: event OrderResumed is {
+        set field TradingOrder.OpenState.status to when OpenStateData.filledQuantity == 0 then OrderStatus.Accepted else OrderStatus.PartiallyFilled end
+        set field TradingOrder.OpenState.suspensionReason to empty
+      }
+      on suspendOrder: command SuspendOrder is {
+        yield event OrderSuspended(orderId = suspendOrder.orderId, suspensionReason = suspendOrder.suspensionReason, suspendedAt = system.now)
+      }
+      on orderSuspended: event OrderSuspended is {
+        set field TradingOrder.OpenState.status to OrderStatus.Suspended
+        set field TradingOrder.OpenState.suspensionReason to orderSuspended.suspensionReason
       }
     } with {
       briefly "While OpenState"
@@ -784,51 +848,12 @@ entity TradingOrder as router is {
   }
   // Handler
   handler OrderHandler is {
-    on init(details: type OrderDetails, placedBy: String(1,100)) is {
-      morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.OpenState with record TradingOrder.OpenStateData(orderId = self.id, details = details, placedBy = placedBy, status = prompt("the status of this open state data"), assignedBrokerOrderId = empty, partialExecutions = empty, filledQuantity = prompt("the filled quantity of this open state data"), remainingQuantity = prompt("the remaining quantity of this open state data"), avgPrice = prompt("the avg price of this open state data"), placedAt = prompt("the placed at of this open state data"))
-      tell event OrderPlaced(orderId = self.id, details = details, placedBy = placedBy, placedAt = prompt("the placed at of this order placed")) to entity OrderContext.TradingOrder
-    }
-    on acknowledgeOrder: command AcknowledgeOrder is {
-      tell event OrderAcknowledged(orderId = acknowledgeOrder.orderId, brokerOrderId = acknowledgeOrder.brokerOrderId, acknowledgedAt = system.now) to entity OrderContext.TradingOrder
-    }
-    on amendOrder: command AmendOrder is {
-      tell event OrderAmended(orderId = amendOrder.orderId, amendment = amendOrder.amendment, amendedBy = amendOrder.amendedBy, amendedAt = system.now) to entity OrderContext.TradingOrder
-    }
-    on suspendOrder: command SuspendOrder is {
-      tell event OrderSuspended(orderId = suspendOrder.orderId, suspensionReason = suspendOrder.suspensionReason, suspendedAt = system.now) to entity OrderContext.TradingOrder
-    }
-    on resumeOrder: command ResumeOrder is {
-      tell event OrderResumed(orderId = resumeOrder.orderId, resumedAt = system.now) to entity OrderContext.TradingOrder
+    on init(details: type OrderDetails, placedBy: String(1,100), placedAt: TimeStamp) is {
+      morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.OpenState with record TradingOrder.OpenStateData(orderId = self.id, details = details, placedBy = placedBy, status = OrderStatus.New, assignedBrokerOrderId = empty, partialExecutions = empty, filledQuantity = prompt("the filled quantity of this open state data"), remainingQuantity = prompt("the remaining quantity of this open state data"), avgPrice = prompt("the avg price of this open state data"), placedAt = placedAt, amendments = empty, suspensionReason = empty)
+      send event OrderPlaced(orderId = self.id, details = details, placedBy = placedBy, placedAt = placedAt) to outlet OrderContext.TradingOrder.TradingOrderEvents
     }
     on getTradingOrder: query GetTradingOrder is {
       reply result TradingOrderResult(orderId = getTradingOrder.orderId, details = prompt("the details of this trading order result"), status = prompt("the status of this trading order result"))
-    }
-    on orderAcknowledged: event OrderAcknowledged is {
-      do "apply OrderAcknowledged to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderAmended: event OrderAmended is {
-      do "apply OrderAmended to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderCanceled: event OrderCanceled is {
-      do "apply OrderCanceled to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderExpired: event OrderExpired is {
-      do "apply OrderExpired to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderFilled: event OrderFilled is {
-      do "apply OrderFilled to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderPlaced: event OrderPlaced is {
-      do "apply OrderPlaced to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderRejected: event OrderRejected is {
-      do "apply OrderRejected to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderResumed: event OrderResumed is {
-      do "apply OrderResumed to the tradingOrder so it can be persisted and replayed"
-    }
-    on orderSuspended: event OrderSuspended is {
-      do "apply OrderSuspended to the tradingOrder so it can be persisted and replayed"
     }
   } with {
     briefly "Processes order commands"

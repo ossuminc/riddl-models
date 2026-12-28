@@ -1,5 +1,6 @@
 // Order Management - Order Context
 context OrderContext as router is {
+  inlet TradingOrderAnswers is event TradingOrder.OrderExpired
   command PlaceOrder is {
     details: OrderDetails with {
       briefly "Details"
@@ -114,37 +115,40 @@ context OrderContext as router is {
       forward getTradingOrder to outlet OrderContext.TradingOrderQueriesOut
     }
     on placeOrder: command OrderContext.PlaceOrder is {
-      let newTradingOrder = create entity OrderContext.TradingOrder(details = placeOrder.details, placedBy = placeOrder.placedBy)
+      let newTradingOrder = create entity OrderContext.TradingOrder(details = placeOrder.details, placedBy = placeOrder.placedBy, placedAt = system.now)
       log newTradingOrder
       let orderExpiry: type TimeStamp = prompt("when the order's time in force runs out: the session close for Day, goodTilDate for GTD, at once for IOC and FOK")
       send command TradingOrder.ExpireOrder(orderId = newTradingOrder, expiredAt = orderExpiry) to outlet OrderContext.TradingOrderCommandStreamOut at orderExpiry
     }
     on acknowledgeOrder: command TradingOrder.AcknowledgeOrder is {
-      send acknowledgeOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward acknowledgeOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on reportExecution: command TradingOrder.ReportExecution is {
-      send reportExecution to outlet OrderContext.TradingOrderCommandStreamOut
+      forward reportExecution to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on amendOrder: command TradingOrder.AmendOrder is {
-      send amendOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward amendOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on cancelOrder: command TradingOrder.CancelOrder is {
-      send cancelOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward cancelOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on rejectOrder: command TradingOrder.RejectOrder is {
-      send rejectOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward rejectOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on fillOrder: command TradingOrder.FillOrder is {
-      send fillOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward fillOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on suspendOrder: command TradingOrder.SuspendOrder is {
-      send suspendOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward suspendOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on resumeOrder: command TradingOrder.ResumeOrder is {
-      send resumeOrder to outlet OrderContext.TradingOrderCommandStreamOut
+      forward resumeOrder to outlet OrderContext.TradingOrderCommandStreamOut
     }
     on tradingOrderResult: result TradingOrder.TradingOrderResult is {
       send tradingOrderResult to outlet OrderContext.MarketplaceOrderResultStreamOut
+    }
+    on orderExpired: event TradingOrder.OrderExpired is {
+      log orderExpired
     }
     on other is {
       error "Unexpected message at the OrderContext boundary"
@@ -175,6 +179,9 @@ context OrderContext as router is {
           send command TradingOrder.RejectOrder(orderId = orderPlaced.orderId, rejection = prompt("a rejection for buying power askAnswer.buyingPower short of the order's value"), closedReason = prompt("the closedReason for this RejectOrder")) to outlet OrderContext.ToAccountService.ToAccountServiceToOrderContext
         end
       }
+      on orderRejected: event TradingOrder.OrderRejected is {
+        log orderRejected
+      }
       on other is {
         error "Unexpected message for adaptor ToAccountService"
       }
@@ -190,13 +197,17 @@ context OrderContext as router is {
       |The model's side of the AccountService conversation.
     }
   }
-  adaptor FromComplianceService from context ComplianceService as flow is { 
+  adaptor FromComplianceService from context ComplianceService as merge is { 
+    inlet TradingOrderAnswers is event TradingOrder.OrderAcknowledged
     inlet FromComplianceServiceIn is event ComplianceService.ComplianceCheckCompleted
     outlet FromComplianceServiceToOrderContext is command TradingOrder.AcknowledgeOrder
     handler FromComplianceServiceHandler is {
       on complianceCheckCompleted: event ComplianceService.ComplianceCheckCompleted is {
         let item0: type TradingOrder.AcknowledgeOrder = prompt("translate the complianceCheckCompleted event into a AcknowledgeOrder, an order cannot be acknowledged to the client until compliance has cleared it")
         send item0 to outlet OrderContext.FromComplianceService.FromComplianceServiceToOrderContext
+      }
+      on orderAcknowledged: event TradingOrder.OrderAcknowledged is {
+        log orderAcknowledged
       }
       on other is {
         error "Unexpected message for adaptor FromComplianceService"
@@ -236,7 +247,8 @@ context OrderContext as router is {
       |The model's side of the ComplianceService conversation.
     }
   }
-  adaptor FromExecutionVenueService from context ExecutionVenueService as flow is { 
+  adaptor FromExecutionVenueService from context ExecutionVenueService as merge is { 
+    inlet TradingOrderAnswers is type TradingOrderEvent
     inlet FromExecutionVenueServiceIn is type ExecutionVenueService.ExecutionVenueServiceEvent
     outlet FromExecutionVenueServiceToOrderContext is type OrderContext.FromExecutionVenueServiceCommand
     handler FromExecutionVenueServiceHandler is {
@@ -248,6 +260,12 @@ context OrderContext as router is {
         send reportExecution to outlet OrderContext.FromExecutionVenueService.FromExecutionVenueServiceToOrderContext
         let item0: type TradingOrder.FillOrder = prompt("translate the venueExecution event into a FillOrder, an execution at the venue is the fill the order must record")
         send item0 to outlet OrderContext.FromExecutionVenueService.FromExecutionVenueServiceToOrderContext
+      }
+      on executionReported: event TradingOrder.ExecutionReported is {
+        log executionReported
+      }
+      on orderFilled: event TradingOrder.OrderFilled is {
+        log orderFilled
       }
       on other is {
         error "Unexpected message for adaptor FromExecutionVenueService"
@@ -1103,7 +1121,13 @@ context OrderContext as router is {
       |Maintains trading order analytics data.
     }
   }
+  connector 'OrderContext TradingOrder Answers' is from outlet OrderContext.TradingOrderEventSplit.TradingOrderEventSplitToOrderContext to inlet OrderContext.TradingOrderAnswers
+  connector 'FromComplianceService TradingOrder Answers' is from outlet OrderContext.TradingOrderEventSplit.TradingOrderEventSplitToFromComplianceService to inlet OrderContext.FromComplianceService.TradingOrderAnswers
+  connector 'FromExecutionVenueService TradingOrder Answers' is from outlet OrderContext.TradingOrderEventSplit.TradingOrderEventSplitToFromExecutionVenueService to inlet OrderContext.FromExecutionVenueService.TradingOrderAnswers
   streamlet TradingOrderEventSplit as split is {
+    outlet TradingOrderEventSplitToOrderContext is event TradingOrder.OrderExpired
+    outlet TradingOrderEventSplitToFromComplianceService is event TradingOrder.OrderAcknowledged
+    outlet TradingOrderEventSplitToFromExecutionVenueService is type TradingOrderEvent
     outlet TradingOrderEventSplitToToRiskManagementService is type TradingOrderEvent
     outlet TradingOrderEventSplitToToNotificationService is type TradingOrderEvent
     outlet TradingOrderEventSplitToToMarketDataService is type TradingOrderEvent
@@ -1122,12 +1146,15 @@ context OrderContext as router is {
         send orderPlaced to outlet TradingOrderEventSplitToToAccountService
       }
       on orderAcknowledged: event TradingOrder.OrderAcknowledged is {
+        send orderAcknowledged to outlet TradingOrderEventSplitToFromComplianceService
         send orderAcknowledged to outlet TradingOrderEventSplitToTradingAnalytics
       }
       on executionReported: event TradingOrder.ExecutionReported is {
+        send executionReported to outlet TradingOrderEventSplitToFromExecutionVenueService
         send executionReported to outlet TradingOrderEventSplitToTradingAnalytics
       }
       on orderFilled: event TradingOrder.OrderFilled is {
+        send orderFilled to outlet TradingOrderEventSplitToFromExecutionVenueService
         send orderFilled to outlet TradingOrderEventSplitToTradingAnalytics
         send orderFilled to outlet TradingOrderEventSplitToToNotificationService
       }
@@ -1139,10 +1166,12 @@ context OrderContext as router is {
         send orderCanceled to outlet TradingOrderEventSplitToToNotificationService
       }
       on orderRejected: event TradingOrder.OrderRejected is {
+        send orderRejected to outlet TradingOrderEventSplitToToAccountService
         send orderRejected to outlet TradingOrderEventSplitToTradingAnalytics
         send orderRejected to outlet TradingOrderEventSplitToToNotificationService
       }
       on orderExpired: event TradingOrder.OrderExpired is {
+        send orderExpired to outlet TradingOrderEventSplitToOrderContext
         send orderExpired to outlet TradingOrderEventSplitToTradingAnalytics
         send orderExpired to outlet TradingOrderEventSplitToToNotificationService
       }

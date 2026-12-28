@@ -1,5 +1,5 @@
 // Fund Transfer - Transfer Entity
-entity Transfer as router is {
+event-sourced entity Transfer as router is {
   type TransferCommand is one of {
     Transfer.ValidateTransfer or Transfer.ApplyFees or Transfer.ApplyExchangeRate or Transfer.RouteTransfer or Transfer.ProcessTransfer or Transfer.CompleteTransfer or Transfer.ReturnTransfer or Transfer.CancelTransfer
   } with {
@@ -24,7 +24,7 @@ entity Transfer as router is {
   inlet TransferCommands is type TransferCommand
   outlet TransferEvents2 is type TransferEvent
   // Commands
-  command ValidateTransfer is {
+  command ValidateTransfer yields event TransferValidated is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -37,7 +37,7 @@ entity Transfer as router is {
       |Validates transfer details.
     }
   }
-  command ApplyFees is {
+  command ApplyFees yields event FeesApplied is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -56,7 +56,7 @@ entity Transfer as router is {
       |Applies transfer fees.
     }
   }
-  command ApplyExchangeRate is {
+  command ApplyExchangeRate yields event ExchangeRateApplied is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -75,7 +75,7 @@ entity Transfer as router is {
       |Applies currency exchange.
     }
   }
-  command RouteTransfer is {
+  command RouteTransfer yields event TransferRouted is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -100,7 +100,7 @@ entity Transfer as router is {
       |Routes to payment network.
     }
   }
-  command ProcessTransfer is {
+  command ProcessTransfer yields event TransferProcessed is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -113,7 +113,7 @@ entity Transfer as router is {
       |Processes the transfer.
     }
   }
-  command CompleteTransfer is {
+  command CompleteTransfer yields event TransferCompleted is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -126,7 +126,7 @@ entity Transfer as router is {
       |Marks transfer as complete.
     }
   }
-  command ReturnTransfer is {
+  command ReturnTransfer yields event TransferReturned is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -145,7 +145,7 @@ entity Transfer as router is {
       |Returns the transfer.
     }
   }
-  command CancelTransfer is {
+  command CancelTransfer yields event TransferCancelled is {
     transferId: TransferId with {
       briefly "Transfer ID"
       described as {
@@ -289,6 +289,9 @@ entity Transfer as router is {
       described as {
         |Routing time.
       }
+    }
+    tracking: TransferTracking with {
+      briefly "Tracking"
     }
   } with {
     briefly "Transfer was routed"
@@ -446,6 +449,12 @@ entity Transfer as router is {
         |Submission time.
       }
     }
+    cancellationReason: String(1,200)? with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Pending state data"
     described as {
@@ -493,6 +502,12 @@ entity Transfer as router is {
       briefly "Routed"
       described as {
         |Routing time.
+      }
+    }
+    returnReason: ReturnReason? with {
+      briefly "returnReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -585,15 +600,38 @@ entity Transfer as router is {
         when PendingStateData.appliedFees == empty then
           error "a transfer cannot be routed before its fees are applied"
         else
-          morph entity TransferContext.Transfer to state TransferContext.Transfer.ProcessingState with record Transfer.ProcessingStateData(transferId = routeTransfer.transferId, info = PendingStateData.info, status = PendingStateData.status, tracking = routeTransfer.tracking, fees = PendingStateData.appliedFees, submittedAt = PendingStateData.submittedAt, routedAt = system.now)
-          tell event TransferRouted(transferId = routeTransfer.transferId, networkReference = routeTransfer.networkReference, routedAt = system.now) to entity TransferContext.Transfer
+          yield event TransferRouted(transferId = routeTransfer.transferId, networkReference = routeTransfer.networkReference, routedAt = system.now, tracking = routeTransfer.tracking)
         end
       }
       on feesApplied: event FeesApplied is {
         set field Transfer.PendingState.appliedFees to feesApplied.fees
       }
       on applyFees: command ApplyFees is {
-        tell event FeesApplied(transferId = applyFees.transferId, fees = applyFees.fees, appliedAt = system.now) to entity TransferContext.Transfer
+        yield event FeesApplied(transferId = applyFees.transferId, fees = applyFees.fees, appliedAt = system.now)
+      }
+      on transferRouted: event TransferRouted is {
+        when PendingStateData.appliedFees != empty then
+          morph entity TransferContext.Transfer to state TransferContext.Transfer.ProcessingState with record Transfer.ProcessingStateData(transferId = transferRouted.transferId, info = PendingStateData.info, status = TransferStatus.Processing, tracking = transferRouted.tracking, fees = PendingStateData.appliedFees, submittedAt = PendingStateData.submittedAt, routedAt = transferRouted.routedAt, returnReason = empty)
+        end
+      }
+      on applyExchangeRate: command ApplyExchangeRate is {
+        yield event ExchangeRateApplied(transferId = applyExchangeRate.transferId, exchangeRate = applyExchangeRate.exchangeRate, convertedAmount = PendingStateData.info.amount * applyExchangeRate.exchangeRate.rate, appliedAt = system.now)
+      }
+      on exchangeRateApplied: event ExchangeRateApplied is {
+        set field Transfer.PendingState.appliedExchangeRate to exchangeRateApplied.exchangeRate
+      }
+      on cancelTransfer: command CancelTransfer is {
+        yield event TransferCancelled(transferId = cancelTransfer.transferId, reason = cancelTransfer.reason, cancelledAt = system.now)
+      }
+      on transferCancelled: event TransferCancelled is {
+        set field Transfer.PendingState.status to TransferStatus.Cancelled
+        set field Transfer.PendingState.cancellationReason to transferCancelled.reason
+      }
+      on validateTransfer: command ValidateTransfer is {
+        yield event TransferValidated(transferId = validateTransfer.transferId, validatedAt = system.now)
+      }
+      on transferValidated: event TransferValidated is {
+        set field Transfer.PendingState.status to TransferStatus.Validated
       }
     } with {
       briefly "While PendingState"
@@ -610,8 +648,23 @@ entity Transfer as router is {
   state ProcessingState of record Transfer.ProcessingStateData is {
     initial handler ProcessingStateHandler is {
       on completeTransfer: command CompleteTransfer is {
-        morph entity TransferContext.Transfer to state TransferContext.Transfer.CompletedState with record Transfer.CompletedStateData(transferId = completeTransfer.transferId, info = ProcessingStateData.info, tracking = ProcessingStateData.tracking, fees = ProcessingStateData.fees, completedAt = system.now)
-        tell event TransferCompleted(transferId = completeTransfer.transferId, tracking = prompt("the tracking of this transfer completed"), completedAt = system.now) to entity TransferContext.Transfer
+        yield event TransferCompleted(transferId = completeTransfer.transferId, tracking = ProcessingStateData.tracking, completedAt = system.now)
+      }
+      on transferCompleted: event TransferCompleted is {
+        morph entity TransferContext.Transfer to state TransferContext.Transfer.CompletedState with record Transfer.CompletedStateData(transferId = transferCompleted.transferId, info = ProcessingStateData.info, tracking = ProcessingStateData.tracking, fees = ProcessingStateData.fees, completedAt = transferCompleted.completedAt)
+      }
+      on processTransfer: command ProcessTransfer is {
+        yield event TransferProcessed(transferId = processTransfer.transferId, processedAt = system.now)
+      }
+      on transferProcessed: event TransferProcessed is {
+        set field Transfer.ProcessingState.status to TransferStatus.Processing
+      }
+      on returnTransfer: command ReturnTransfer is {
+        yield event TransferReturned(transferId = returnTransfer.transferId, returnReason = returnTransfer.returnReason, returnedAt = system.now)
+      }
+      on transferReturned: event TransferReturned is {
+        set field Transfer.ProcessingState.status to TransferStatus.Returned
+        set field Transfer.ProcessingState.returnReason to transferReturned.returnReason
       }
     } with {
       briefly "While ProcessingState"
@@ -633,51 +686,12 @@ entity Transfer as router is {
   }
   // Handler
   handler TransferHandler is {
-    on init(info: type TransferInfo, domesticRecipient: type DomesticRecipient?, internationalRecipient: type InternationalRecipient?, customerId: type CustomerId) is {
-      morph entity TransferContext.Transfer to state TransferContext.Transfer.PendingState with record Transfer.PendingStateData(transferId = self.id, info = info, customerId = customerId, domesticRecipient = domesticRecipient, internationalRecipient = internationalRecipient, status = prompt("the status of this pending state data"), appliedFees = empty, appliedExchangeRate = empty, submittedAt = prompt("the submitted at of this pending state data"))
-      tell event TransferSubmitted(transferId = self.id, info = info, customerId = customerId, submittedAt = prompt("the submitted at of this transfer submitted")) to entity TransferContext.Transfer
-    }
-    on validateTransfer: command ValidateTransfer is {
-      tell event TransferValidated(transferId = validateTransfer.transferId, validatedAt = system.now) to entity TransferContext.Transfer
-    }
-    on applyExchangeRate: command ApplyExchangeRate is {
-      tell event ExchangeRateApplied(transferId = applyExchangeRate.transferId, exchangeRate = applyExchangeRate.exchangeRate, convertedAmount = prompt("the converted amount of this exchange rate applied"), appliedAt = system.now) to entity TransferContext.Transfer
-    }
-    on processTransfer: command ProcessTransfer is {
-      tell event TransferProcessed(transferId = processTransfer.transferId, processedAt = system.now) to entity TransferContext.Transfer
-    }
-    on returnTransfer: command ReturnTransfer is {
-      tell event TransferReturned(transferId = returnTransfer.transferId, returnReason = returnTransfer.returnReason, returnedAt = system.now) to entity TransferContext.Transfer
-    }
-    on cancelTransfer: command CancelTransfer is {
-      tell event TransferCancelled(transferId = cancelTransfer.transferId, reason = cancelTransfer.reason, cancelledAt = system.now) to entity TransferContext.Transfer
+    on init(info: type TransferInfo, domesticRecipient: type DomesticRecipient?, internationalRecipient: type InternationalRecipient?, customerId: type CustomerId, submittedAt: TimeStamp) is {
+      morph entity TransferContext.Transfer to state TransferContext.Transfer.PendingState with record Transfer.PendingStateData(transferId = self.id, info = info, customerId = customerId, domesticRecipient = domesticRecipient, internationalRecipient = internationalRecipient, status = TransferStatus.Pending, appliedFees = empty, appliedExchangeRate = empty, submittedAt = submittedAt, cancellationReason = empty)
+      send event TransferSubmitted(transferId = self.id, info = info, customerId = customerId, submittedAt = submittedAt) to outlet TransferContext.Transfer.TransferEvents2
     }
     on getTransfer: query GetTransfer is {
       reply result TransferResult(transferId = getTransfer.transferId, info = prompt("the info of this transfer result"), status = prompt("the status of this transfer result"))
-    }
-    on exchangeRateApplied: event ExchangeRateApplied is {
-      do "apply ExchangeRateApplied to the transfer so it can be persisted and replayed"
-    }
-    on transferCancelled: event TransferCancelled is {
-      do "apply TransferCancelled to the transfer so it can be persisted and replayed"
-    }
-    on transferCompleted: event TransferCompleted is {
-      do "apply TransferCompleted to the transfer so it can be persisted and replayed"
-    }
-    on transferProcessed: event TransferProcessed is {
-      do "apply TransferProcessed to the transfer so it can be persisted and replayed"
-    }
-    on transferReturned: event TransferReturned is {
-      do "apply TransferReturned to the transfer so it can be persisted and replayed"
-    }
-    on transferRouted: event TransferRouted is {
-      do "apply TransferRouted to the transfer so it can be persisted and replayed"
-    }
-    on transferSubmitted: event TransferSubmitted is {
-      do "apply TransferSubmitted to the transfer so it can be persisted and replayed"
-    }
-    on transferValidated: event TransferValidated is {
-      do "apply TransferValidated to the transfer so it can be persisted and replayed"
     }
   } with {
     briefly "Processes transfer commands"

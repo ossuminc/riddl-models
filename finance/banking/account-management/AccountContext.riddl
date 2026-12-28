@@ -103,35 +103,35 @@ context AccountContext as router is {
       forward getAccount to outlet AccountContext.AccountQueriesOut
     }
     on openAccount: command AccountContext.OpenAccount is {
-      let newAccount = create entity AccountContext.Account(info = openAccount.info)
+      let newAccount = create entity AccountContext.Account(info = openAccount.info, openedAt = system.now)
       log newAccount
     }
     on updateAccountInfo: command Account.UpdateAccountInfo is {
-      send updateAccountInfo to outlet AccountContext.AccountCommandStreamOut
+      forward updateAccountInfo to outlet AccountContext.AccountCommandStreamOut
     }
     on addAccountHolder: command Account.AddAccountHolder is {
-      send addAccountHolder to outlet AccountContext.AccountCommandStreamOut
+      forward addAccountHolder to outlet AccountContext.AccountCommandStreamOut
     }
     on recordTransaction: command Account.RecordTransaction is {
-      send recordTransaction to outlet AccountContext.AccountCommandStreamOut
+      forward recordTransaction to outlet AccountContext.AccountCommandStreamOut
     }
     on processTransfer: command Account.ProcessTransfer is {
-      send processTransfer to outlet AccountContext.AccountCommandStreamOut
+      forward processTransfer to outlet AccountContext.AccountCommandStreamOut
     }
     on setLimit: command Account.SetLimit is {
-      send setLimit to outlet AccountContext.AccountCommandStreamOut
+      forward setLimit to outlet AccountContext.AccountCommandStreamOut
     }
     on applyFee: command Account.ApplyFee is {
-      send applyFee to outlet AccountContext.AccountCommandStreamOut
+      forward applyFee to outlet AccountContext.AccountCommandStreamOut
     }
     on freezeAccount: command Account.FreezeAccount is {
-      send freezeAccount to outlet AccountContext.AccountCommandStreamOut
+      forward freezeAccount to outlet AccountContext.AccountCommandStreamOut
     }
     on unfreezeAccount: command Account.UnfreezeAccount is {
-      send unfreezeAccount to outlet AccountContext.AccountCommandStreamOut
+      forward unfreezeAccount to outlet AccountContext.AccountCommandStreamOut
     }
     on closeAccount: command Account.CloseAccount is {
-      send closeAccount to outlet AccountContext.AccountCommandStreamOut
+      forward closeAccount to outlet AccountContext.AccountCommandStreamOut
     }
     on accountResult: result Account.AccountResult is {
       send accountResult to outlet AccountContext.AccountResultStreamOut
@@ -193,13 +193,17 @@ context AccountContext as router is {
       |The model's side of the CoreBankingService conversation.
     }
   }
-  adaptor FromCustomerService from context CustomerService as flow is { 
+  adaptor FromCustomerService from context CustomerService as merge is { 
+    inlet AccountAnswers is event Account.AccountInfoUpdated
     inlet FromCustomerServiceIn is event CustomerService.CustomerUpdated
     outlet FromCustomerServiceToAccountContext is command Account.UpdateAccountInfo
     handler FromCustomerServiceHandler is {
       on customerUpdated: event CustomerService.CustomerUpdated is {
         let item0: type Account.UpdateAccountInfo = prompt("translate the customerUpdated event into a UpdateAccountInfo, the customer system owns who they are, so the account's copy follows it")
         send item0 to outlet AccountContext.FromCustomerService.FromCustomerServiceToAccountContext
+      }
+      on accountInfoUpdated: event Account.AccountInfoUpdated is {
+        log accountInfoUpdated
       }
       on other is {
         error "Unexpected message for adaptor FromCustomerService"
@@ -226,6 +230,9 @@ context AccountContext as router is {
         let askAnswer: type CustomerService.CustomerResult = ask query CustomerService.GetCustomer(customerId = accountOpened.info.customerId) of context CustomerService
         do "a newly opened account needing the customer record behind it"
         send command Account.UpdateAccountInfo(accountId = accountOpened.accountId, info = prompt("the account's info with askAnswer.customerName filled in")) to outlet AccountContext.ToCustomerService.ToCustomerServiceToAccountContext
+      }
+      on accountInfoUpdated: event Account.AccountInfoUpdated is {
+        log accountInfoUpdated
       }
       on other is {
         error "Unexpected message for adaptor ToCustomerService"
@@ -975,7 +982,9 @@ context AccountContext as router is {
       |Maintains banking account analytics data.
     }
   }
+  connector 'FromCustomerService Account Answers' is from outlet AccountContext.AccountEventSplit.AccountEventSplitToFromCustomerService to inlet AccountContext.FromCustomerService.AccountAnswers
   streamlet AccountEventSplit as split is {
+    outlet AccountEventSplitToFromCustomerService is event Account.AccountInfoUpdated
     outlet AccountEventSplitToToRegulatoryService is type AccountEvent
     outlet AccountEventSplitToToNotificationService is type AccountEvent
     outlet AccountEventSplitToToFraudDetectionService is type AccountEvent
@@ -989,6 +998,8 @@ context AccountContext as router is {
         send accountOpened to outlet AccountEventSplitToToCustomerService
       }
       on accountInfoUpdated: event Account.AccountInfoUpdated is {
+        send accountInfoUpdated to outlet AccountEventSplitToFromCustomerService
+        send accountInfoUpdated to outlet AccountEventSplitToToCustomerService
         send accountInfoUpdated to outlet AccountEventSplitToAccountAnalytics
       }
       on accountHolderAdded: event Account.AccountHolderAdded is {
