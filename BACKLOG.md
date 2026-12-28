@@ -155,15 +155,14 @@ context passes `system.now`; init itself re-runs on replay), morphs, and
 derived values "compute now", 2026-12-22).** Committed: pilot (3),
 `d4999fe0e` commerce (6), `24bff1482` construction (4), `6022a21bc`
 education (6), `b1dda557a` engineering (7), `a81bf2a75` entertainment (8),
-`8aa38d171` finance (7), `208eb71f2` healthcare (10), `809b65895`
-manufacturing part 1 (AssemblyOrder, BillOfMaterials, WorkOrder,
-CNCMachine); explicit states back-filled in `76e692dd0` and `f0341a6de`.
-71 to go (`target/f42-rest2.txt`), one commit per sector, every model at
-0 of every severity before it lands. Sectors left: manufacturing 6
-(PrecisionPart, Asset, Batch, Inspection, CutOrder, FabricLot), marketing
-10, natural-resources 10, logistics 9, telecommunications 8, investment 7,
-technology 7, professional-services 6, utilities 5, hospitality 1,
-insurance 1, transportation 1.
+`8aa38d171` finance (7), `208eb71f2` healthcare (10), `809b65895` and
+`1ae31458e` manufacturing (10), `a8757eb79` marketing (10), `b050bcaa3`
+natural-resources (10); explicit states back-filled in `76e692dd0` and
+`f0341a6de`. 45 to go (`target/f42-rest2.txt`), one commit per sector,
+every model at 0 of every severity before it lands. Sectors left:
+logistics 9, telecommunications 8, investment 7, technology 7,
+professional-services 6, utilities 5, hospitality 1, insurance 1,
+transportation 1.
 
 Per batch (all scripts run with `python3 -P`):
 1. the automated half is already in the tree for all 113 (dirty on
@@ -205,7 +204,10 @@ the domain says they take. Batches 3-6 added:
   (`f42-explicit-states.py <model>`; `pause` carries everything and
   moves the resume in, `end` keeps identity, reason and time). A
   suspension with no way back gets a reinstate command
-  (`scripts/folds/clone-message.py` copies the suspend pair's wiring)
+  (`scripts/folds/clone-message.py` copies the suspend pair's wiring;
+  keep only the paths a person or system would actually resume from).
+  `+Resume` copies a resume the source state also accepts (relaunch,
+  reactivate); end rows run before pause rows
 - a reminder's `when prompt(...)` guard is computed from state
 - riddlc cannot read a field of a `one of` result, and a `foreach`
   leaves a path with no yield; carry the value on the command and
