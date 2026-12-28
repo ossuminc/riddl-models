@@ -1,5 +1,5 @@
 // Service Provisioning - ServiceOrder Entity
-entity ServiceOrder as router is {
+event-sourced entity ServiceOrder as router is {
   type ServiceOrderCommand is one of {
     ServiceOrder.ValidateOrder or ServiceOrder.DesignService or ServiceOrder.ExecuteProvisioning or ServiceOrder.RecordTaskCompletion or ServiceOrder.TestService or ServiceOrder.ActivateService or ServiceOrder.FailOrder or ServiceOrder.CancelOrder
   } with {
@@ -57,7 +57,7 @@ entity ServiceOrder as router is {
       |Result carrying the requested ServiceOrder data.
     }
   }
-  command ValidateOrder is {
+  command ValidateOrder yields event OrderValidated is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -76,7 +76,7 @@ entity ServiceOrder as router is {
       |Validates service order.
     }
   }
-  command DesignService is {
+  command DesignService yields event ServiceDesigned is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -95,7 +95,7 @@ entity ServiceOrder as router is {
       |Designs service network resources.
     }
   }
-  command ExecuteProvisioning is {
+  command ExecuteProvisioning yields event ProvisioningStarted is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -114,7 +114,7 @@ entity ServiceOrder as router is {
       |Executes network provisioning.
     }
   }
-  command RecordTaskCompletion is {
+  command RecordTaskCompletion yields event TaskCompleted is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -145,7 +145,7 @@ entity ServiceOrder as router is {
       |Records provisioning task completion.
     }
   }
-  command TestService is {
+  command TestService yields event ServiceTested is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -164,7 +164,7 @@ entity ServiceOrder as router is {
       |Tests provisioned service.
     }
   }
-  command ActivateService is {
+  command ActivateService yields event ServiceActivated is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -189,7 +189,7 @@ entity ServiceOrder as router is {
       |Activates customer service.
     }
   }
-  command FailOrder is {
+  command FailOrder yields event OrderFailed is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -208,7 +208,7 @@ entity ServiceOrder as router is {
       |Marks order as failed.
     }
   }
-  command CancelOrder is {
+  command CancelOrder yields event OrderCancelled is {
     orderId: ServiceOrderId with {
       briefly "Order ID"
       described as {
@@ -316,6 +316,12 @@ entity ServiceOrder as router is {
         |Start time.
       }
     }
+    tasks: ProvisioningTask+ with {
+      briefly "tasks"
+      described as {
+        |What the command supplied for tasks.
+      }
+    }
   } with {
     briefly "Provisioning started"
     described as {
@@ -370,6 +376,12 @@ entity ServiceOrder as router is {
       briefly "Tested"
       described as {
         |Test time.
+      }
+    }
+    testResults: TestResult+ with {
+      briefly "testResults"
+      described as {
+        |What the command supplied for testResults.
       }
     }
   } with {
@@ -503,10 +515,66 @@ entity ServiceOrder as router is {
         |Creation time.
       }
     }
+    taskResults: TaskCompleted* with {
+      briefly "taskResults"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active order state"
     described as {
       |State for active service order.
+    }
+  }
+  record CancelledStateData is {
+    orderId: ServiceOrderId with {
+      briefly "Order"
+      described as {
+        |Order ID.
+      }
+    }
+    cancellationReason: String(1,500) with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When OrderCancelled happened.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The serviceorder while it is in CancelledState.
+    }
+  }
+  record FailedStateData is {
+    orderId: ServiceOrderId with {
+      briefly "Order"
+      described as {
+        |Order ID.
+      }
+    }
+    failureReason: String(1,500) with {
+      briefly "failureReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    failedAt: TimeStamp with {
+      briefly "failedAt"
+      described as {
+        |When OrderFailed happened.
+      }
+    }
+  } with {
+    briefly "FailedState data"
+    described as {
+      |The serviceorder while it is in FailedState.
     }
   }
   record CompletedStateData is {
@@ -541,8 +609,55 @@ entity ServiceOrder as router is {
         reply serviceOrderResult
       }
       on activateService: command ActivateService is {
-        morph entity ProvisioningContext.ServiceOrder to state ProvisioningContext.ServiceOrder.CompletedState with record ServiceOrder.CompletedStateData(orderId = activateService.orderId, activatedAt = activateService.activatedAt, serviceId = activateService.serviceId)
-        tell event ServiceActivated(orderId = activateService.orderId, activatedAt = activateService.activatedAt, serviceId = prompt("the service id of this service activated")) to entity ProvisioningContext.ServiceOrder
+        yield event ServiceActivated(orderId = activateService.orderId, activatedAt = activateService.activatedAt, serviceId = activateService.serviceId)
+      }
+      on serviceActivated: event ServiceActivated is {
+        morph entity ProvisioningContext.ServiceOrder to state ProvisioningContext.ServiceOrder.CompletedState with record ServiceOrder.CompletedStateData(orderId = serviceActivated.orderId, activatedAt = serviceActivated.activatedAt, serviceId = serviceActivated.serviceId)
+      }
+      on cancelOrder: command CancelOrder is {
+        yield event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now)
+      }
+      on orderCancelled: event OrderCancelled is {
+        morph entity ProvisioningContext.ServiceOrder to state ProvisioningContext.ServiceOrder.CancelledState with record ServiceOrder.CancelledStateData(orderId = ActiveStateData.orderId, cancellationReason = orderCancelled.reason, cancelledAt = orderCancelled.cancelledAt)
+      }
+      on failOrder: command FailOrder is {
+        yield event OrderFailed(orderId = failOrder.orderId, reason = failOrder.reason, failedAt = system.now)
+      }
+      on orderFailed: event OrderFailed is {
+        morph entity ProvisioningContext.ServiceOrder to state ProvisioningContext.ServiceOrder.FailedState with record ServiceOrder.FailedStateData(orderId = ActiveStateData.orderId, failureReason = orderFailed.reason, failedAt = orderFailed.failedAt)
+      }
+      on validateOrder: command ValidateOrder is {
+        yield event OrderValidated(orderId = validateOrder.orderId, validatedAt = system.now)
+      }
+      on orderValidated: event OrderValidated is {
+        set field ServiceOrder.ActiveState.status to OrderStatus.Validated
+      }
+      on executeProvisioning: command ExecuteProvisioning is {
+        yield event ProvisioningStarted(orderId = executeProvisioning.orderId, taskCount = count of executeProvisioning.tasks, startedAt = system.now, tasks = executeProvisioning.tasks)
+      }
+      on provisioningStarted: event ProvisioningStarted is {
+        set field ServiceOrder.ActiveState.scheduledTasks to provisioningStarted.tasks
+        set field ServiceOrder.ActiveState.status to OrderStatus.Provisioning
+      }
+      on designService: command DesignService is {
+        yield event ServiceDesigned(orderId = designService.orderId, resources = designService.resources, designedAt = system.now)
+      }
+      on serviceDesigned: event ServiceDesigned is {
+        set field ServiceOrder.ActiveState.allocatedResources to serviceDesigned.resources
+        set field ServiceOrder.ActiveState.status to OrderStatus.Designing
+      }
+      on testService: command TestService is {
+        yield event ServiceTested(orderId = testService.orderId, allPassed = all of testService.testResults as result where result.passed, testedAt = system.now, testResults = testService.testResults)
+      }
+      on serviceTested: event ServiceTested is {
+        set field ServiceOrder.ActiveState.completedTestResults to serviceTested.testResults
+        set field ServiceOrder.ActiveState.status to OrderStatus.Testing
+      }
+      on recordTaskCompletion: command RecordTaskCompletion is {
+        yield event TaskCompleted(orderId = recordTaskCompletion.orderId, taskId = recordTaskCompletion.taskId, success = recordTaskCompletion.success, completedAt = system.now)
+      }
+      on taskCompleted: event TaskCompleted is {
+        append taskCompleted to field ServiceOrder.ActiveState.taskResults
       }
     } with {
       briefly "ActiveState initialization"
@@ -557,6 +672,18 @@ entity ServiceOrder as router is {
       |The active state of the ServiceOrder entity, carrying ActiveStateData.
     }
   }
+  state CancelledState of record ServiceOrder.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ActiveState by OrderCancelled. Nothing is accepted here.
+    }
+  }
+  state FailedState of record ServiceOrder.FailedStateData with {
+    briefly "FailedState state"
+    described as {
+      |Entered from ActiveState by OrderFailed. Nothing is accepted here.
+    }
+  }
   state CompletedState of record ServiceOrder.CompletedStateData with {
     briefly "Completed state"
     described as {
@@ -564,57 +691,9 @@ entity ServiceOrder as router is {
     }
   }
   handler ServiceOrderHandler is {
-    on init(orderInfo: type ServiceOrderInfo, serviceSpec: type ServiceSpec) is {
-      morph entity ProvisioningContext.ServiceOrder to state ProvisioningContext.ServiceOrder.ActiveState with record ServiceOrder.ActiveStateData(orderId = self.id, orderInfo = orderInfo, serviceSpec = serviceSpec, status = prompt("the status of this active state data"), allocatedResources = empty, scheduledTasks = empty, completedTestResults = empty, createdAt = prompt("the created at of this active state data"))
-      tell event OrderCreated(orderId = self.id, orderInfo = orderInfo, createdAt = prompt("the created at of this order created")) to entity ProvisioningContext.ServiceOrder
-    }
-    on validateOrder: command ValidateOrder is {
-      tell event OrderValidated(orderId = validateOrder.orderId, validatedAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on designService: command DesignService is {
-      tell event ServiceDesigned(orderId = designService.orderId, resources = designService.resources, designedAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on executeProvisioning: command ExecuteProvisioning is {
-      tell event ProvisioningStarted(orderId = executeProvisioning.orderId, taskCount = prompt("the task count of this provisioning started"), startedAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on recordTaskCompletion: command RecordTaskCompletion is {
-      tell event TaskCompleted(orderId = recordTaskCompletion.orderId, taskId = recordTaskCompletion.taskId, success = recordTaskCompletion.success, completedAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on testService: command TestService is {
-      tell event ServiceTested(orderId = testService.orderId, allPassed = prompt("the all passed of this service tested"), testedAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on failOrder: command FailOrder is {
-      tell event OrderFailed(orderId = failOrder.orderId, reason = failOrder.reason, failedAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on cancelOrder: command CancelOrder is {
-      tell event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now) to entity ProvisioningContext.ServiceOrder
-    }
-    on orderCancelled: event OrderCancelled is {
-      do "apply OrderCancelled to the serviceOrder so it can be persisted and replayed"
-    }
-    on orderCreated: event OrderCreated is {
-      do "apply OrderCreated to the serviceOrder so it can be persisted and replayed"
-    }
-    on orderFailed: event OrderFailed is {
-      do "apply OrderFailed to the serviceOrder so it can be persisted and replayed"
-    }
-    on orderValidated: event OrderValidated is {
-      do "apply OrderValidated to the serviceOrder so it can be persisted and replayed"
-    }
-    on provisioningStarted: event ProvisioningStarted is {
-      do "apply ProvisioningStarted to the serviceOrder so it can be persisted and replayed"
-    }
-    on serviceActivated: event ServiceActivated is {
-      do "apply ServiceActivated to the serviceOrder so it can be persisted and replayed"
-    }
-    on serviceDesigned: event ServiceDesigned is {
-      do "apply ServiceDesigned to the serviceOrder so it can be persisted and replayed"
-    }
-    on serviceTested: event ServiceTested is {
-      do "apply ServiceTested to the serviceOrder so it can be persisted and replayed"
-    }
-    on taskCompleted: event TaskCompleted is {
-      do "apply TaskCompleted to the serviceOrder so it can be persisted and replayed"
+    on init(orderInfo: type ServiceOrderInfo, serviceSpec: type ServiceSpec, createdAt: TimeStamp) is {
+      morph entity ProvisioningContext.ServiceOrder to state ProvisioningContext.ServiceOrder.ActiveState with record ServiceOrder.ActiveStateData(orderId = self.id, orderInfo = orderInfo, serviceSpec = serviceSpec, status = prompt("the status of this active state data"), allocatedResources = empty, scheduledTasks = empty, completedTestResults = empty, createdAt = createdAt, taskResults = empty)
+      send event OrderCreated(orderId = self.id, orderInfo = orderInfo, createdAt = createdAt) to outlet ProvisioningContext.ServiceOrder.ServiceOrderEvents2
     }
   } with {
     briefly "Processes service order commands"

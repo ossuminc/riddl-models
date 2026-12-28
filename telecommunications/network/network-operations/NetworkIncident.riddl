@@ -1,5 +1,5 @@
 // Network Operations - NetworkIncident Entity
-entity NetworkIncident as router is {
+event-sourced entity NetworkIncident as router is {
   type NetworkIncidentCommand is one of {
     NetworkIncident.AcknowledgeIncident or NetworkIncident.StartInvestigation or NetworkIncident.EscalateIncident or NetworkIncident.BeginMitigation or NetworkIncident.ResolveIncident or NetworkIncident.CloseIncident or NetworkIncident.AddTimelineEntry
   } with {
@@ -57,7 +57,7 @@ entity NetworkIncident as router is {
       |Result carrying the requested NetworkIncident data.
     }
   }
-  command AcknowledgeIncident is {
+  command AcknowledgeIncident yields event IncidentAcknowledged is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -76,7 +76,7 @@ entity NetworkIncident as router is {
       |Acknowledges a network incident.
     }
   }
-  command StartInvestigation is {
+  command StartInvestigation yields event InvestigationStarted is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -101,7 +101,7 @@ entity NetworkIncident as router is {
       |Begins incident investigation.
     }
   }
-  command EscalateIncident is {
+  command EscalateIncident yields event IncidentEscalated is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -120,7 +120,7 @@ entity NetworkIncident as router is {
       |Escalates incident to higher tier.
     }
   }
-  command BeginMitigation is {
+  command BeginMitigation yields event MitigationStarted is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -145,7 +145,7 @@ entity NetworkIncident as router is {
       |Starts mitigation actions.
     }
   }
-  command ResolveIncident is {
+  command ResolveIncident yields event IncidentResolved is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -164,7 +164,7 @@ entity NetworkIncident as router is {
       |Resolves the network incident.
     }
   }
-  command CloseIncident is {
+  command CloseIncident yields event IncidentClosed is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -201,7 +201,7 @@ entity NetworkIncident as router is {
       |Closes a resolved incident.
     }
   }
-  command AddTimelineEntry is {
+  command AddTimelineEntry yields event TimelineEntryAdded is {
     incidentId: IncidentId with {
       briefly "Incident ID"
       described as {
@@ -378,6 +378,12 @@ entity NetworkIncident as router is {
         |Closure time.
       }
     }
+    resolutionInfo: ResolutionInfo with {
+      briefly "Resolution info"
+    }
+    totalDuration: Duration with {
+      briefly "Total duration"
+    }
   } with {
     briefly "Incident closed"
     described as {
@@ -471,6 +477,18 @@ entity NetworkIncident as router is {
         |Creation time.
       }
     }
+    acknowledgedBy: OperatorId? with {
+      briefly "acknowledgedBy"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    resolutionInfo: ResolutionInfo? with {
+      briefly "resolutionInfo"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active incident state"
     described as {
@@ -524,8 +542,49 @@ entity NetworkIncident as router is {
         tell command EscalateIncident(incidentId = self.id, escalation = prompt("the escalation the policy applies when an incident goes unworked")) to entity OperationsContext.NetworkIncident
       }
       on closeIncident: command CloseIncident is {
-        morph entity OperationsContext.NetworkIncident to state OperationsContext.NetworkIncident.ClosedIncidentState with record NetworkIncident.ClosedIncidentData(incidentId = closeIncident.incidentId, incidentInfo = ActiveIncidentData.incidentInfo, resolutionInfo = closeIncident.resolutionInfo, totalDuration = closeIncident.totalDuration, closedAt = system.now)
-        tell event IncidentClosed(incidentId = closeIncident.incidentId, closedBy = closeIncident.closedBy, closedAt = system.now) to entity OperationsContext.NetworkIncident
+        yield event IncidentClosed(incidentId = closeIncident.incidentId, closedBy = closeIncident.closedBy, closedAt = system.now, resolutionInfo = closeIncident.resolutionInfo, totalDuration = closeIncident.totalDuration)
+      }
+      on incidentClosed: event IncidentClosed is {
+        morph entity OperationsContext.NetworkIncident to state OperationsContext.NetworkIncident.ClosedIncidentState with record NetworkIncident.ClosedIncidentData(incidentId = incidentClosed.incidentId, incidentInfo = ActiveIncidentData.incidentInfo, resolutionInfo = incidentClosed.resolutionInfo, totalDuration = incidentClosed.totalDuration, closedAt = incidentClosed.closedAt)
+      }
+      on escalateIncident: command EscalateIncident is {
+        yield event IncidentEscalated(incidentId = escalateIncident.incidentId, escalation = escalateIncident.escalation)
+      }
+      on incidentEscalated: event IncidentEscalated is {
+        append incidentEscalated.escalation to field NetworkIncident.ActiveIncidentState.escalations
+      }
+      on beginMitigation: command BeginMitigation is {
+        yield event MitigationStarted(incidentId = beginMitigation.incidentId, mitigationPlan = beginMitigation.mitigationPlan, startedAt = system.now)
+      }
+      on mitigationStarted: event MitigationStarted is {
+        set field NetworkIncident.ActiveIncidentState.updatedMitigationPlan to mitigationStarted.mitigationPlan
+      }
+      on addTimelineEntry: command AddTimelineEntry is {
+        yield event TimelineEntryAdded(incidentId = addTimelineEntry.incidentId, entry = addTimelineEntry.entry)
+      }
+      on timelineEntryAdded: event TimelineEntryAdded is {
+        append timelineEntryAdded.entry to field NetworkIncident.ActiveIncidentState.timeline
+      }
+      on acknowledgeIncident: command AcknowledgeIncident is {
+        yield event IncidentAcknowledged(incidentId = acknowledgeIncident.incidentId, acknowledgedBy = acknowledgeIncident.acknowledgedBy, acknowledgedAt = system.now)
+      }
+      on incidentAcknowledged: event IncidentAcknowledged is {
+        set field NetworkIncident.ActiveIncidentState.acknowledgedBy to incidentAcknowledged.acknowledgedBy
+        set field NetworkIncident.ActiveIncidentState.status to IncidentStatus.Acknowledged
+      }
+      on resolveIncident: command ResolveIncident is {
+        yield event IncidentResolved(incidentId = resolveIncident.incidentId, resolutionInfo = resolveIncident.resolutionInfo)
+      }
+      on incidentResolved: event IncidentResolved is {
+        set field NetworkIncident.ActiveIncidentState.resolutionInfo to incidentResolved.resolutionInfo
+        set field NetworkIncident.ActiveIncidentState.status to IncidentStatus.Resolved
+      }
+      on startInvestigation: command StartInvestigation is {
+        yield event InvestigationStarted(incidentId = startInvestigation.incidentId, assignedTo = startInvestigation.assignedTo, startedAt = system.now)
+      }
+      on investigationStarted: event InvestigationStarted is {
+        set field NetworkIncident.ActiveIncidentState.updatedAssignedTo to investigationStarted.assignedTo
+        set field NetworkIncident.ActiveIncidentState.status to IncidentStatus.Investigating
       }
     } with {
       briefly "ActiveIncidentState initialization"
@@ -547,51 +606,9 @@ entity NetworkIncident as router is {
     }
   }
   handler NetworkIncidentHandler is {
-    on init(incidentInfo: type IncidentInfo, affectedElements: type NetworkElementId+, affectedServices: type AffectedService*) is {
-      morph entity OperationsContext.NetworkIncident to state OperationsContext.NetworkIncident.ActiveIncidentState with record NetworkIncident.ActiveIncidentData(incidentId = self.id, incidentInfo = incidentInfo, affectedElements = affectedElements, affectedServices = affectedServices, status = prompt("the status of this active incident data"), updatedAssignedTo = empty, escalations = empty, diagnostics = empty, timeline = empty, updatedMitigationPlan = empty, createdAt = prompt("the created at of this active incident data"))
-      tell event IncidentCreated(incidentId = self.id, incidentInfo = incidentInfo, createdAt = prompt("the created at of this incident created")) to entity OperationsContext.NetworkIncident
-    }
-    on acknowledgeIncident: command AcknowledgeIncident is {
-      tell event IncidentAcknowledged(incidentId = acknowledgeIncident.incidentId, acknowledgedBy = acknowledgeIncident.acknowledgedBy, acknowledgedAt = system.now) to entity OperationsContext.NetworkIncident
-    }
-    on startInvestigation: command StartInvestigation is {
-      tell event InvestigationStarted(incidentId = startInvestigation.incidentId, assignedTo = startInvestigation.assignedTo, startedAt = system.now) to entity OperationsContext.NetworkIncident
-    }
-    on escalateIncident: command EscalateIncident is {
-      tell event IncidentEscalated(incidentId = escalateIncident.incidentId, escalation = escalateIncident.escalation) to entity OperationsContext.NetworkIncident
-    }
-    on beginMitigation: command BeginMitigation is {
-      tell event MitigationStarted(incidentId = beginMitigation.incidentId, mitigationPlan = beginMitigation.mitigationPlan, startedAt = system.now) to entity OperationsContext.NetworkIncident
-    }
-    on resolveIncident: command ResolveIncident is {
-      tell event IncidentResolved(incidentId = resolveIncident.incidentId, resolutionInfo = resolveIncident.resolutionInfo) to entity OperationsContext.NetworkIncident
-    }
-    on addTimelineEntry: command AddTimelineEntry is {
-      tell event TimelineEntryAdded(incidentId = addTimelineEntry.incidentId, entry = addTimelineEntry.entry) to entity OperationsContext.NetworkIncident
-    }
-    on incidentAcknowledged: event IncidentAcknowledged is {
-      do "apply IncidentAcknowledged to the networkIncident so it can be persisted and replayed"
-    }
-    on incidentClosed: event IncidentClosed is {
-      do "apply IncidentClosed to the networkIncident so it can be persisted and replayed"
-    }
-    on incidentCreated: event IncidentCreated is {
-      do "apply IncidentCreated to the networkIncident so it can be persisted and replayed"
-    }
-    on incidentEscalated: event IncidentEscalated is {
-      do "apply IncidentEscalated to the networkIncident so it can be persisted and replayed"
-    }
-    on incidentResolved: event IncidentResolved is {
-      do "apply IncidentResolved to the networkIncident so it can be persisted and replayed"
-    }
-    on investigationStarted: event InvestigationStarted is {
-      do "apply InvestigationStarted to the networkIncident so it can be persisted and replayed"
-    }
-    on mitigationStarted: event MitigationStarted is {
-      do "apply MitigationStarted to the networkIncident so it can be persisted and replayed"
-    }
-    on timelineEntryAdded: event TimelineEntryAdded is {
-      do "apply TimelineEntryAdded to the networkIncident so it can be persisted and replayed"
+    on init(incidentInfo: type IncidentInfo, affectedElements: type NetworkElementId+, affectedServices: type AffectedService*, createdAt: TimeStamp) is {
+      morph entity OperationsContext.NetworkIncident to state OperationsContext.NetworkIncident.ActiveIncidentState with record NetworkIncident.ActiveIncidentData(incidentId = self.id, incidentInfo = incidentInfo, affectedElements = affectedElements, affectedServices = affectedServices, status = prompt("the status of this active incident data"), updatedAssignedTo = empty, escalations = empty, diagnostics = empty, timeline = empty, updatedMitigationPlan = empty, createdAt = createdAt, acknowledgedBy = empty, resolutionInfo = empty)
+      send event IncidentCreated(incidentId = self.id, incidentInfo = incidentInfo, createdAt = createdAt) to outlet OperationsContext.NetworkIncident.NetworkIncidentEvents2
     }
   } with {
     briefly "Processes incident commands"

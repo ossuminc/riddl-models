@@ -121,38 +121,38 @@ context SubscriberContext as router is {
       forward getSubscriber to outlet SubscriberContext.SubscriberQueriesOut
     }
     on createSubscriber: command SubscriberContext.CreateSubscriber is {
-      let newSubscriber = create entity SubscriberContext.Subscriber(accountId = createSubscriber.accountId, accountType = createSubscriber.accountType, contactInfo = createSubscriber.contactInfo, paymentMethod = createSubscriber.paymentMethod)
+      let newSubscriber = create entity SubscriberContext.Subscriber(accountId = createSubscriber.accountId, accountType = createSubscriber.accountType, contactInfo = createSubscriber.contactInfo, paymentMethod = createSubscriber.paymentMethod, createdAt = system.now)
       log newSubscriber
     }
     on addServiceLine: command Subscriber.AddServiceLine is {
-      send addServiceLine to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward addServiceLine to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on activateService: command Subscriber.ActivateService is {
-      send activateService to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward activateService to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on changePlan: command Subscriber.ChangePlan is {
-      send changePlan to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward changePlan to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on assignDevice: command Subscriber.AssignDevice is {
-      send assignDevice to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward assignDevice to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on updateContact: command Subscriber.UpdateContact is {
-      send updateContact to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward updateContact to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on suspendService: command Subscriber.SuspendService is {
-      send suspendService to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward suspendService to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on resumeService: command Subscriber.ResumeService is {
-      send resumeService to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward resumeService to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on disconnectService: command Subscriber.DisconnectService is {
-      send disconnectService to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward disconnectService to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on cancelAccount: command Subscriber.CancelAccount is {
-      send cancelAccount to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward cancelAccount to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on createSupportTicket: command Subscriber.CreateSupportTicket is {
-      send createSupportTicket to outlet SubscriberContext.SubscriberCommandStreamOut
+      forward createSupportTicket to outlet SubscriberContext.SubscriberCommandStreamOut
     }
     on subscriberResult: result Subscriber.SubscriberResult is {
       send subscriberResult to outlet SubscriberContext.SubscriberResultStreamOut
@@ -215,6 +215,9 @@ context SubscriberContext as router is {
         when askAnswer.pastDueAmount > 0 then
           send command Subscriber.SuspendService(subscriberId = supportTicketCreated.subscriberId, reason = prompt("past due askAnswer.pastDueAmount"), suspendedAt = prompt("now")) to outlet SubscriberContext.ToBillingSystem.ToBillingSystemToSubscriberContext
         end
+      }
+      on serviceSuspended: event Subscriber.ServiceSuspended is {
+        log serviceSuspended
       }
       on other is {
         error "Unexpected message for adaptor ToBillingSystem"
@@ -310,13 +313,17 @@ context SubscriberContext as router is {
       |The model's side of the DeviceManagement conversation.
     }
   }
-  adaptor FromNetworkProvisioning from context NetworkProvisioning as flow is { 
+  adaptor FromNetworkProvisioning from context NetworkProvisioning as merge is { 
+    inlet SubscriberAnswers is event Subscriber.ServiceActivated
     inlet FromNetworkProvisioningIn is event NetworkProvisioning.ServiceProvisioned
     outlet FromNetworkProvisioningToSubscriberContext is command Subscriber.ActivateService
     handler FromNetworkProvisioningHandler is {
       on serviceProvisioned: event NetworkProvisioning.ServiceProvisioned is {
         let item0: type Subscriber.ActivateService = prompt("translate the serviceProvisioned event into a ActivateService, a service the network has provisioned is the one activated on the subscriber")
         send item0 to outlet SubscriberContext.FromNetworkProvisioning.FromNetworkProvisioningToSubscriberContext
+      }
+      on serviceActivated: event Subscriber.ServiceActivated is {
+        log serviceActivated
       }
       on other is {
         error "Unexpected message for adaptor FromNetworkProvisioning"
@@ -1018,7 +1025,9 @@ context SubscriberContext as router is {
       |persistence.
     }
   }
+  connector 'FromNetworkProvisioning Subscriber Answers' is from outlet SubscriberContext.SubscriberEventSplit.SubscriberEventSplitToFromNetworkProvisioning to inlet SubscriberContext.FromNetworkProvisioning.SubscriberAnswers
   streamlet SubscriberEventSplit as split is {
+    outlet SubscriberEventSplitToFromNetworkProvisioning is event Subscriber.ServiceActivated
     outlet SubscriberEventSplitToToNetworkProvisioning is type SubscriberEvent
     outlet SubscriberEventSplitToToDeviceManagement is type SubscriberEvent
     outlet SubscriberEventSplitToToCRMSystem is type SubscriberEvent
@@ -1036,6 +1045,7 @@ context SubscriberContext as router is {
         send serviceLineAdded to outlet SubscriberEventSplitToToNetworkProvisioning
       }
       on serviceActivated: event Subscriber.ServiceActivated is {
+        send serviceActivated to outlet SubscriberEventSplitToFromNetworkProvisioning
         send serviceActivated to outlet SubscriberEventSplitToSubscriberAnalytics
         send serviceActivated to outlet SubscriberEventSplitToToBillingSystem
       }
@@ -1051,6 +1061,7 @@ context SubscriberContext as router is {
         send contactUpdated to outlet SubscriberEventSplitToSubscriberAnalytics
       }
       on serviceSuspended: event Subscriber.ServiceSuspended is {
+        send serviceSuspended to outlet SubscriberEventSplitToToBillingSystem
         send serviceSuspended to outlet SubscriberEventSplitToSubscriberAnalytics
       }
       on serviceResumed: event Subscriber.ServiceResumed is {

@@ -1,5 +1,5 @@
 // Equipment Inventory - EquipmentItem Entity
-entity EquipmentItem as router is {
+event-sourced entity EquipmentItem as router is {
   type EquipmentItemCommand is one of {
     EquipmentItem.ReceiveEquipment or EquipmentItem.AllocateEquipment or EquipmentItem.InstallEquipment or EquipmentItem.RecordMaintenance or EquipmentItem.UpdateFirmware or EquipmentItem.DecommissionEquipment or EquipmentItem.DisposeEquipment
   } with {
@@ -57,7 +57,7 @@ entity EquipmentItem as router is {
       |Result carrying the requested EquipmentItem data.
     }
   }
-  command ReceiveEquipment is {
+  command ReceiveEquipment yields event EquipmentReceived is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -88,7 +88,7 @@ entity EquipmentItem as router is {
       |Records equipment receipt at warehouse.
     }
   }
-  command AllocateEquipment is {
+  command AllocateEquipment yields event EquipmentAllocated is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -113,7 +113,7 @@ entity EquipmentItem as router is {
       |Allocates equipment to a site.
     }
   }
-  command InstallEquipment is {
+  command InstallEquipment yields event EquipmentInstalled is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -150,7 +150,7 @@ entity EquipmentItem as router is {
       |Records equipment installation at site.
     }
   }
-  command RecordMaintenance is {
+  command RecordMaintenance yields event MaintenanceRecorded is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -169,7 +169,7 @@ entity EquipmentItem as router is {
       |Records maintenance activity.
     }
   }
-  command UpdateFirmware is {
+  command UpdateFirmware yields event FirmwareUpdated is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -188,7 +188,7 @@ entity EquipmentItem as router is {
       |Records firmware update.
     }
   }
-  command DecommissionEquipment is {
+  command DecommissionEquipment yields event EquipmentDecommissioned is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -213,7 +213,7 @@ entity EquipmentItem as router is {
       |Takes equipment out of service.
     }
   }
-  command DisposeEquipment is {
+  command DisposeEquipment yields event EquipmentDisposed is {
     itemId: EquipmentItemId with {
       briefly "Item ID"
       described as {
@@ -477,10 +477,41 @@ entity EquipmentItem as router is {
         |Registration time.
       }
     }
+    installedAt: TimeStamp? with {
+      briefly "installedAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active equipment state"
     described as {
       |State for active equipment item.
+    }
+  }
+  record DecommissionedItemStateData is {
+    itemId: EquipmentItemId with {
+      briefly "Item"
+      described as {
+        |Item ID.
+      }
+    }
+    decommissionReason: String(1,500) with {
+      briefly "decommissionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    decommissionedAt: TimeStamp with {
+      briefly "decommissionedAt"
+      described as {
+        |When EquipmentDecommissioned happened.
+      }
+    }
+  } with {
+    briefly "DecommissionedItemState data"
+    described as {
+      |The equipmentitem while it is in DecommissionedItemState.
     }
   }
   record DisposedItemData is {
@@ -521,8 +552,48 @@ entity EquipmentItem as router is {
         reply equipmentItemResult
       }
       on disposeEquipment: command DisposeEquipment is {
-        morph entity InventoryContext.EquipmentItem to state InventoryContext.EquipmentItem.DisposedItemState with record EquipmentItem.DisposedItemData(itemId = disposeEquipment.itemId, disposalMethod = disposeEquipment.disposalMethod, disposedAt = disposeEquipment.disposedAt, details = ActiveItemData.details)
-        tell event EquipmentDisposed(itemId = disposeEquipment.itemId, disposalMethod = disposeEquipment.disposalMethod, disposedAt = disposeEquipment.disposedAt) to entity InventoryContext.EquipmentItem
+        yield event EquipmentDisposed(itemId = disposeEquipment.itemId, disposalMethod = disposeEquipment.disposalMethod, disposedAt = disposeEquipment.disposedAt)
+      }
+      on equipmentDisposed: event EquipmentDisposed is {
+        morph entity InventoryContext.EquipmentItem to state InventoryContext.EquipmentItem.DisposedItemState with record EquipmentItem.DisposedItemData(itemId = equipmentDisposed.itemId, disposalMethod = equipmentDisposed.disposalMethod, disposedAt = equipmentDisposed.disposedAt, details = ActiveItemData.details)
+      }
+      on receiveEquipment: command ReceiveEquipment is {
+        yield event EquipmentReceived(itemId = receiveEquipment.itemId, condition = receiveEquipment.condition, receivedAt = receiveEquipment.receivedAt)
+      }
+      on equipmentReceived: event EquipmentReceived is {
+        set field EquipmentItem.ActiveItemState.condition to equipmentReceived.condition
+      }
+      on updateFirmware: command UpdateFirmware is {
+        yield event FirmwareUpdated(itemId = updateFirmware.itemId, update = updateFirmware.update)
+      }
+      on firmwareUpdated: event FirmwareUpdated is {
+        append firmwareUpdated.update to field EquipmentItem.ActiveItemState.firmwareHistory
+      }
+      on recordMaintenance: command RecordMaintenance is {
+        yield event MaintenanceRecorded(itemId = recordMaintenance.itemId, maintenance = recordMaintenance.maintenance)
+      }
+      on maintenanceRecorded: event MaintenanceRecorded is {
+        append maintenanceRecorded.maintenance to field EquipmentItem.ActiveItemState.maintenanceHistory
+      }
+      on allocateEquipment: command AllocateEquipment is {
+        yield event EquipmentAllocated(itemId = allocateEquipment.itemId, site = allocateEquipment.site, allocatedAt = system.now)
+      }
+      on equipmentAllocated: event EquipmentAllocated is {
+        set field EquipmentItem.ActiveItemState.location to equipmentAllocated.site
+        set field EquipmentItem.ActiveItemState.status to EquipmentStatus.Allocated
+      }
+      on decommissionEquipment: command DecommissionEquipment is {
+        yield event EquipmentDecommissioned(itemId = decommissionEquipment.itemId, reason = decommissionEquipment.reason, decommissionedAt = system.now)
+      }
+      on equipmentDecommissioned: event EquipmentDecommissioned is {
+        morph entity InventoryContext.EquipmentItem to state InventoryContext.EquipmentItem.DecommissionedItemState with record EquipmentItem.DecommissionedItemStateData(itemId = ActiveItemData.itemId, decommissionReason = equipmentDecommissioned.reason, decommissionedAt = equipmentDecommissioned.decommissionedAt)
+      }
+      on installEquipment: command InstallEquipment is {
+        yield event EquipmentInstalled(itemId = installEquipment.itemId, installedAt = installEquipment.installedAt)
+      }
+      on equipmentInstalled: event EquipmentInstalled is {
+        set field EquipmentItem.ActiveItemState.installedAt to equipmentInstalled.installedAt
+        set field EquipmentItem.ActiveItemState.status to EquipmentStatus.Installed
       }
     } with {
       briefly "ActiveItemState initialization"
@@ -537,6 +608,12 @@ entity EquipmentItem as router is {
       |The active item state of the EquipmentItem entity, carrying ActiveItemData.
     }
   }
+  state DecommissionedItemState of record EquipmentItem.DecommissionedItemStateData with {
+    briefly "DecommissionedItemState state"
+    described as {
+      |Entered from ActiveItemState by EquipmentDecommissioned. Nothing is accepted here.
+    }
+  }
   state DisposedItemState of record EquipmentItem.DisposedItemData with {
     briefly "Disposed item state"
     described as {
@@ -544,51 +621,9 @@ entity EquipmentItem as router is {
     }
   }
   handler EquipmentItemHandler is {
-    on init(details: type EquipmentDetails, vendorId: type VendorId) is {
-      morph entity InventoryContext.EquipmentItem to state InventoryContext.EquipmentItem.ActiveItemState with record EquipmentItem.ActiveItemData(itemId = self.id, details = details, vendorId = vendorId, status = prompt("the status of this active item data"), condition = prompt("the condition of this active item data"), location = empty, maintenanceHistory = empty, firmwareHistory = empty, registeredAt = prompt("the registered at of this active item data"))
-      tell event EquipmentRegistered(itemId = self.id, details = details, registeredAt = prompt("the registered at of this equipment registered")) to entity InventoryContext.EquipmentItem
-    }
-    on receiveEquipment: command ReceiveEquipment is {
-      tell event EquipmentReceived(itemId = receiveEquipment.itemId, condition = receiveEquipment.condition, receivedAt = receiveEquipment.receivedAt) to entity InventoryContext.EquipmentItem
-    }
-    on allocateEquipment: command AllocateEquipment is {
-      tell event EquipmentAllocated(itemId = allocateEquipment.itemId, site = allocateEquipment.site, allocatedAt = system.now) to entity InventoryContext.EquipmentItem
-    }
-    on installEquipment: command InstallEquipment is {
-      tell event EquipmentInstalled(itemId = installEquipment.itemId, installedAt = installEquipment.installedAt) to entity InventoryContext.EquipmentItem
-    }
-    on recordMaintenance: command RecordMaintenance is {
-      tell event MaintenanceRecorded(itemId = recordMaintenance.itemId, maintenance = recordMaintenance.maintenance) to entity InventoryContext.EquipmentItem
-    }
-    on updateFirmware: command UpdateFirmware is {
-      tell event FirmwareUpdated(itemId = updateFirmware.itemId, update = updateFirmware.update) to entity InventoryContext.EquipmentItem
-    }
-    on decommissionEquipment: command DecommissionEquipment is {
-      tell event EquipmentDecommissioned(itemId = decommissionEquipment.itemId, reason = decommissionEquipment.reason, decommissionedAt = system.now) to entity InventoryContext.EquipmentItem
-    }
-    on equipmentAllocated: event EquipmentAllocated is {
-      do "apply EquipmentAllocated to the equipmentItem so it can be persisted and replayed"
-    }
-    on equipmentDecommissioned: event EquipmentDecommissioned is {
-      do "apply EquipmentDecommissioned to the equipmentItem so it can be persisted and replayed"
-    }
-    on equipmentDisposed: event EquipmentDisposed is {
-      do "apply EquipmentDisposed to the equipmentItem so it can be persisted and replayed"
-    }
-    on equipmentInstalled: event EquipmentInstalled is {
-      do "apply EquipmentInstalled to the equipmentItem so it can be persisted and replayed"
-    }
-    on equipmentReceived: event EquipmentReceived is {
-      do "apply EquipmentReceived to the equipmentItem so it can be persisted and replayed"
-    }
-    on equipmentRegistered: event EquipmentRegistered is {
-      do "apply EquipmentRegistered to the equipmentItem so it can be persisted and replayed"
-    }
-    on firmwareUpdated: event FirmwareUpdated is {
-      do "apply FirmwareUpdated to the equipmentItem so it can be persisted and replayed"
-    }
-    on maintenanceRecorded: event MaintenanceRecorded is {
-      do "apply MaintenanceRecorded to the equipmentItem so it can be persisted and replayed"
+    on init(details: type EquipmentDetails, vendorId: type VendorId, registeredAt: TimeStamp) is {
+      morph entity InventoryContext.EquipmentItem to state InventoryContext.EquipmentItem.ActiveItemState with record EquipmentItem.ActiveItemData(itemId = self.id, details = details, vendorId = vendorId, status = prompt("the status of this active item data"), condition = prompt("the condition of this active item data"), location = empty, maintenanceHistory = empty, firmwareHistory = empty, registeredAt = registeredAt, installedAt = empty)
+      send event EquipmentRegistered(itemId = self.id, details = details, registeredAt = registeredAt) to outlet InventoryContext.EquipmentItem.EquipmentItemEvents2
     }
   } with {
     briefly "Processes equipment commands"

@@ -1,7 +1,7 @@
 // Usage Rating - UsageRecord Entity
-entity UsageRecord as router is {
+event-sourced entity UsageRecord as router is {
   type UsageRecordCommand is one of {
-    UsageRecord.ApplyRatePlan or UsageRecord.SubmitToBilling or UsageRecord.DisputeUsageRecord or UsageRecord.RejectUsageRecord
+    UsageRecord.ApplyRatePlan or UsageRecord.CalculateCharges or UsageRecord.SubmitToBilling or UsageRecord.DisputeUsageRecord or UsageRecord.ResolveDispute or UsageRecord.RejectUsageRecord
   } with {
     briefly "UsageRecord command alternation"
     described as {
@@ -57,7 +57,7 @@ entity UsageRecord as router is {
       |Result carrying the requested UsageRecord data.
     }
   }
-  command ApplyRatePlan is {
+  command ApplyRatePlan yields event RatePlanApplied is {
     usageRecordId: UsageRecordId with {
       briefly "Usage record ID"
       described as {
@@ -76,7 +76,7 @@ entity UsageRecord as router is {
       |Applies a rate plan to the usage record.
     }
   }
-  command SubmitToBilling is {
+  command SubmitToBilling yields event UsageRecordBilled is {
     usageRecordId: UsageRecordId with {
       briefly "Usage record ID"
       described as {
@@ -95,7 +95,7 @@ entity UsageRecord as router is {
       |Submits rated record to billing system.
     }
   }
-  command DisputeUsageRecord is {
+  command DisputeUsageRecord yields event UsageRecordDisputed is {
     usageRecordId: UsageRecordId with {
       briefly "Usage record ID"
       described as {
@@ -114,7 +114,20 @@ entity UsageRecord as router is {
       |Marks a usage record as disputed.
     }
   }
-  command RejectUsageRecord is {
+  command ResolveDispute yields event DisputeResolved is {
+    usageRecordId: UsageRecordId with {
+      briefly "Usage record ID"
+      described as {
+        |Usage record identifier.
+      }
+    }
+  } with {
+    briefly "Resolve usage record"
+    described as {
+      |Marks a usage record as resolved.
+    }
+  }
+  command RejectUsageRecord yields event UsageRecordRejected is {
     usageRecordId: UsageRecordId with {
       briefly "Usage record ID"
       described as {
@@ -197,10 +210,42 @@ entity UsageRecord as router is {
         |Application time.
       }
     }
+    ratePlan: RatePlanInfo with {
+      briefly "ratePlan"
+      described as {
+        |What the command supplied for ratePlan.
+      }
+    }
   } with {
     briefly "Rate plan applied"
     described as {
       |Emitted when a rate plan is resolved for usage.
+    }
+  }
+  command CalculateCharges yields event ChargesCalculated is {
+    usageRecordId: UsageRecordId with {
+      briefly "Usage record"
+      described as {
+        |The record being rated.
+      }
+    }
+    totalAmount: Decimal(10,2) with {
+      briefly "Total"
+      described as {
+        |The charge the applied rate plan gives this record.
+      }
+    }
+    chargeCount: Natural with {
+      briefly "Charges"
+      described as {
+        |How many charges the rating produced.
+      }
+    }
+  } with {
+    briefly "Calculate charges"
+    described as {
+      |Told by the usage record to itself once a rate plan is applied, so the
+      |charges are their own event beside RatePlanApplied.
     }
   }
   event ChargesCalculated is {
@@ -278,6 +323,25 @@ entity UsageRecord as router is {
       |Emitted when a usage record is disputed.
     }
   }
+  event DisputeResolved is {
+    usageRecordId: UsageRecordId with {
+      briefly "Record"
+      described as {
+        |Record ID.
+      }
+    }
+    resolvedAt: TimeStamp with {
+      briefly "Resolved"
+      described as {
+        |Resolve time.
+      }
+    }
+  } with {
+    briefly "Usage record resolved"
+    described as {
+      |Emitted when a usage record is resolved.
+    }
+  }
   event UsageRecordRejected is {
     usageRecordId: UsageRecordId with {
       briefly "Record"
@@ -353,10 +417,108 @@ entity UsageRecord as router is {
         |Creation time.
       }
     }
+    disputeReason: String(3,500)? with {
+      briefly "disputeReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    rejection: RejectionReason? with {
+      briefly "rejection"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active usage record state"
     described as {
       |State for a usage record being processed.
+    }
+  }
+  record DisputedStateData is {
+    usageRecordId: UsageRecordId with {
+      briefly "Record"
+      described as {
+        |Record ID.
+      }
+    }
+    accountId: AccountId with {
+      briefly "Account"
+      described as {
+        |Account ID.
+      }
+    }
+    cdr: CallDetailRecord with {
+      briefly "CDR"
+      described as {
+        |Call detail record.
+      }
+    }
+    status: RatingStatus with {
+      briefly "Status"
+      described as {
+        |Rating status.
+      }
+    }
+    updatedRatePlan: RatePlanInfo? with {
+      briefly "Rate plan"
+      described as {
+        |Applied rate plan.
+      }
+    }
+    updatedCharges: UsageCharge* with {
+      briefly "Charges"
+      described as {
+        |Usage charges.
+      }
+    }
+    updatedTotalAmount: Decimal(10,2)? with {
+      briefly "Total"
+      described as {
+        |Total charge amount.
+      }
+    }
+    createdAt: TimeStamp with {
+      briefly "Created"
+      described as {
+        |Creation time.
+      }
+    }
+    disputeReason: String(3,500)? with {
+      briefly "disputeReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "DisputedState data"
+    described as {
+      |The usagerecord while it is in DisputedState.
+    }
+  }
+  record RejectedStateData is {
+    usageRecordId: UsageRecordId with {
+      briefly "Record"
+      described as {
+        |Record ID.
+      }
+    }
+    rejection: RejectionReason with {
+      briefly "rejection"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    rejectedAt: TimeStamp with {
+      briefly "rejectedAt"
+      described as {
+        |When UsageRecordRejected happened.
+      }
+    }
+  } with {
+    briefly "RejectedState data"
+    described as {
+      |The usagerecord while it is in RejectedState.
     }
   }
   record CompletedStateData is {
@@ -400,16 +562,43 @@ entity UsageRecord as router is {
         when ActiveStateData.updatedTotalAmount == empty then
           error "a usage record cannot be billed before its charges are calculated"
         else
-          morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.CompletedState with record UsageRecord.CompletedStateData(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt, accountId = ActiveStateData.accountId, totalAmount = ActiveStateData.updatedTotalAmount)
-          tell event UsageRecordBilled(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt) to entity RatingContext.UsageRecord
+          yield event UsageRecordBilled(usageRecordId = submitToBilling.usageRecordId, submittedAt = submitToBilling.submittedAt)
         end
       }
       on chargesCalculated: event ChargesCalculated is {
         set field UsageRecord.ActiveState.updatedTotalAmount to chargesCalculated.totalAmount
       }
       on applyRatePlan: command ApplyRatePlan is {
-        tell event RatePlanApplied(usageRecordId = applyRatePlan.usageRecordId, ratePlanId = prompt("the rate plan id of this rate plan applied"), appliedAt = system.now) to entity RatingContext.UsageRecord
-        tell event ChargesCalculated(usageRecordId = applyRatePlan.usageRecordId, totalAmount = prompt("the charges the applied rate plan gives this record"), chargeCount = prompt("the charge count of this charges calculated"), calculatedAt = system.now) to entity RatingContext.UsageRecord
+        yield event RatePlanApplied(usageRecordId = applyRatePlan.usageRecordId, ratePlanId = applyRatePlan.ratePlan.ratePlanId, appliedAt = system.now, ratePlan = applyRatePlan.ratePlan)
+        when ActiveStateData.cdr.dataBytes != empty then
+          tell command CalculateCharges(usageRecordId = applyRatePlan.usageRecordId, totalAmount = when ActiveStateData.cdr.usageType == UsageType.Voice then ActiveStateData.cdr.durationSeconds / 60 * applyRatePlan.ratePlan.voiceRatePerMinute else when ActiveStateData.cdr.usageType == UsageType.Data then ActiveStateData.cdr.dataBytes / 1048576 * applyRatePlan.ratePlan.dataRatePerMB else applyRatePlan.ratePlan.smsRate end end * when ActiveStateData.cdr.roamingIndicator then applyRatePlan.ratePlan.roamingMultiplier else 1 end, chargeCount = 1) to entity RatingContext.UsageRecord
+        else
+          tell command CalculateCharges(usageRecordId = applyRatePlan.usageRecordId, totalAmount = when ActiveStateData.cdr.usageType == UsageType.Voice then ActiveStateData.cdr.durationSeconds / 60 * applyRatePlan.ratePlan.voiceRatePerMinute else when ActiveStateData.cdr.usageType == UsageType.Data then 0 else applyRatePlan.ratePlan.smsRate end end * when ActiveStateData.cdr.roamingIndicator then applyRatePlan.ratePlan.roamingMultiplier else 1 end, chargeCount = 1) to entity RatingContext.UsageRecord
+        end
+      }
+      on calculateCharges: command CalculateCharges is {
+        yield event ChargesCalculated(usageRecordId = calculateCharges.usageRecordId, totalAmount = calculateCharges.totalAmount, chargeCount = calculateCharges.chargeCount, calculatedAt = system.now)
+      }
+      on usageRecordBilled: event UsageRecordBilled is {
+        when ActiveStateData.updatedTotalAmount != empty then
+          morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.CompletedState with record UsageRecord.CompletedStateData(usageRecordId = usageRecordBilled.usageRecordId, submittedAt = usageRecordBilled.submittedAt, accountId = ActiveStateData.accountId, totalAmount = ActiveStateData.updatedTotalAmount)
+        end
+      }
+      on ratePlanApplied: event RatePlanApplied is {
+        set field UsageRecord.ActiveState.updatedRatePlan to ratePlanApplied.ratePlan
+        set field UsageRecord.ActiveState.status to RatingStatus.RatePlanResolved
+      }
+      on disputeUsageRecord: command DisputeUsageRecord is {
+        yield event UsageRecordDisputed(usageRecordId = disputeUsageRecord.usageRecordId, reason = disputeUsageRecord.reason, disputedAt = system.now)
+      }
+      on usageRecordDisputed: event UsageRecordDisputed is {
+        morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.DisputedState with record UsageRecord.DisputedStateData(usageRecordId = ActiveStateData.usageRecordId, accountId = ActiveStateData.accountId, cdr = ActiveStateData.cdr, status = RatingStatus.Disputed, updatedRatePlan = ActiveStateData.updatedRatePlan, updatedCharges = ActiveStateData.updatedCharges, updatedTotalAmount = ActiveStateData.updatedTotalAmount, createdAt = ActiveStateData.createdAt, disputeReason = usageRecordDisputed.reason)
+      }
+      on rejectUsageRecord: command RejectUsageRecord is {
+        yield event UsageRecordRejected(usageRecordId = rejectUsageRecord.usageRecordId, rejection = rejectUsageRecord.rejection, rejectedAt = system.now)
+      }
+      on usageRecordRejected: event UsageRecordRejected is {
+        morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.RejectedState with record UsageRecord.RejectedStateData(usageRecordId = ActiveStateData.usageRecordId, rejection = usageRecordRejected.rejection, rejectedAt = usageRecordRejected.rejectedAt)
       }
     } with {
       briefly "ActiveState initialization"
@@ -424,6 +613,38 @@ entity UsageRecord as router is {
       |The active state of the UsageRecord entity, carrying ActiveStateData.
     }
   }
+  state DisputedState of record UsageRecord.DisputedStateData is {
+    initial handler DisputedStateHandler is {
+      on resolveDispute: command ResolveDispute is {
+        yield event DisputeResolved(usageRecordId = resolveDispute.usageRecordId, resolvedAt = system.now)
+      }
+      on disputeResolved: event DisputeResolved is {
+        morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.ActiveState with record UsageRecord.ActiveStateData(usageRecordId = DisputedStateData.usageRecordId, accountId = DisputedStateData.accountId, cdr = DisputedStateData.cdr, status = DisputedStateData.status, updatedRatePlan = DisputedStateData.updatedRatePlan, updatedCharges = DisputedStateData.updatedCharges, updatedTotalAmount = DisputedStateData.updatedTotalAmount, createdAt = DisputedStateData.createdAt, disputeReason = empty, rejection = empty)
+      }
+      on rejectUsageRecord: command RejectUsageRecord is {
+        yield event UsageRecordRejected(usageRecordId = rejectUsageRecord.usageRecordId, rejection = rejectUsageRecord.rejection, rejectedAt = system.now)
+      }
+      on usageRecordRejected: event UsageRecordRejected is {
+        morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.RejectedState with record UsageRecord.RejectedStateData(usageRecordId = DisputedStateData.usageRecordId, rejection = usageRecordRejected.rejection, rejectedAt = usageRecordRejected.rejectedAt)
+      }
+    } with {
+      briefly "While DisputedState"
+      described as {
+        |The commands and folds accepted while the usagerecord is in DisputedState.
+      }
+    }
+  } with {
+    briefly "DisputedState state"
+    described as {
+      |Entered from ActiveState by UsageRecordDisputed; it holds everything ActiveState held, so DisputeResolved restores it.
+    }
+  }
+  state RejectedState of record UsageRecord.RejectedStateData with {
+    briefly "RejectedState state"
+    described as {
+      |Entered from ActiveState by UsageRecordRejected. Nothing is accepted here.
+    }
+  }
   state CompletedState of record UsageRecord.CompletedStateData with {
     briefly "Completed state"
     described as {
@@ -431,36 +652,12 @@ entity UsageRecord as router is {
     }
   }
   handler UsageRecordHandler is {
-    on init(accountId: type AccountId, cdr: type CallDetailRecord) is {
-      morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.ActiveState with record UsageRecord.ActiveStateData(usageRecordId = self.id, accountId = accountId, cdr = cdr, status = prompt("the status of this active state data"), updatedRatePlan = empty, updatedCharges = empty, updatedTotalAmount = empty, createdAt = prompt("the created at of this active state data"))
-      tell event UsageRecordSubmitted(usageRecordId = self.id, accountId = accountId, submittedAt = prompt("the submitted at of this usage record submitted")) to entity RatingContext.UsageRecord
+    on init(accountId: type AccountId, cdr: type CallDetailRecord, submittedAt: TimeStamp, validatedAt: TimeStamp) is {
+      morph entity RatingContext.UsageRecord to state RatingContext.UsageRecord.ActiveState with record UsageRecord.ActiveStateData(usageRecordId = self.id, accountId = accountId, cdr = cdr, status = prompt("the status of this active state data"), updatedRatePlan = empty, updatedCharges = empty, updatedTotalAmount = empty, createdAt = prompt("the created at of this active state data"), disputeReason = empty, rejection = empty)
+      send event UsageRecordSubmitted(usageRecordId = self.id, accountId = accountId, submittedAt = submittedAt) to outlet RatingContext.UsageRecord.UsageRecordEvents2
       when prompt("the call detail record passes validation") then
-        tell event UsageRecordValidated(usageRecordId = self.id, validatedAt = prompt("the validated at of this usage record validated")) to entity RatingContext.UsageRecord
+        send event UsageRecordValidated(usageRecordId = self.id, validatedAt = validatedAt) to outlet RatingContext.UsageRecord.UsageRecordEvents2
       end
-    }
-    on disputeUsageRecord: command DisputeUsageRecord is {
-      tell event UsageRecordDisputed(usageRecordId = disputeUsageRecord.usageRecordId, reason = disputeUsageRecord.reason, disputedAt = system.now) to entity RatingContext.UsageRecord
-    }
-    on rejectUsageRecord: command RejectUsageRecord is {
-      tell event UsageRecordRejected(usageRecordId = rejectUsageRecord.usageRecordId, rejection = rejectUsageRecord.rejection, rejectedAt = system.now) to entity RatingContext.UsageRecord
-    }
-    on ratePlanApplied: event RatePlanApplied is {
-      do "apply RatePlanApplied to the usageRecord so it can be persisted and replayed"
-    }
-    on usageRecordBilled: event UsageRecordBilled is {
-      do "apply UsageRecordBilled to the usageRecord so it can be persisted and replayed"
-    }
-    on usageRecordDisputed: event UsageRecordDisputed is {
-      do "apply UsageRecordDisputed to the usageRecord so it can be persisted and replayed"
-    }
-    on usageRecordRejected: event UsageRecordRejected is {
-      do "apply UsageRecordRejected to the usageRecord so it can be persisted and replayed"
-    }
-    on usageRecordSubmitted: event UsageRecordSubmitted is {
-      do "apply UsageRecordSubmitted to the usageRecord so it can be persisted and replayed"
-    }
-    on usageRecordValidated: event UsageRecordValidated is {
-      do "apply UsageRecordValidated to the usageRecord so it can be persisted and replayed"
     }
   } with {
     briefly "Processes usage record commands"

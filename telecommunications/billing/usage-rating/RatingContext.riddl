@@ -109,20 +109,23 @@ context RatingContext as router is {
       forward getUsageRecord to outlet RatingContext.UsageRecordQueriesOut
     }
     on submitUsageRecord: command RatingContext.SubmitUsageRecord is {
-      let newUsageRecord = create entity RatingContext.UsageRecord(accountId = submitUsageRecord.accountId, cdr = submitUsageRecord.cdr)
+      let newUsageRecord = create entity RatingContext.UsageRecord(accountId = submitUsageRecord.accountId, cdr = submitUsageRecord.cdr, submittedAt = system.now, validatedAt = system.now)
       log newUsageRecord
     }
     on applyRatePlan: command UsageRecord.ApplyRatePlan is {
-      send applyRatePlan to outlet RatingContext.UsageRecordCommandStreamOut
+      forward applyRatePlan to outlet RatingContext.UsageRecordCommandStreamOut
     }
     on submitToBilling: command UsageRecord.SubmitToBilling is {
-      send submitToBilling to outlet RatingContext.UsageRecordCommandStreamOut
+      forward submitToBilling to outlet RatingContext.UsageRecordCommandStreamOut
     }
     on disputeUsageRecord: command UsageRecord.DisputeUsageRecord is {
-      send disputeUsageRecord to outlet RatingContext.UsageRecordCommandStreamOut
+      forward disputeUsageRecord to outlet RatingContext.UsageRecordCommandStreamOut
+    }
+    on resolveDispute: command UsageRecord.ResolveDispute is {
+      forward resolveDispute to outlet RatingContext.UsageRecordCommandStreamOut
     }
     on rejectUsageRecord: command UsageRecord.RejectUsageRecord is {
-      send rejectUsageRecord to outlet RatingContext.UsageRecordCommandStreamOut
+      forward rejectUsageRecord to outlet RatingContext.UsageRecordCommandStreamOut
     }
     on usageRecordResult: result UsageRecord.UsageRecordResult is {
       send usageRecordResult to outlet RatingContext.UsageRecordResultStreamOut
@@ -140,13 +143,17 @@ context RatingContext as router is {
   }
   connector 'UsageRecordCommand Stream Intake' is from outlet RatingContext.UsageRecordCommandStreamOut to inlet RatingContext.UsageRecord.UsageRecordCommands
   connector 'UsageRecordResult Stream Egress' is from outlet RatingContext.UsageRecord.UsageRecordReplies to inlet RatingContext.UsageRecordResultStreamIn
-  adaptor FromBillingSystem from context BillingSystem as flow is { 
+  adaptor FromBillingSystem from context BillingSystem as merge is { 
+    inlet UsageRecordAnswers is event UsageRecord.UsageRecordBilled
     inlet FromBillingSystemIn is event BillingSystem.RatedUsageAccepted
     outlet FromBillingSystemToRatingContext is command UsageRecord.SubmitToBilling
     handler FromBillingSystemHandler is {
       on ratedUsageAccepted: event BillingSystem.RatedUsageAccepted is {
         let item0: type UsageRecord.SubmitToBilling = prompt("translate the ratedUsageAccepted event into a SubmitToBilling, billing accepting the rated usage is what marks the record submitted")
         send item0 to outlet RatingContext.FromBillingSystem.FromBillingSystemToRatingContext
+      }
+      on usageRecordBilled: event UsageRecord.UsageRecordBilled is {
+        log usageRecordBilled
       }
       on other is {
         error "Unexpected message for adaptor FromBillingSystem"
@@ -177,6 +184,9 @@ context RatingContext as router is {
       on chargesCalculated: event UsageRecord.ChargesCalculated is {
         let item0: type BillingSystem.SubmitRatedUsage = prompt("translate the chargesCalculated event into a SubmitRatedUsage, calculated charges being what billing needs")
         send item0 to outlet RatingContext.ToBillingSystem.ToBillingSystemOut
+      }
+      on ratePlanApplied: event UsageRecord.RatePlanApplied is {
+        log ratePlanApplied
       }
       on other is {
         error "Unexpected message for adaptor ToBillingSystem"
@@ -240,6 +250,12 @@ context RatingContext as router is {
         let item0: type NetworkMediationSystem.SendCallDetailRecord = prompt("translate the usageRecordValidated event into a SendCallDetailRecord, a validated record being what is fit to pass on")
         send item0 to outlet RatingContext.ToNetworkMediationSystem.ToNetworkMediationSystemOut
       }
+      on usageRecordDisputed: event UsageRecord.UsageRecordDisputed is {
+        log usageRecordDisputed
+      }
+      on disputeResolved: event UsageRecord.DisputeResolved is {
+        log disputeResolved
+      }
       on other is {
         error "Unexpected message for adaptor ToNetworkMediationSystem"
       }
@@ -258,7 +274,7 @@ context RatingContext as router is {
   include "types.riddl"
   include "UsageRecord.riddl"
   type RatingRepositoryCommand is one of {
-    RatingContext.RatingRepository.PersistChargesCalculated or RatingContext.RatingRepository.PersistRatePlanApplied or RatingContext.RatingRepository.PersistUsageRecordBilled or RatingContext.RatingRepository.PersistUsageRecordDisputed or RatingContext.RatingRepository.PersistUsageRecordRejected or RatingContext.RatingRepository.PersistUsageRecordSubmitted or RatingContext.RatingRepository.PersistUsageRecordValidated
+    RatingContext.RatingRepository.PersistChargesCalculated or RatingContext.RatingRepository.PersistRatePlanApplied or RatingContext.RatingRepository.PersistUsageRecordBilled or RatingContext.RatingRepository.PersistUsageRecordDisputed or RatingContext.RatingRepository.PersistDisputeResolved or RatingContext.RatingRepository.PersistUsageRecordRejected or RatingContext.RatingRepository.PersistUsageRecordSubmitted or RatingContext.RatingRepository.PersistUsageRecordValidated
   } with {
     briefly "Anything that writes RatingRepository"
     described as {
@@ -345,6 +361,27 @@ context RatingContext as router is {
       briefly "Persist UsageRecordDisputed"
       described as {
         |Instructs this repository to apply UsageRecordDisputed to the stored row. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
+    command PersistDisputeResolved is {
+      usageRecordId: UsageRecordId with {
+        briefly "Row addressed"
+        described as {
+          |Which stored row ResolveResolved applies to.
+        }
+      }
+      resolvedAt: TimeStamp? with {
+        briefly "Resolved at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist ResolveResolved"
+      described as {
+        |Instructs this repository to apply ResolveResolved to the stored row. A
         |persistence command, not a domain command: it declares no `yields`
         |because storing a row records no new entity state.
       }
@@ -507,6 +544,12 @@ context RatingContext as router is {
           |As the persisting projector last wrote it.
         }
       }
+      resolvedAt: TimeStamp? with {
+        briefly "Resolved at"
+        described as {
+          |As the persisting projector last wrote it.
+        }
+      }
       validatedAt: TimeStamp? with {
         briefly "Validated at"
         described as {
@@ -569,6 +612,9 @@ context RatingContext as router is {
       }
       on persistUsageRecordDisputed: command PersistUsageRecordDisputed is {
         update RatingData.usageRecords set reason = persistUsageRecordDisputed.reason, disputedAt = persistUsageRecordDisputed.disputedAt where usageRecordId == persistUsageRecordDisputed.usageRecordId
+      }
+      on persistDisputeResolved: command PersistDisputeResolved is {
+        update RatingData.usageRecords set resolvedAt = persistDisputeResolved.resolvedAt where usageRecordId == persistDisputeResolved.usageRecordId
       }
       on persistUsageRecordValidated: command PersistUsageRecordValidated is {
         update RatingData.usageRecords set validatedAt = persistUsageRecordValidated.validatedAt where usageRecordId == persistUsageRecordValidated.usageRecordId
@@ -678,6 +724,10 @@ context RatingContext as router is {
         tell command RatingContext.RatingRepository.PersistUsageRecordDisputed(usageRecordId = usageRecordDisputed.usageRecordId, reason = usageRecordDisputed.reason, disputedAt = usageRecordDisputed.disputedAt) to repository RatingContext.RatingRepository
         do "apply UsageRecordDisputed to the RatingMetrics projection"
       }
+      on disputeResolved: event UsageRecord.DisputeResolved is {
+        tell command RatingContext.RatingRepository.PersistDisputeResolved(usageRecordId = disputeResolved.usageRecordId, resolvedAt = disputeResolved.resolvedAt) to repository RatingContext.RatingRepository
+        do "apply ResolveResolved to the RatingMetrics projection"
+      }
       on usageRecordValidated: event UsageRecord.UsageRecordValidated is {
         tell command RatingContext.RatingRepository.PersistUsageRecordValidated(usageRecordId = usageRecordValidated.usageRecordId, validatedAt = usageRecordValidated.validatedAt) to repository RatingContext.RatingRepository
         do "apply UsageRecordValidated to the RatingMetrics projection"
@@ -708,7 +758,7 @@ context RatingContext as router is {
   }
   // ---- Event publication for UsageRecord ----
   type UsageRecordEvent is one of {
-    RatingContext.UsageRecord.UsageRecordSubmitted or RatingContext.UsageRecord.UsageRecordValidated or RatingContext.UsageRecord.RatePlanApplied or RatingContext.UsageRecord.ChargesCalculated or RatingContext.UsageRecord.UsageRecordBilled or RatingContext.UsageRecord.UsageRecordDisputed or RatingContext.UsageRecord.UsageRecordRejected
+    RatingContext.UsageRecord.UsageRecordSubmitted or RatingContext.UsageRecord.UsageRecordValidated or RatingContext.UsageRecord.RatePlanApplied or RatingContext.UsageRecord.ChargesCalculated or RatingContext.UsageRecord.UsageRecordBilled or RatingContext.UsageRecord.UsageRecordDisputed or RatingContext.UsageRecord.DisputeResolved or RatingContext.UsageRecord.UsageRecordRejected
   } with {
     briefly "UsageRecord event alternation"
     described as {
@@ -716,7 +766,9 @@ context RatingContext as router is {
       |persistence.
     }
   }
+  connector 'FromBillingSystem UsageRecord Answers' is from outlet RatingContext.UsageRecordEventSplit.UsageRecordEventSplitToFromBillingSystem to inlet RatingContext.FromBillingSystem.UsageRecordAnswers
   streamlet UsageRecordEventSplit as split is {
+    outlet UsageRecordEventSplitToFromBillingSystem is event UsageRecord.UsageRecordBilled
     outlet UsageRecordEventSplitToToNetworkMediationSystem is type UsageRecordEvent
     outlet UsageRecordEventSplitToToBillingSystem is type UsageRecordEvent
     inlet UsageRecordEventSplitIn is type UsageRecordEvent
@@ -731,6 +783,7 @@ context RatingContext as router is {
         send usageRecordValidated to outlet UsageRecordEventSplitToToBillingSystem
       }
       on ratePlanApplied: event UsageRecord.RatePlanApplied is {
+        send ratePlanApplied to outlet UsageRecordEventSplitToToBillingSystem
         send ratePlanApplied to outlet UsageRecordEventSplitToRatingMetrics
       }
       on chargesCalculated: event UsageRecord.ChargesCalculated is {
@@ -738,10 +791,16 @@ context RatingContext as router is {
         send chargesCalculated to outlet UsageRecordEventSplitToToBillingSystem
       }
       on usageRecordBilled: event UsageRecord.UsageRecordBilled is {
+        send usageRecordBilled to outlet UsageRecordEventSplitToFromBillingSystem
         send usageRecordBilled to outlet UsageRecordEventSplitToRatingMetrics
       }
       on usageRecordDisputed: event UsageRecord.UsageRecordDisputed is {
+        send usageRecordDisputed to outlet UsageRecordEventSplitToToNetworkMediationSystem
         send usageRecordDisputed to outlet UsageRecordEventSplitToRatingMetrics
+      }
+      on disputeResolved: event UsageRecord.DisputeResolved is {
+        send disputeResolved to outlet UsageRecordEventSplitToToNetworkMediationSystem
+        send disputeResolved to outlet UsageRecordEventSplitToRatingMetrics
       }
       on usageRecordRejected: event UsageRecord.UsageRecordRejected is {
         send usageRecordRejected to outlet UsageRecordEventSplitToRatingMetrics

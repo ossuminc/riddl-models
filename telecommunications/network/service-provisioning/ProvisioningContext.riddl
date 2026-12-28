@@ -115,32 +115,32 @@ context ProvisioningContext as router is {
       forward getServiceOrder to outlet ProvisioningContext.ServiceOrderQueriesOut
     }
     on createOrder: command ProvisioningContext.CreateOrder is {
-      let newServiceOrder = create entity ProvisioningContext.ServiceOrder(orderInfo = createOrder.orderInfo, serviceSpec = createOrder.serviceSpec)
+      let newServiceOrder = create entity ProvisioningContext.ServiceOrder(orderInfo = createOrder.orderInfo, serviceSpec = createOrder.serviceSpec, createdAt = system.now)
       log newServiceOrder
     }
     on validateOrder: command ServiceOrder.ValidateOrder is {
-      send validateOrder to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward validateOrder to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on designService: command ServiceOrder.DesignService is {
-      send designService to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward designService to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on executeProvisioning: command ServiceOrder.ExecuteProvisioning is {
-      send executeProvisioning to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward executeProvisioning to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on recordTaskCompletion: command ServiceOrder.RecordTaskCompletion is {
-      send recordTaskCompletion to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward recordTaskCompletion to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on testService: command ServiceOrder.TestService is {
-      send testService to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward testService to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on activateService: command ServiceOrder.ActivateService is {
-      send activateService to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward activateService to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on failOrder: command ServiceOrder.FailOrder is {
-      send failOrder to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward failOrder to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on cancelOrder: command ServiceOrder.CancelOrder is {
-      send cancelOrder to outlet ProvisioningContext.ServiceOrderCommandStreamOut
+      forward cancelOrder to outlet ProvisioningContext.ServiceOrderCommandStreamOut
     }
     on serviceOrderResult: result ServiceOrder.ServiceOrderResult is {
       send serviceOrderResult to outlet ProvisioningContext.ServiceOrderResultStreamOut
@@ -158,13 +158,17 @@ context ProvisioningContext as router is {
   }
   connector 'ServiceOrderCommand Stream Intake' is from outlet ProvisioningContext.ServiceOrderCommandStreamOut to inlet ProvisioningContext.ServiceOrder.ServiceOrderCommands
   connector 'ServiceOrderResult Stream Egress' is from outlet ProvisioningContext.ServiceOrder.ServiceOrderReplies to inlet ProvisioningContext.ServiceOrderResultStreamIn
-  adaptor FromNetworkElementManager from context NetworkElementManager as flow is { 
+  adaptor FromNetworkElementManager from context NetworkElementManager as merge is { 
+    inlet ServiceOrderAnswers is event ServiceOrder.TaskCompleted
     inlet FromNetworkElementManagerIn is event NetworkElementManager.ElementConfigured
     outlet FromNetworkElementManagerToProvisioningContext is command ServiceOrder.RecordTaskCompletion
     handler FromNetworkElementManagerHandler is {
       on elementConfigured: event NetworkElementManager.ElementConfigured is {
         let item0: type ServiceOrder.RecordTaskCompletion = prompt("translate the elementConfigured event into a RecordTaskCompletion, an element the manager has configured is a provisioning task complete")
         send item0 to outlet ProvisioningContext.FromNetworkElementManager.FromNetworkElementManagerToProvisioningContext
+      }
+      on taskCompleted: event ServiceOrder.TaskCompleted is {
+        log taskCompleted
       }
       on other is {
         error "Unexpected message for adaptor FromNetworkElementManager"
@@ -197,6 +201,9 @@ context ProvisioningContext as router is {
       on provisioningStarted: event ServiceOrder.ProvisioningStarted is {
         let item0: type NetworkElementManager.ConfigureElement = prompt("translate the provisioningStarted event into a ConfigureElement, provisioning being when the element is actually touched")
         send item0 to outlet ProvisioningContext.ToNetworkElementManager.ToNetworkElementManagerOut
+      }
+      on orderFailed: event ServiceOrder.OrderFailed is {
+        log orderFailed
       }
       on other is {
         error "Unexpected message for adaptor ToNetworkElementManager"
@@ -265,13 +272,17 @@ context ProvisioningContext as router is {
       |The model's side of the NetworkInventorySystem conversation.
     }
   }
-  adaptor FromServiceTestingSystem from context ServiceTestingSystem as flow is { 
+  adaptor FromServiceTestingSystem from context ServiceTestingSystem as merge is { 
+    inlet ServiceOrderAnswers is event ServiceOrder.ServiceTested
     inlet FromServiceTestingSystemIn is event ServiceTestingSystem.TestCompleted
     outlet FromServiceTestingSystemToProvisioningContext is command ServiceOrder.TestService
     handler FromServiceTestingSystemHandler is {
       on testCompleted: event ServiceTestingSystem.TestCompleted is {
         let item0: type ServiceOrder.TestService = prompt("translate the testCompleted event into a TestService, the testing system's results are what the order records as its test")
         send item0 to outlet ProvisioningContext.FromServiceTestingSystem.FromServiceTestingSystemToProvisioningContext
+      }
+      on serviceTested: event ServiceOrder.ServiceTested is {
+        log serviceTested
       }
       on other is {
         error "Unexpected message for adaptor FromServiceTestingSystem"
@@ -877,7 +888,11 @@ context ProvisioningContext as router is {
       |persistence.
     }
   }
+  connector 'FromNetworkElementManager ServiceOrder Answers' is from outlet ProvisioningContext.ServiceOrderEventSplit.ServiceOrderEventSplitToFromNetworkElementManager to inlet ProvisioningContext.FromNetworkElementManager.ServiceOrderAnswers
+  connector 'FromServiceTestingSystem ServiceOrder Answers' is from outlet ProvisioningContext.ServiceOrderEventSplit.ServiceOrderEventSplitToFromServiceTestingSystem to inlet ProvisioningContext.FromServiceTestingSystem.ServiceOrderAnswers
   streamlet ServiceOrderEventSplit as split is {
+    outlet ServiceOrderEventSplitToFromNetworkElementManager is event ServiceOrder.TaskCompleted
+    outlet ServiceOrderEventSplitToFromServiceTestingSystem is event ServiceOrder.ServiceTested
     outlet ServiceOrderEventSplitToToServiceTestingSystem is type ServiceOrderEvent
     outlet ServiceOrderEventSplitToToNetworkInventorySystem is type ServiceOrderEvent
     outlet ServiceOrderEventSplitToToNetworkElementManager is type ServiceOrderEvent
@@ -900,10 +915,12 @@ context ProvisioningContext as router is {
         send provisioningStarted to outlet ServiceOrderEventSplitToToNetworkElementManager
       }
       on taskCompleted: event ServiceOrder.TaskCompleted is {
+        send taskCompleted to outlet ServiceOrderEventSplitToFromNetworkElementManager
         send taskCompleted to outlet ServiceOrderEventSplitToProvisioningMetrics
         send taskCompleted to outlet ServiceOrderEventSplitToToServiceTestingSystem
       }
       on serviceTested: event ServiceOrder.ServiceTested is {
+        send serviceTested to outlet ServiceOrderEventSplitToFromServiceTestingSystem
         send serviceTested to outlet ServiceOrderEventSplitToProvisioningMetrics
         send serviceTested to outlet ServiceOrderEventSplitToToNetworkElementManager
       }
@@ -911,6 +928,7 @@ context ProvisioningContext as router is {
         send serviceActivated to outlet ServiceOrderEventSplitToProvisioningMetrics
       }
       on orderFailed: event ServiceOrder.OrderFailed is {
+        send orderFailed to outlet ServiceOrderEventSplitToToNetworkElementManager
         send orderFailed to outlet ServiceOrderEventSplitToProvisioningMetrics
       }
       on orderCancelled: event ServiceOrder.OrderCancelled is {

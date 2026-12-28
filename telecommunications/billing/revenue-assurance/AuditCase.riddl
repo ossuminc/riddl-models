@@ -1,5 +1,5 @@
 // Revenue Assurance - AuditCase Entity
-entity AuditCase as router is {
+event-sourced entity AuditCase as router is {
   type AuditCaseCommand is one of {
     AuditCase.ReconcileRecords or AuditCase.RecordDiscrepancy or AuditCase.EscalateCase or AuditCase.ResolveCase or AuditCase.CloseCase or AuditCase.CancelCase
   } with {
@@ -57,7 +57,7 @@ entity AuditCase as router is {
       |Result carrying the requested AuditCase data.
     }
   }
-  command ReconcileRecords is {
+  command ReconcileRecords yields event RecordsReconciled is {
     caseId: AuditCaseId with {
       briefly "Case ID"
       described as {
@@ -76,13 +76,19 @@ entity AuditCase as router is {
         |Network usage records to reconcile.
       }
     }
+    matchedCount: Natural with {
+      briefly "Matched"
+      described as {
+        |How many usage records the reconciliation matched to a billing record.
+      }
+    }
   } with {
     briefly "Reconcile records"
     described as {
       |Reconciles billing records against network usage.
     }
   }
-  command RecordDiscrepancy is {
+  command RecordDiscrepancy yields event DiscrepancyRecorded is {
     caseId: AuditCaseId with {
       briefly "Case ID"
       described as {
@@ -107,7 +113,7 @@ entity AuditCase as router is {
       |Records discrepancies found during reconciliation.
     }
   }
-  command EscalateCase is {
+  command EscalateCase yields event CaseEscalated is {
     caseId: AuditCaseId with {
       briefly "Case ID"
       described as {
@@ -132,7 +138,7 @@ entity AuditCase as router is {
       |Escalates audit case to management.
     }
   }
-  command ResolveCase is {
+  command ResolveCase yields event CaseResolved is {
     caseId: AuditCaseId with {
       briefly "Case ID"
       described as {
@@ -151,7 +157,7 @@ entity AuditCase as router is {
       |Resolves an audit case with corrective action.
     }
   }
-  command CloseCase is {
+  command CloseCase yields event CaseClosed is {
     caseId: AuditCaseId with {
       briefly "Case ID"
       described as {
@@ -182,7 +188,7 @@ entity AuditCase as router is {
       |Closes a resolved audit case.
     }
   }
-  command CancelCase is {
+  command CancelCase yields event CaseCancelled is {
     caseId: AuditCaseId with {
       briefly "Case ID"
       described as {
@@ -358,6 +364,9 @@ entity AuditCase as router is {
         |Closing time.
       }
     }
+    resolution: ResolutionDetails with {
+      briefly "Resolution"
+    }
   } with {
     briefly "Case closed"
     described as {
@@ -433,10 +442,47 @@ entity AuditCase as router is {
         |Opening time.
       }
     }
+    reconciliation: RecordsReconciled? with {
+      briefly "reconciliation"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    resolution: ResolutionDetails? with {
+      briefly "resolution"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active case state"
     described as {
       |State for an active audit case.
+    }
+  }
+  record CancelledCaseStateData is {
+    caseId: AuditCaseId with {
+      briefly "Case"
+      described as {
+        |Case ID.
+      }
+    }
+    cancellationReason: String(1,500) with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When CaseCancelled happened.
+      }
+    }
+  } with {
+    briefly "CancelledCaseState data"
+    described as {
+      |The auditcase while it is in CancelledCaseState.
     }
   }
   record ClosedCaseData is {
@@ -474,8 +520,42 @@ entity AuditCase as router is {
         tell command EscalateCase(caseId = self.id, escalatedTo = prompt("the next reviewer up, since the case has not progressed"), reason = prompt("that the audit case went unworked for the review window")) to entity RevenueAssuranceContext.AuditCase
       }
       on closeCase: command CloseCase is {
-        morph entity RevenueAssuranceContext.AuditCase to state RevenueAssuranceContext.AuditCase.ClosedCaseState with record AuditCase.ClosedCaseData(caseId = closeCase.caseId, resolution = closeCase.resolution, closedAt = system.now)
-        tell event CaseClosed(caseId = closeCase.caseId, closedBy = closeCase.closedBy, closedAt = system.now) to entity RevenueAssuranceContext.AuditCase
+        yield event CaseClosed(caseId = closeCase.caseId, closedBy = closeCase.closedBy, closedAt = system.now, resolution = closeCase.resolution)
+      }
+      on caseClosed: event CaseClosed is {
+        morph entity RevenueAssuranceContext.AuditCase to state RevenueAssuranceContext.AuditCase.ClosedCaseState with record AuditCase.ClosedCaseData(caseId = caseClosed.caseId, resolution = caseClosed.resolution, closedAt = caseClosed.closedAt)
+      }
+      on escalateCase: command EscalateCase is {
+        yield event CaseEscalated(caseId = escalateCase.caseId, escalatedTo = escalateCase.escalatedTo, escalatedAt = system.now)
+      }
+      on caseEscalated: event CaseEscalated is {
+        set field AuditCase.ActiveCaseState.updatedEscalatedTo to caseEscalated.escalatedTo
+      }
+      on recordDiscrepancy: command RecordDiscrepancy is {
+        yield event DiscrepancyRecorded(caseId = recordDiscrepancy.caseId, totalVariance = recordDiscrepancy.totalVariance, discrepancyCount = count of recordDiscrepancy.reconciliationResults, recordedAt = system.now)
+      }
+      on discrepancyRecorded: event DiscrepancyRecorded is {
+        set field AuditCase.ActiveCaseState.updatedTotalVariance to discrepancyRecorded.totalVariance
+      }
+      on cancelCase: command CancelCase is {
+        yield event CaseCancelled(caseId = cancelCase.caseId, reason = cancelCase.reason, cancelledAt = system.now)
+      }
+      on caseCancelled: event CaseCancelled is {
+        morph entity RevenueAssuranceContext.AuditCase to state RevenueAssuranceContext.AuditCase.CancelledCaseState with record AuditCase.CancelledCaseStateData(caseId = ActiveCaseData.caseId, cancellationReason = caseCancelled.reason, cancelledAt = caseCancelled.cancelledAt)
+      }
+      on resolveCase: command ResolveCase is {
+        yield event CaseResolved(caseId = resolveCase.caseId, resolution = resolveCase.resolution, resolvedAt = system.now)
+      }
+      on caseResolved: event CaseResolved is {
+        set field AuditCase.ActiveCaseState.resolution to caseResolved.resolution
+        set field AuditCase.ActiveCaseState.status to CaseStatus.Resolved
+      }
+      on reconcileRecords: command ReconcileRecords is {
+        yield event RecordsReconciled(caseId = reconcileRecords.caseId, recordCount = count of reconcileRecords.usageRecords, matchedCount = reconcileRecords.matchedCount, reconciledAt = system.now)
+      }
+      on recordsReconciled: event RecordsReconciled is {
+        set field AuditCase.ActiveCaseState.reconciliation to recordsReconciled
+        set field AuditCase.ActiveCaseState.status to CaseStatus.Reconciling
       }
     } with {
       briefly "ActiveCaseState initialization"
@@ -490,6 +570,12 @@ entity AuditCase as router is {
       |The active case state of the AuditCase entity, carrying ActiveCaseData.
     }
   }
+  state CancelledCaseState of record AuditCase.CancelledCaseStateData with {
+    briefly "CancelledCaseState state"
+    described as {
+      |Entered from ActiveCaseState by CaseCancelled. Nothing is accepted here.
+    }
+  }
   state ClosedCaseState of record AuditCase.ClosedCaseData with {
     briefly "Closed case state"
     described as {
@@ -497,45 +583,9 @@ entity AuditCase as router is {
     }
   }
   handler AuditCaseHandler is {
-    on init(caseInfo: type AuditCaseInfo) is {
-      morph entity RevenueAssuranceContext.AuditCase to state RevenueAssuranceContext.AuditCase.ActiveCaseState with record AuditCase.ActiveCaseData(caseId = self.id, caseInfo = caseInfo, status = prompt("the status of this active case data"), updatedReconciliationResults = empty, updatedTotalVariance = empty, updatedEscalatedTo = empty, openedAt = prompt("the opened at of this active case data"))
-      tell event AuditCaseOpened(caseId = self.id, caseInfo = caseInfo, openedAt = prompt("the opened at of this audit case opened")) to entity RevenueAssuranceContext.AuditCase
-    }
-    on reconcileRecords: command ReconcileRecords is {
-      tell event RecordsReconciled(caseId = reconcileRecords.caseId, recordCount = prompt("the record count of this records reconciled"), matchedCount = prompt("the matched count of this records reconciled"), reconciledAt = system.now) to entity RevenueAssuranceContext.AuditCase
-    }
-    on recordDiscrepancy: command RecordDiscrepancy is {
-      tell event DiscrepancyRecorded(caseId = recordDiscrepancy.caseId, totalVariance = recordDiscrepancy.totalVariance, discrepancyCount = prompt("the discrepancy count of this discrepancy recorded"), recordedAt = system.now) to entity RevenueAssuranceContext.AuditCase
-    }
-    on escalateCase: command EscalateCase is {
-      tell event CaseEscalated(caseId = escalateCase.caseId, escalatedTo = escalateCase.escalatedTo, escalatedAt = system.now) to entity RevenueAssuranceContext.AuditCase
-    }
-    on resolveCase: command ResolveCase is {
-      tell event CaseResolved(caseId = resolveCase.caseId, resolution = resolveCase.resolution, resolvedAt = system.now) to entity RevenueAssuranceContext.AuditCase
-    }
-    on cancelCase: command CancelCase is {
-      tell event CaseCancelled(caseId = cancelCase.caseId, reason = cancelCase.reason, cancelledAt = system.now) to entity RevenueAssuranceContext.AuditCase
-    }
-    on auditCaseOpened: event AuditCaseOpened is {
-      do "apply AuditCaseOpened to the auditCase so it can be persisted and replayed"
-    }
-    on caseCancelled: event CaseCancelled is {
-      do "apply CaseCancelled to the auditCase so it can be persisted and replayed"
-    }
-    on caseClosed: event CaseClosed is {
-      do "apply CaseClosed to the auditCase so it can be persisted and replayed"
-    }
-    on caseEscalated: event CaseEscalated is {
-      do "apply CaseEscalated to the auditCase so it can be persisted and replayed"
-    }
-    on caseResolved: event CaseResolved is {
-      do "apply CaseResolved to the auditCase so it can be persisted and replayed"
-    }
-    on discrepancyRecorded: event DiscrepancyRecorded is {
-      do "apply DiscrepancyRecorded to the auditCase so it can be persisted and replayed"
-    }
-    on recordsReconciled: event RecordsReconciled is {
-      do "apply RecordsReconciled to the auditCase so it can be persisted and replayed"
+    on init(caseInfo: type AuditCaseInfo, openedAt: TimeStamp) is {
+      morph entity RevenueAssuranceContext.AuditCase to state RevenueAssuranceContext.AuditCase.ActiveCaseState with record AuditCase.ActiveCaseData(caseId = self.id, caseInfo = caseInfo, status = prompt("the status of this active case data"), updatedReconciliationResults = empty, updatedTotalVariance = empty, updatedEscalatedTo = empty, openedAt = openedAt, reconciliation = empty, resolution = empty)
+      send event AuditCaseOpened(caseId = self.id, caseInfo = caseInfo, openedAt = openedAt) to outlet RevenueAssuranceContext.AuditCase.AuditCaseEvents2
     }
   } with {
     briefly "Processes audit case commands"
