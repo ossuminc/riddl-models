@@ -1,5 +1,5 @@
 // Billing Settlement - BillingAccount Entity
-entity BillingAccount as router is {
+event-sourced entity BillingAccount as router is {
   type BillingAccountCommand is one of {
     BillingAccount.SubmitMeterReading or BillingAccount.CalculateUsage or BillingAccount.GenerateBill or BillingAccount.RecordPayment or BillingAccount.InitiateSettlement or BillingAccount.DisputeBill or BillingAccount.CloseAccount
   } with {
@@ -57,7 +57,7 @@ entity BillingAccount as router is {
       |Result carrying the requested BillingAccount data.
     }
   }
-  command SubmitMeterReading is {
+  command SubmitMeterReading yields event MeterReadingSubmitted is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -76,7 +76,7 @@ entity BillingAccount as router is {
       |Submits a meter reading for validation.
     }
   }
-  command CalculateUsage is {
+  command CalculateUsage yields event UsageCalculated is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -101,7 +101,7 @@ entity BillingAccount as router is {
       |Calculates usage for a billing period.
     }
   }
-  command GenerateBill is {
+  command GenerateBill yields event BillGenerated is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -120,13 +120,31 @@ entity BillingAccount as router is {
         |Rate schedule to apply.
       }
     }
+    invoiceId: InvoiceId with {
+      briefly "Invoice ID"
+      described as {
+        |The identifier the billing system mints for the invoice.
+      }
+    }
+    dueDate: Date with {
+      briefly "Due"
+      described as {
+        |When the invoice falls due.
+      }
+    }
+    taxAmount: Decimal(10,2) with {
+      briefly "Tax"
+      described as {
+        |The tax the tax engine computed on the subtotal.
+      }
+    }
   } with {
     briefly "Generate bill"
     described as {
       |Generates a bill from usage and rates.
     }
   }
-  command RecordPayment is {
+  command RecordPayment yields event PaymentRecorded is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -145,7 +163,7 @@ entity BillingAccount as router is {
       |Records a payment against an invoice.
     }
   }
-  command InitiateSettlement is {
+  command InitiateSettlement yields event SettlementInitiated is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -164,7 +182,7 @@ entity BillingAccount as router is {
       |Initiates settlement with energy supplier.
     }
   }
-  command DisputeBill is {
+  command DisputeBill yields event BillDisputed is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -189,7 +207,7 @@ entity BillingAccount as router is {
       |Records a billing dispute.
     }
   }
-  command CloseAccount is {
+  command CloseAccount yields event AccountClosed is {
     accountId: BillingAccountId with {
       briefly "Account ID"
       described as {
@@ -421,6 +439,9 @@ entity BillingAccount as router is {
         |Closure time.
       }
     }
+    finalBalance: Decimal(10,2) with {
+      briefly "Final balance"
+    }
   } with {
     briefly "Account closed"
     described as {
@@ -495,6 +516,18 @@ entity BillingAccount as router is {
         |Creation time.
       }
     }
+    lastUsage: UsageCalculation? with {
+      briefly "lastUsage"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    disputes: BillDisputed* with {
+      briefly "disputes"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active account state"
     described as {
@@ -539,8 +572,48 @@ entity BillingAccount as router is {
         reply billingAccountResult
       }
       on closeAccount: command CloseAccount is {
-        morph entity BillingSettlementContext.BillingAccount to state BillingSettlementContext.BillingAccount.ClosedState with record BillingAccount.ClosedStateData(accountId = closeAccount.accountId, customerId = ActiveStateData.customerId, closedAt = system.now, finalBalance = closeAccount.finalBalance)
-        tell event AccountClosed(accountId = closeAccount.accountId, reason = closeAccount.reason, closedAt = system.now) to entity BillingSettlementContext.BillingAccount
+        yield event AccountClosed(accountId = closeAccount.accountId, reason = closeAccount.reason, closedAt = system.now, finalBalance = closeAccount.finalBalance)
+      }
+      on accountClosed: event AccountClosed is {
+        morph entity BillingSettlementContext.BillingAccount to state BillingSettlementContext.BillingAccount.ClosedState with record BillingAccount.ClosedStateData(accountId = accountClosed.accountId, customerId = ActiveStateData.customerId, closedAt = accountClosed.closedAt, finalBalance = accountClosed.finalBalance)
+      }
+      on generateBill: command GenerateBill is {
+        yield event BillGenerated(accountId = generateBill.accountId, invoice = record InvoiceSummary(invoiceId = generateBill.invoiceId, billingPeriodStart = generateBill.usage.periodStart, billingPeriodEnd = generateBill.usage.periodEnd, lineItems = appending (record LineItem(description = "Fixed charge", quantity = 1, unitRate = generateBill.rateSchedule.fixedCharge, amount = generateBill.rateSchedule.fixedCharge)) to (appending (record LineItem(description = "Energy", quantity = generateBill.usage.totalUsageKwh, unitRate = generateBill.rateSchedule.baseRate, amount = generateBill.usage.totalUsageKwh * generateBill.rateSchedule.baseRate)) to empty LineItemList), subtotal = generateBill.usage.totalUsageKwh * generateBill.rateSchedule.baseRate + generateBill.rateSchedule.fixedCharge, taxAmount = generateBill.taxAmount, totalAmount = generateBill.usage.totalUsageKwh * generateBill.rateSchedule.baseRate + generateBill.rateSchedule.fixedCharge + generateBill.taxAmount, dueDate = generateBill.dueDate), generatedAt = system.now)
+      }
+      on billGenerated: event BillGenerated is {
+        append billGenerated.invoice to field BillingAccount.ActiveState.invoices
+      }
+      on submitMeterReading: command SubmitMeterReading is {
+        yield event MeterReadingSubmitted(accountId = submitMeterReading.accountId, reading = submitMeterReading.reading, submittedAt = system.now)
+      }
+      on meterReadingSubmitted: event MeterReadingSubmitted is {
+        append meterReadingSubmitted.reading to field BillingAccount.ActiveState.meterReadings
+      }
+      on recordPayment: command RecordPayment is {
+        yield event PaymentRecorded(accountId = recordPayment.accountId, payment = recordPayment.payment, recordedAt = system.now)
+      }
+      on paymentRecorded: event PaymentRecorded is {
+        append paymentRecorded.payment to field BillingAccount.ActiveState.payments
+      }
+      on initiateSettlement: command InitiateSettlement is {
+        yield event SettlementInitiated(accountId = initiateSettlement.accountId, settlement = initiateSettlement.settlement, initiatedAt = system.now)
+      }
+      on settlementInitiated: event SettlementInitiated is {
+        append settlementInitiated.settlement to field BillingAccount.ActiveState.settlements
+      }
+      on disputeBill: command DisputeBill is {
+        yield event BillDisputed(accountId = disputeBill.accountId, invoiceId = disputeBill.invoiceId, reason = disputeBill.reason, disputedAt = system.now)
+      }
+      on billDisputed: event BillDisputed is {
+        append billDisputed to field BillingAccount.ActiveState.disputes
+        set field BillingAccount.ActiveState.status to AccountStatus.InDispute
+      }
+      on calculateUsage: command CalculateUsage is {
+        yield event UsageCalculated(accountId = calculateUsage.accountId, usage = record UsageCalculation(periodStart = calculateUsage.periodStart, periodEnd = calculateUsage.periodEnd, totalUsageKwh = sum of ActiveStateData.meterReadings as reading by when reading.readingDate >= calculateUsage.periodStart and reading.readingDate <= calculateUsage.periodEnd then reading.readingValue else 0 end, peakUsageKwh = empty, offPeakUsageKwh = empty), calculatedAt = system.now)
+      }
+      on usageCalculated: event UsageCalculated is {
+        set field BillingAccount.ActiveState.lastUsage to usageCalculated.usage
+        set field BillingAccount.ActiveState.status to AccountStatus.PendingBill
       }
     } with {
       briefly "ActiveState initialization"
@@ -562,51 +635,9 @@ entity BillingAccount as router is {
     }
   }
   handler BillingAccountHandler is {
-    on init(customerId: type CustomerId, meterId: type MeterId, rateSchedule: type RateSchedule, serviceAddress: String(3,300)) is {
-      morph entity BillingSettlementContext.BillingAccount to state BillingSettlementContext.BillingAccount.ActiveState with record BillingAccount.ActiveStateData(accountId = self.id, customerId = customerId, meterId = meterId, rateSchedule = rateSchedule, serviceAddress = serviceAddress, status = prompt("the status of this active state data"), meterReadings = empty, invoices = empty, payments = empty, settlements = empty, createdAt = prompt("the created at of this active state data"))
-      tell event AccountCreated(accountId = self.id, customerId = customerId, createdAt = prompt("the created at of this account created")) to entity BillingSettlementContext.BillingAccount
-    }
-    on submitMeterReading: command SubmitMeterReading is {
-      tell event MeterReadingSubmitted(accountId = submitMeterReading.accountId, reading = submitMeterReading.reading, submittedAt = system.now) to entity BillingSettlementContext.BillingAccount
-    }
-    on calculateUsage: command CalculateUsage is {
-      tell event UsageCalculated(accountId = calculateUsage.accountId, usage = prompt("the usage of this usage calculated"), calculatedAt = system.now) to entity BillingSettlementContext.BillingAccount
-    }
-    on generateBill: command GenerateBill is {
-      tell event BillGenerated(accountId = generateBill.accountId, invoice = prompt("the invoice of this bill generated"), generatedAt = system.now) to entity BillingSettlementContext.BillingAccount
-    }
-    on recordPayment: command RecordPayment is {
-      tell event PaymentRecorded(accountId = recordPayment.accountId, payment = recordPayment.payment, recordedAt = system.now) to entity BillingSettlementContext.BillingAccount
-    }
-    on initiateSettlement: command InitiateSettlement is {
-      tell event SettlementInitiated(accountId = initiateSettlement.accountId, settlement = initiateSettlement.settlement, initiatedAt = system.now) to entity BillingSettlementContext.BillingAccount
-    }
-    on disputeBill: command DisputeBill is {
-      tell event BillDisputed(accountId = disputeBill.accountId, invoiceId = disputeBill.invoiceId, reason = disputeBill.reason, disputedAt = system.now) to entity BillingSettlementContext.BillingAccount
-    }
-    on accountClosed: event AccountClosed is {
-      do "apply AccountClosed to the billingAccount so it can be persisted and replayed"
-    }
-    on accountCreated: event AccountCreated is {
-      do "apply AccountCreated to the billingAccount so it can be persisted and replayed"
-    }
-    on billDisputed: event BillDisputed is {
-      do "apply BillDisputed to the billingAccount so it can be persisted and replayed"
-    }
-    on billGenerated: event BillGenerated is {
-      do "apply BillGenerated to the billingAccount so it can be persisted and replayed"
-    }
-    on meterReadingSubmitted: event MeterReadingSubmitted is {
-      do "apply MeterReadingSubmitted to the billingAccount so it can be persisted and replayed"
-    }
-    on paymentRecorded: event PaymentRecorded is {
-      do "apply PaymentRecorded to the billingAccount so it can be persisted and replayed"
-    }
-    on settlementInitiated: event SettlementInitiated is {
-      do "apply SettlementInitiated to the billingAccount so it can be persisted and replayed"
-    }
-    on usageCalculated: event UsageCalculated is {
-      do "apply UsageCalculated to the billingAccount so it can be persisted and replayed"
+    on init(customerId: type CustomerId, meterId: type MeterId, rateSchedule: type RateSchedule, serviceAddress: String(3,300), createdAt: TimeStamp) is {
+      morph entity BillingSettlementContext.BillingAccount to state BillingSettlementContext.BillingAccount.ActiveState with record BillingAccount.ActiveStateData(accountId = self.id, customerId = customerId, meterId = meterId, rateSchedule = rateSchedule, serviceAddress = serviceAddress, status = AccountStatus.Active, meterReadings = empty, invoices = empty, payments = empty, settlements = empty, createdAt = createdAt, lastUsage = empty, disputes = empty)
+      send event AccountCreated(accountId = self.id, customerId = customerId, createdAt = createdAt) to outlet BillingSettlementContext.BillingAccount.BillingAccountEvents2
     }
   } with {
     briefly "Processes billing account commands"

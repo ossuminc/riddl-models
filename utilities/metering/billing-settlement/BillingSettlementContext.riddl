@@ -127,29 +127,29 @@ context BillingSettlementContext as router is {
       forward getBillingAccount to outlet BillingSettlementContext.BillingAccountQueriesOut
     }
     on createAccount: command BillingSettlementContext.CreateAccount is {
-      let newBillingAccount = create entity BillingSettlementContext.BillingAccount(customerId = createAccount.customerId, meterId = createAccount.meterId, rateSchedule = createAccount.rateSchedule, serviceAddress = createAccount.serviceAddress)
+      let newBillingAccount = create entity BillingSettlementContext.BillingAccount(customerId = createAccount.customerId, meterId = createAccount.meterId, rateSchedule = createAccount.rateSchedule, serviceAddress = createAccount.serviceAddress, createdAt = system.now)
       log newBillingAccount
     }
     on submitMeterReading: command BillingAccount.SubmitMeterReading is {
-      send submitMeterReading to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward submitMeterReading to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on calculateUsage: command BillingAccount.CalculateUsage is {
-      send calculateUsage to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward calculateUsage to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on generateBill: command BillingAccount.GenerateBill is {
-      send generateBill to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward generateBill to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on recordPayment: command BillingAccount.RecordPayment is {
-      send recordPayment to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward recordPayment to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on initiateSettlement: command BillingAccount.InitiateSettlement is {
-      send initiateSettlement to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward initiateSettlement to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on disputeBill: command BillingAccount.DisputeBill is {
-      send disputeBill to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward disputeBill to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on closeAccount: command BillingAccount.CloseAccount is {
-      send closeAccount to outlet BillingSettlementContext.BillingAccountCommandStreamOut
+      forward closeAccount to outlet BillingSettlementContext.BillingAccountCommandStreamOut
     }
     on billingAccountResult: result BillingAccount.BillingAccountResult is {
       send billingAccountResult to outlet BillingSettlementContext.BillingAccountResultStreamOut
@@ -201,7 +201,10 @@ context BillingSettlementContext as router is {
       on usageCalculated: event BillingAccount.UsageCalculated is {
         let askAnswer: type EnergySupplierGateway.SupplierRates = ask query EnergySupplierGateway.GetSupplierRates(supplierId = prompt("the supplier id this asks about"), effectiveDate = prompt("the effective date this asks about")) of context EnergySupplierGateway
         do "calculated usage needing the supplier's rates to turn into money"
-        send command BillingAccount.GenerateBill(accountId = usageCalculated.accountId, usage = usageCalculated.usage, rateSchedule = prompt("the schedule at askAnswer.wholesaleRate")) to outlet BillingSettlementContext.ToEnergySupplierGateway.ToEnergySupplierGatewayToBillingSettlementContext
+        send command BillingAccount.GenerateBill(accountId = usageCalculated.accountId, usage = usageCalculated.usage, rateSchedule = prompt("the schedule at askAnswer.wholesaleRate"), invoiceId = prompt("a new invoice id"), dueDate = prompt("the due date the billing cycle sets"), taxAmount = prompt("the tax on the subtotal")) to outlet BillingSettlementContext.ToEnergySupplierGateway.ToEnergySupplierGatewayToBillingSettlementContext
+      }
+      on billGenerated: event BillingAccount.BillGenerated is {
+        log billGenerated
       }
       on other is {
         error "Unexpected message for adaptor ToEnergySupplierGateway"
@@ -218,13 +221,17 @@ context BillingSettlementContext as router is {
       |The model's side of the EnergySupplierGateway conversation.
     }
   }
-  adaptor FromMeterDataSystem from context MeterDataSystem as flow is { 
+  adaptor FromMeterDataSystem from context MeterDataSystem as merge is { 
+    inlet BillingAccountAnswers is event BillingAccount.UsageCalculated
     inlet FromMeterDataSystemIn is event MeterDataSystem.MeterDataValidated
     outlet FromMeterDataSystemToBillingSettlementContext is command BillingAccount.CalculateUsage
     handler FromMeterDataSystemHandler is {
       on meterDataValidated: event MeterDataSystem.MeterDataValidated is {
         let item0: type BillingAccount.CalculateUsage = prompt("translate the meterDataValidated event into a CalculateUsage, validated meter data is what usage is calculated from")
         send item0 to outlet BillingSettlementContext.FromMeterDataSystem.FromMeterDataSystemToBillingSettlementContext
+      }
+      on usageCalculated: event BillingAccount.UsageCalculated is {
+        log usageCalculated
       }
       on other is {
         error "Unexpected message for adaptor FromMeterDataSystem"
@@ -273,7 +280,8 @@ context BillingSettlementContext as router is {
       |The model's side of the MeterDataSystem conversation.
     }
   }
-  adaptor FromPaymentProcessor from context PaymentProcessor as flow is { 
+  adaptor FromPaymentProcessor from context PaymentProcessor as merge is { 
+    inlet BillingAccountAnswers is event BillingAccount.PaymentRecorded
     inlet FromPaymentProcessorIn is type PaymentProcessor.PaymentProcessorEvent
     outlet FromPaymentProcessorToBillingSettlementContext is command BillingAccount.RecordPayment
     handler FromPaymentProcessorHandler is {
@@ -283,6 +291,9 @@ context BillingSettlementContext as router is {
       }
       on refundIssued: event PaymentProcessor.RefundIssued is {
         do "the refund has gone; disputing the bill was recorded here"
+      }
+      on paymentRecorded: event BillingAccount.PaymentRecorded is {
+        log paymentRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentProcessor"
@@ -864,7 +875,11 @@ context BillingSettlementContext as router is {
       |persistence.
     }
   }
+  connector 'FromMeterDataSystem BillingAccount Answers' is from outlet BillingSettlementContext.BillingAccountEventSplit.BillingAccountEventSplitToFromMeterDataSystem to inlet BillingSettlementContext.FromMeterDataSystem.BillingAccountAnswers
+  connector 'FromPaymentProcessor BillingAccount Answers' is from outlet BillingSettlementContext.BillingAccountEventSplit.BillingAccountEventSplitToFromPaymentProcessor to inlet BillingSettlementContext.FromPaymentProcessor.BillingAccountAnswers
   streamlet BillingAccountEventSplit as split is {
+    outlet BillingAccountEventSplitToFromMeterDataSystem is event BillingAccount.UsageCalculated
+    outlet BillingAccountEventSplitToFromPaymentProcessor is event BillingAccount.PaymentRecorded
     outlet BillingAccountEventSplitToToPaymentProcessor is type BillingAccountEvent
     outlet BillingAccountEventSplitToToMeterDataSystem is type BillingAccountEvent
     outlet BillingAccountEventSplitToToEnergySupplierGateway is type BillingAccountEvent
@@ -879,14 +894,17 @@ context BillingSettlementContext as router is {
         send meterReadingSubmitted to outlet BillingAccountEventSplitToToMeterDataSystem
       }
       on usageCalculated: event BillingAccount.UsageCalculated is {
+        send usageCalculated to outlet BillingAccountEventSplitToFromMeterDataSystem
         send usageCalculated to outlet BillingAccountEventSplitToBillingMetrics
         send usageCalculated to outlet BillingAccountEventSplitToToEnergySupplierGateway
       }
       on billGenerated: event BillingAccount.BillGenerated is {
+        send billGenerated to outlet BillingAccountEventSplitToToEnergySupplierGateway
         send billGenerated to outlet BillingAccountEventSplitToBillingMetrics
         send billGenerated to outlet BillingAccountEventSplitToToPaymentProcessor
       }
       on paymentRecorded: event BillingAccount.PaymentRecorded is {
+        send paymentRecorded to outlet BillingAccountEventSplitToFromPaymentProcessor
         send paymentRecorded to outlet BillingAccountEventSplitToBillingMetrics
       }
       on settlementInitiated: event BillingAccount.SettlementInitiated is {

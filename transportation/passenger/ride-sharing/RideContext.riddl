@@ -149,38 +149,38 @@ context RideContext as router is {
       forward getRide to outlet RideContext.RideQueriesOut
     }
     on requestRide: command RideContext.RequestRide is {
-      let newRide = create entity RideContext.Ride(rider = requestRide.rider, pickup = requestRide.pickup, dropoff = requestRide.dropoff, vehicleType = requestRide.vehicleType, fareEstimate = requestRide.fareEstimate)
+      let newRide = create entity RideContext.Ride(rider = requestRide.rider, pickup = requestRide.pickup, dropoff = requestRide.dropoff, vehicleType = requestRide.vehicleType, fareEstimate = requestRide.fareEstimate, requestedAt = system.now)
       log newRide
     }
     on assignDriver: command Ride.AssignDriver is {
-      send assignDriver to outlet RideContext.RideCommandStreamOut
+      forward assignDriver to outlet RideContext.RideCommandStreamOut
     }
     on driverEnRoute: command Ride.DriverEnRoute is {
-      send driverEnRoute to outlet RideContext.RideCommandStreamOut
+      forward driverEnRoute to outlet RideContext.RideCommandStreamOut
     }
     on driverArrived: command Ride.DriverArrived is {
-      send driverArrived to outlet RideContext.RideCommandStreamOut
+      forward driverArrived to outlet RideContext.RideCommandStreamOut
     }
     on startTrip: command Ride.StartTrip is {
-      send startTrip to outlet RideContext.RideCommandStreamOut
+      forward startTrip to outlet RideContext.RideCommandStreamOut
     }
     on updateLocation: command Ride.UpdateLocation is {
-      send updateLocation to outlet RideContext.RideCommandStreamOut
+      forward updateLocation to outlet RideContext.RideCommandStreamOut
     }
     on completeTrip: command Ride.CompleteTrip is {
-      send completeTrip to outlet RideContext.RideCommandStreamOut
+      forward completeTrip to outlet RideContext.RideCommandStreamOut
     }
     on processPayment: command Ride.ProcessPayment is {
-      send processPayment to outlet RideContext.RideCommandStreamOut
+      forward processPayment to outlet RideContext.RideCommandStreamOut
     }
     on rateRide: command Ride.RateRide is {
-      send rateRide to outlet RideContext.RideCommandStreamOut
+      forward rateRide to outlet RideContext.RideCommandStreamOut
     }
     on cancelRide: command Ride.CancelRide is {
-      send cancelRide to outlet RideContext.RideCommandStreamOut
+      forward cancelRide to outlet RideContext.RideCommandStreamOut
     }
     on reportRideIncident: command Ride.ReportRideIncident is {
-      send reportRideIncident to outlet RideContext.RideCommandStreamOut
+      forward reportRideIncident to outlet RideContext.RideCommandStreamOut
     }
     on rideResult: result Ride.RideResult is {
       send rideResult to outlet RideContext.RideResultStreamOut
@@ -198,13 +198,17 @@ context RideContext as router is {
   }
   connector 'RideCommand Stream Intake' is from outlet RideContext.RideCommandStreamOut to inlet RideContext.Ride.RideCommands
   connector 'RideResult Stream Egress' is from outlet RideContext.Ride.RideReplies to inlet RideContext.RideResultStreamIn
-  adaptor FromDriverMatchingService from context DriverMatchingService as flow is { 
+  adaptor FromDriverMatchingService from context DriverMatchingService as merge is { 
+    inlet RideAnswers is event Ride.DriverIsEnRoute
     inlet FromDriverMatchingServiceIn is event DriverMatchingService.DriverDispatched
     outlet FromDriverMatchingServiceToRideContext is command Ride.DriverEnRoute
     handler FromDriverMatchingServiceHandler is {
       on driverDispatched: event DriverMatchingService.DriverDispatched is {
         let item0: type Ride.DriverEnRoute = prompt("translate the driverDispatched event into a DriverEnRoute, a driver the matcher has dispatched is on their way")
         send item0 to outlet RideContext.FromDriverMatchingService.FromDriverMatchingServiceToRideContext
+      }
+      on driverIsEnRoute: event Ride.DriverIsEnRoute is {
+        log driverIsEnRoute
       }
       on other is {
         error "Unexpected message for adaptor FromDriverMatchingService"
@@ -274,6 +278,9 @@ context RideContext as router is {
         do "the trip actually taken is what is finally charged, and the fare is what the ride charges"
         send command Ride.ProcessPayment(rideId = tripCompleted.rideId, payment = prompt("a payment for askAnswer.fare"), tripDetails = tripCompleted.tripDetails, finalFare = tripCompleted.finalFare) to outlet RideContext.ToFareCalculationService.ToFareCalculationServiceToRideContext
       }
+      on paymentProcessed: event Ride.PaymentProcessed is {
+        log paymentProcessed
+      }
       on other is {
         error "Unexpected message for adaptor ToFareCalculationService"
       }
@@ -332,7 +339,8 @@ context RideContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromPaymentService from context PaymentService as flow is { 
+  adaptor FromPaymentService from context PaymentService as merge is { 
+    inlet RideAnswers is event Ride.PaymentProcessed
     inlet FromPaymentServiceIn is type PaymentService.PaymentServiceEvent
     outlet FromPaymentServiceToRideContext is command Ride.ProcessPayment
     handler FromPaymentServiceHandler is {
@@ -345,6 +353,9 @@ context RideContext as router is {
       on rideCharged: event PaymentService.RideCharged is {
         let item0: type Ride.ProcessPayment = prompt("translate the rideCharged event into a ProcessPayment, money actually taken for the trip is what the ride records as paid")
         send item0 to outlet RideContext.FromPaymentService.FromPaymentServiceToRideContext
+      }
+      on paymentProcessed: event Ride.PaymentProcessed is {
+        log paymentProcessed
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentService"
@@ -403,6 +414,9 @@ context RideContext as router is {
         let askAnswer: type RoutingService.RouteResult = ask query RoutingService.GetRoute(origin = prompt("the origin this asks about"), destination = prompt("the destination this asks about"), avoidTolls = prompt("the avoid tolls this asks about")) of context RoutingService
         do "a trip starting needing the path to the destination"
         send command Ride.UpdateLocation(rideId = tripStarted.rideId, location = prompt("the first of askAnswer.waypoints")) to outlet RideContext.ToRoutingService.ToRoutingServiceToRideContext
+      }
+      on locationUpdated: event Ride.LocationUpdated is {
+        log locationUpdated
       }
       on other is {
         error "Unexpected message for adaptor ToRoutingService"
@@ -1196,7 +1210,11 @@ context RideContext as router is {
       |persistence.
     }
   }
+  connector 'FromDriverMatchingService Ride Answers' is from outlet RideContext.RideEventSplit.RideEventSplitToFromDriverMatchingService to inlet RideContext.FromDriverMatchingService.RideAnswers
+  connector 'FromPaymentService Ride Answers' is from outlet RideContext.RideEventSplit.RideEventSplitToFromPaymentService to inlet RideContext.FromPaymentService.RideAnswers
   streamlet RideEventSplit as split is {
+    outlet RideEventSplitToFromDriverMatchingService is event Ride.DriverIsEnRoute
+    outlet RideEventSplitToFromPaymentService is event Ride.PaymentProcessed
     outlet RideEventSplitToToSafetyService is type RideEvent
     outlet RideEventSplitToToRoutingService is type RideEvent
     outlet RideEventSplitToToPaymentService is type RideEvent
@@ -1217,6 +1235,7 @@ context RideContext as router is {
         send driverAssigned to outlet RideEventSplitToToDriverMatchingService
       }
       on driverIsEnRoute: event Ride.DriverIsEnRoute is {
+        send driverIsEnRoute to outlet RideEventSplitToFromDriverMatchingService
         send driverIsEnRoute to outlet RideEventSplitToRideAnalytics
         send driverIsEnRoute to outlet RideEventSplitToToRoutingService
         send driverIsEnRoute to outlet RideEventSplitToToNotificationService
@@ -1231,6 +1250,7 @@ context RideContext as router is {
         send tripStarted to outlet RideEventSplitToToRoutingService
       }
       on locationUpdated: event Ride.LocationUpdated is {
+        send locationUpdated to outlet RideEventSplitToToRoutingService
         send locationUpdated to outlet RideEventSplitToRideAnalytics
       }
       on tripCompleted: event Ride.TripCompleted is {
@@ -1240,6 +1260,8 @@ context RideContext as router is {
         send tripCompleted to outlet RideEventSplitToToFareCalculationService
       }
       on paymentProcessed: event Ride.PaymentProcessed is {
+        send paymentProcessed to outlet RideEventSplitToFromPaymentService
+        send paymentProcessed to outlet RideEventSplitToToFareCalculationService
         send paymentProcessed to outlet RideEventSplitToRideAnalytics
       }
       on rideRated: event Ride.RideRated is {

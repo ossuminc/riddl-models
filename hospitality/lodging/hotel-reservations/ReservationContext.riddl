@@ -181,7 +181,7 @@ context ReservationContext as router is {
       forward getReservation to outlet ReservationContext.ReservationQueriesOut
     }
     on recordLoyaltyStatus: command Reservation.RecordLoyaltyStatus is {
-      send recordLoyaltyStatus to outlet ReservationContext.ReservationCommandStreamOut
+      forward recordLoyaltyStatus to outlet ReservationContext.ReservationCommandStreamOut
     }
     on registerRoom: command ReservationContext.RegisterRoom is {
       let newRoom = create entity ReservationContext.Room
@@ -206,32 +206,32 @@ context ReservationContext as router is {
       send returnFromMaintenance to outlet ReservationContext.RoomCommandStreamOut
     }
     on createReservation: command ReservationContext.CreateReservation is {
-      let newReservation = create entity ReservationContext.Reservation(guest = createReservation.guest, room = createReservation.room, dates = createReservation.dates, ratePlan = createReservation.ratePlan)
+      let newReservation = create entity ReservationContext.Reservation(guest = createReservation.guest, room = createReservation.room, dates = createReservation.dates, ratePlan = createReservation.ratePlan, createdAt = system.now)
       log newReservation
     }
     on confirmReservation: command Reservation.ConfirmReservation is {
-      send confirmReservation to outlet ReservationContext.ReservationCommandStreamOut
+      forward confirmReservation to outlet ReservationContext.ReservationCommandStreamOut
     }
     on modifyReservation: command Reservation.ModifyReservation is {
-      send modifyReservation to outlet ReservationContext.ReservationCommandStreamOut
+      forward modifyReservation to outlet ReservationContext.ReservationCommandStreamOut
     }
     on addSpecialRequest: command Reservation.AddSpecialRequest is {
-      send addSpecialRequest to outlet ReservationContext.ReservationCommandStreamOut
+      forward addSpecialRequest to outlet ReservationContext.ReservationCommandStreamOut
     }
     on checkInMsg: command Reservation.CheckIn is {
-      send checkInMsg to outlet ReservationContext.ReservationCommandStreamOut
+      forward checkInMsg to outlet ReservationContext.ReservationCommandStreamOut
     }
     on postCharge: command Reservation.PostCharge is {
-      send postCharge to outlet ReservationContext.ReservationCommandStreamOut
+      forward postCharge to outlet ReservationContext.ReservationCommandStreamOut
     }
     on checkOutMsg: command Reservation.CheckOut is {
-      send checkOutMsg to outlet ReservationContext.ReservationCommandStreamOut
+      forward checkOutMsg to outlet ReservationContext.ReservationCommandStreamOut
     }
     on cancelReservation: command Reservation.CancelReservation is {
-      send cancelReservation to outlet ReservationContext.ReservationCommandStreamOut
+      forward cancelReservation to outlet ReservationContext.ReservationCommandStreamOut
     }
     on markNoShow: command Reservation.MarkNoShow is {
-      send markNoShow to outlet ReservationContext.ReservationCommandStreamOut
+      forward markNoShow to outlet ReservationContext.ReservationCommandStreamOut
     }
     on reservationResult: result Reservation.ReservationResult is {
       send reservationResult to outlet ReservationContext.ReservationBoardViewStreamOut
@@ -509,6 +509,9 @@ context ReservationContext as router is {
         let item0: type LoyaltyProgramService.RedeemPoints = prompt("translate the reservationConfirmed event into a RedeemPoints, an award booking consuming points when it is confirmed")
         send item0 to outlet ReservationContext.ToLoyaltyProgramService.ToLoyaltyProgramServiceOut
       }
+      on loyaltyStatusRecorded: event Reservation.LoyaltyStatusRecorded is {
+        log loyaltyStatusRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToLoyaltyProgramService"
       }
@@ -524,7 +527,8 @@ context ReservationContext as router is {
       |The model's side of the LoyaltyProgramService conversation.
     }
   }
-  adaptor FromPaymentGatewayService from context PaymentGatewayService as flow is { 
+  adaptor FromPaymentGatewayService from context PaymentGatewayService as merge is { 
+    inlet ReservationAnswers is event Reservation.ReservationConfirmed
     inlet FromPaymentGatewayServiceIn is type PaymentGatewayService.PaymentGatewayServiceEvent
     outlet FromPaymentGatewayServiceToReservationContext is command Reservation.ConfirmReservation
     handler FromPaymentGatewayServiceHandler is {
@@ -537,6 +541,9 @@ context ReservationContext as router is {
       }
       on paymentRefunded: event PaymentGatewayService.PaymentRefunded is {
         do "the refund has gone; cancelling was recorded here"
+      }
+      on reservationConfirmed: event Reservation.ReservationConfirmed is {
+        log reservationConfirmed
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentGatewayService"
@@ -1356,7 +1363,9 @@ context ReservationContext as router is {
       |persistence.
     }
   }
+  connector 'FromPaymentGatewayService Reservation Answers' is from outlet ReservationContext.ReservationEventSplit.ReservationEventSplitToFromPaymentGatewayService to inlet ReservationContext.FromPaymentGatewayService.ReservationAnswers
   streamlet ReservationEventSplit as split is {
+    outlet ReservationEventSplitToFromPaymentGatewayService is event Reservation.ReservationConfirmed
     outlet ReservationEventSplitToToHousekeepingService is type ReservationEvent
     outlet ReservationEventSplitToToPaymentGatewayService is type ReservationEvent
     outlet ReservationEventSplitToToLoyaltyProgramService is type ReservationEvent
@@ -1369,6 +1378,7 @@ context ReservationContext as router is {
         send reservationCreated to outlet ReservationEventSplitToToLoyaltyProgramService
       }
       on reservationConfirmed: event Reservation.ReservationConfirmed is {
+        send reservationConfirmed to outlet ReservationEventSplitToFromPaymentGatewayService
         send reservationConfirmed to outlet ReservationEventSplitToHotelAnalytics
         send reservationConfirmed to outlet ReservationEventSplitToToPaymentGatewayService
         send reservationConfirmed to outlet ReservationEventSplitToToLoyaltyProgramService
@@ -1400,6 +1410,7 @@ context ReservationContext as router is {
         send noShowRecorded to outlet ReservationEventSplitToHotelAnalytics
       }
       on loyaltyStatusRecorded: event Reservation.LoyaltyStatusRecorded is {
+        send loyaltyStatusRecorded to outlet ReservationEventSplitToToLoyaltyProgramService
         send loyaltyStatusRecorded to outlet ReservationEventSplitToHotelAnalytics
       }
       on other is {

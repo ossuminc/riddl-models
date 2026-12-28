@@ -1,5 +1,5 @@
 // Hotel Reservations - Reservation Entity
-entity Reservation as router is {
+event-sourced entity Reservation as router is {
   type ReservationCommand is one of {
     Reservation.ConfirmReservation or Reservation.ModifyReservation or Reservation.AddSpecialRequest or Reservation.CheckIn or Reservation.PostCharge or Reservation.CheckOut or Reservation.CancelReservation or Reservation.MarkNoShow or Reservation.RecordLoyaltyStatus
   } with {
@@ -58,7 +58,7 @@ entity Reservation as router is {
     }
   }
   // Commands
-  command ConfirmReservation is {
+  command ConfirmReservation yields event ReservationConfirmed is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -77,7 +77,7 @@ entity Reservation as router is {
       |Confirms with payment.
     }
   }
-  command ModifyReservation is {
+  command ModifyReservation yields event ReservationModified is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -102,7 +102,7 @@ entity Reservation as router is {
       |Modifies reservation details.
     }
   }
-  command AddSpecialRequest is {
+  command AddSpecialRequest yields event SpecialRequestAdded is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -121,7 +121,7 @@ entity Reservation as router is {
       |Adds a special request.
     }
   }
-  command CheckIn is {
+  command CheckIn yields event GuestCheckedIn is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -146,7 +146,7 @@ entity Reservation as router is {
       |Checks guest into room.
     }
   }
-  command PostCharge is {
+  command PostCharge yields event ChargePosted is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -165,7 +165,7 @@ entity Reservation as router is {
       |Posts charge to folio.
     }
   }
-  command CheckOut is {
+  command CheckOut yields event GuestCheckedOut is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -190,7 +190,7 @@ entity Reservation as router is {
       |Checks guest out.
     }
   }
-  command CancelReservation is {
+  command CancelReservation yields event ReservationCancelled is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -209,7 +209,7 @@ entity Reservation as router is {
       |Cancels reservation.
     }
   }
-  command MarkNoShow is {
+  command MarkNoShow yields event NoShowRecorded is {
     reservationId: ReservationId with {
       briefly "Reservation ID"
       described as {
@@ -228,7 +228,7 @@ entity Reservation as router is {
       |Marks guest as no-show.
     }
   }
-  command RecordLoyaltyStatus is {
+  command RecordLoyaltyStatus yields event LoyaltyStatusRecorded is {
     reservationId: ReservationId with {
       briefly "reservation addressed"
       described as {
@@ -620,10 +620,66 @@ entity Reservation as router is {
         |Creation time.
       }
     }
+    keyCount: Natural? with {
+      briefly "keyCount"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    loyaltyStatus: LoyaltyStatusRecorded? with {
+      briefly "loyaltyStatus"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state"
     described as {
       |State for active reservation.
+    }
+  }
+  record NoShowStateData is {
+    reservationId: ReservationId with {
+      briefly "Reservation"
+      described as {
+        |Reservation ID.
+      }
+    }
+    noShowCharge: Decimal(10,2) with {
+      briefly "noShowCharge"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    recordedAt: TimeStamp with {
+      briefly "recordedAt"
+      described as {
+        |When NoShowRecorded happened.
+      }
+    }
+  } with {
+    briefly "NoShowState data"
+    described as {
+      |The reservation while it is in NoShowState.
+    }
+  }
+  record CancelledStateData is {
+    reservationId: ReservationId with {
+      briefly "Reservation"
+      described as {
+        |Reservation ID.
+      }
+    }
+    cancellation: CancellationInfo with {
+      briefly "cancellation"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The reservation while it is in CancelledState.
     }
   }
   record CompletedStateData is {
@@ -677,8 +733,60 @@ entity Reservation as router is {
         reply reservationResult
       }
       on checkOutMsg: command CheckOut is {
-        morph entity ReservationContext.Reservation to state ReservationContext.Reservation.CompletedState with record Reservation.CompletedStateData(reservationId = checkOutMsg.reservationId, guest = ActiveStateData.guest, room = ActiveStateData.room, dates = ActiveStateData.dates, finalCharges = checkOutMsg.finalCharges, checkedOutAt = system.now)
-        tell event GuestCheckedOut(reservationId = checkOutMsg.reservationId, finalPayment = checkOutMsg.finalPayment, finalCharges = prompt("the final charges of this guest checked out"), checkedOutAt = system.now) to entity ReservationContext.Reservation
+        yield event GuestCheckedOut(reservationId = checkOutMsg.reservationId, finalPayment = checkOutMsg.finalPayment, finalCharges = checkOutMsg.finalCharges, checkedOutAt = system.now)
+      }
+      on guestCheckedOut: event GuestCheckedOut is {
+        morph entity ReservationContext.Reservation to state ReservationContext.Reservation.CompletedState with record Reservation.CompletedStateData(reservationId = guestCheckedOut.reservationId, guest = ActiveStateData.guest, room = ActiveStateData.room, dates = ActiveStateData.dates, finalCharges = guestCheckedOut.finalCharges, checkedOutAt = guestCheckedOut.checkedOutAt)
+      }
+      on postCharge: command PostCharge is {
+        yield event ChargePosted(reservationId = postCharge.reservationId, charge = postCharge.charge, postedAt = system.now)
+      }
+      on chargePosted: event ChargePosted is {
+        append chargePosted.charge to field Reservation.ActiveState.folioItems
+      }
+      on confirmReservation: command ConfirmReservation is {
+        yield event ReservationConfirmed(reservationId = confirmReservation.reservationId, payment = confirmReservation.payment, confirmedAt = system.now)
+      }
+      on reservationConfirmed: event ReservationConfirmed is {
+        set field Reservation.ActiveState.confirmedPayment to reservationConfirmed.payment
+      }
+      on modifyReservation: command ModifyReservation is {
+        yield event ReservationModified(reservationId = modifyReservation.reservationId, newDates = modifyReservation.newDates, newRoomType = modifyReservation.newRoomType, modifiedAt = system.now)
+      }
+      on reservationModified: event ReservationModified is {
+        set field Reservation.ActiveState.dates to reservationModified.newDates
+      }
+      on addSpecialRequest: command AddSpecialRequest is {
+        yield event SpecialRequestAdded(reservationId = addSpecialRequest.reservationId, request = addSpecialRequest.request, addedAt = system.now)
+      }
+      on specialRequestAdded: event SpecialRequestAdded is {
+        append specialRequestAdded.request to field Reservation.ActiveState.specialRequests
+      }
+      on checkInMsg: command CheckIn is {
+        yield event GuestCheckedIn(reservationId = checkInMsg.reservationId, assignedRoom = checkInMsg.assignedRoom, keyCount = checkInMsg.keyCount, checkedInAt = system.now)
+      }
+      on guestCheckedIn: event GuestCheckedIn is {
+        set field Reservation.ActiveState.currentAssignedRoom to guestCheckedIn.assignedRoom
+        set field Reservation.ActiveState.keyCount to guestCheckedIn.keyCount
+        set field Reservation.ActiveState.reservationStatus to ReservationStatus.CheckedIn
+      }
+      on markNoShow: command MarkNoShow is {
+        yield event NoShowRecorded(reservationId = markNoShow.reservationId, chargeAmount = markNoShow.chargeAmount, recordedAt = system.now)
+      }
+      on noShowRecorded: event NoShowRecorded is {
+        morph entity ReservationContext.Reservation to state ReservationContext.Reservation.NoShowState with record Reservation.NoShowStateData(reservationId = ActiveStateData.reservationId, noShowCharge = noShowRecorded.chargeAmount, recordedAt = noShowRecorded.recordedAt)
+      }
+      on cancelReservation: command CancelReservation is {
+        yield event ReservationCancelled(reservationId = cancelReservation.reservationId, cancellation = cancelReservation.cancellation)
+      }
+      on reservationCancelled: event ReservationCancelled is {
+        morph entity ReservationContext.Reservation to state ReservationContext.Reservation.CancelledState with record Reservation.CancelledStateData(reservationId = ActiveStateData.reservationId, cancellation = reservationCancelled.cancellation)
+      }
+      on recordLoyaltyStatus: command RecordLoyaltyStatus is {
+        yield event LoyaltyStatusRecorded(reservationId = recordLoyaltyStatus.reservationId, loyaltyNumber = recordLoyaltyStatus.loyaltyNumber, tier = recordLoyaltyStatus.tier, points = recordLoyaltyStatus.points, recordedAt = system.now)
+      }
+      on loyaltyStatusRecorded: event LoyaltyStatusRecorded is {
+        set field Reservation.ActiveState.loyaltyStatus to loyaltyStatusRecorded
       }
     } with {
       briefly "ActiveState init handler"
@@ -692,6 +800,18 @@ entity Reservation as router is {
       |The ActiveState state of the Reservation.
     }
   }
+  state NoShowState of record Reservation.NoShowStateData with {
+    briefly "NoShowState state"
+    described as {
+      |Entered from ActiveState by NoShowRecorded. Nothing is accepted here.
+    }
+  }
+  state CancelledState of record Reservation.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ActiveState by ReservationCancelled. Nothing is accepted here.
+    }
+  }
   state CompletedState of record Reservation.CompletedStateData with {
     briefly "CompletedState state"
     described as {
@@ -700,63 +820,9 @@ entity Reservation as router is {
   }
   // Handler
   handler ReservationHandler is {
-    on init(guest: type GuestInfo, room: type RoomInfo, dates: type StayDates, ratePlan: type RatePlan) is {
-      morph entity ReservationContext.Reservation to state ReservationContext.Reservation.ActiveState with record Reservation.ActiveStateData(reservationId = self.id, guest = guest, room = room, dates = dates, ratePlan = ratePlan, currentAssignedRoom = empty, reservationStatus = prompt("the reservation status of this active state data"), confirmedPayment = empty, specialRequests = empty, folioItems = empty, createdAt = prompt("the created at of this active state data"))
-      tell event ReservationCreated(reservationId = self.id, guest = guest, room = room, dates = dates, ratePlan = ratePlan, createdAt = prompt("the created at of this reservation created")) to entity ReservationContext.Reservation
-    }
-    on confirmReservation: command ConfirmReservation is {
-      tell event ReservationConfirmed(reservationId = confirmReservation.reservationId, payment = confirmReservation.payment, confirmedAt = system.now) to entity ReservationContext.Reservation
-    }
-    on modifyReservation: command ModifyReservation is {
-      tell event ReservationModified(reservationId = modifyReservation.reservationId, newDates = modifyReservation.newDates, newRoomType = modifyReservation.newRoomType, modifiedAt = system.now) to entity ReservationContext.Reservation
-    }
-    on addSpecialRequest: command AddSpecialRequest is {
-      tell event SpecialRequestAdded(reservationId = addSpecialRequest.reservationId, request = addSpecialRequest.request, addedAt = system.now) to entity ReservationContext.Reservation
-    }
-    on checkInMsg: command CheckIn is {
-      tell event GuestCheckedIn(reservationId = checkInMsg.reservationId, assignedRoom = checkInMsg.assignedRoom, keyCount = checkInMsg.keyCount, checkedInAt = system.now) to entity ReservationContext.Reservation
-    }
-    on postCharge: command PostCharge is {
-      tell event ChargePosted(reservationId = postCharge.reservationId, charge = postCharge.charge, postedAt = system.now) to entity ReservationContext.Reservation
-    }
-    on cancelReservation: command CancelReservation is {
-      tell event ReservationCancelled(reservationId = cancelReservation.reservationId, cancellation = cancelReservation.cancellation) to entity ReservationContext.Reservation
-    }
-    on markNoShow: command MarkNoShow is {
-      tell event NoShowRecorded(reservationId = markNoShow.reservationId, chargeAmount = markNoShow.chargeAmount, recordedAt = system.now) to entity ReservationContext.Reservation
-    }
-    on recordLoyaltyStatus: command RecordLoyaltyStatus is {
-      tell event LoyaltyStatusRecorded(reservationId = recordLoyaltyStatus.reservationId, loyaltyNumber = recordLoyaltyStatus.loyaltyNumber, tier = recordLoyaltyStatus.tier, points = recordLoyaltyStatus.points, recordedAt = system.now) to entity ReservationContext.Reservation
-    }
-    on chargePosted: event ChargePosted is {
-      do "apply ChargePosted to the reservation so it can be persisted and replayed"
-    }
-    on guestCheckedIn: event GuestCheckedIn is {
-      do "apply GuestCheckedIn to the reservation so it can be persisted and replayed"
-    }
-    on guestCheckedOut: event GuestCheckedOut is {
-      do "apply GuestCheckedOut to the reservation so it can be persisted and replayed"
-    }
-    on noShowRecorded: event NoShowRecorded is {
-      do "apply NoShowRecorded to the reservation so it can be persisted and replayed"
-    }
-    on reservationCancelled: event ReservationCancelled is {
-      do "apply ReservationCancelled to the reservation so it can be persisted and replayed"
-    }
-    on reservationConfirmed: event ReservationConfirmed is {
-      do "apply ReservationConfirmed to the reservation so it can be persisted and replayed"
-    }
-    on reservationCreated: event ReservationCreated is {
-      do "apply ReservationCreated to the reservation so it can be persisted and replayed"
-    }
-    on reservationModified: event ReservationModified is {
-      do "apply ReservationModified to the reservation so it can be persisted and replayed"
-    }
-    on specialRequestAdded: event SpecialRequestAdded is {
-      do "apply SpecialRequestAdded to the reservation so it can be persisted and replayed"
-    }
-    on loyaltyStatusRecorded: event LoyaltyStatusRecorded is {
-      do "apply LoyaltyStatusRecorded to the reservation so it can be persisted and replayed"
+    on init(guest: type GuestInfo, room: type RoomInfo, dates: type StayDates, ratePlan: type RatePlan, createdAt: TimeStamp) is {
+      morph entity ReservationContext.Reservation to state ReservationContext.Reservation.ActiveState with record Reservation.ActiveStateData(reservationId = self.id, guest = guest, room = room, dates = dates, ratePlan = ratePlan, currentAssignedRoom = empty, reservationStatus = prompt("the reservation status of this active state data"), confirmedPayment = empty, specialRequests = empty, folioItems = empty, createdAt = createdAt, keyCount = empty, loyaltyStatus = empty)
+      send event ReservationCreated(reservationId = self.id, guest = guest, room = room, dates = dates, ratePlan = ratePlan, createdAt = createdAt) to outlet ReservationContext.Reservation.ReservationEvents2
     }
   } with {
     briefly "Processes reservation commands"

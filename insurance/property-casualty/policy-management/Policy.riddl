@@ -1,5 +1,5 @@
 // Policy Management - Policy Entity
-entity Policy as router is {
+event-sourced entity Policy as router is {
   type PolicyCommand is one of {
     Policy.BindPolicy or Policy.AddEndorsement or Policy.ProcessRenewal or Policy.AcceptRenewal or Policy.SuspendPolicy or Policy.ReinstatePolicy or Policy.CancelPolicy or Policy.NonRenewPolicy or Policy.RecordProducer
   } with {
@@ -24,7 +24,7 @@ entity Policy as router is {
   inlet PolicyCommands is type PolicyCommand
   outlet PolicyEvents2 is type PolicyEvent
   // Commands
-  command BindPolicy is {
+  command BindPolicy yields event PolicyBound is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -43,7 +43,7 @@ entity Policy as router is {
       |Binds coverage to the policy.
     }
   }
-  command AddEndorsement is {
+  command AddEndorsement yields event EndorsementAdded is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -62,7 +62,7 @@ entity Policy as router is {
       |Adds policy endorsement.
     }
   }
-  command ProcessRenewal is {
+  command ProcessRenewal yields event RenewalOffered is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -81,7 +81,7 @@ entity Policy as router is {
       |Processes policy renewal.
     }
   }
-  command AcceptRenewal is {
+  command AcceptRenewal yields event RenewalAccepted is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -94,7 +94,7 @@ entity Policy as router is {
       |Accepts renewal offer.
     }
   }
-  command SuspendPolicy is {
+  command SuspendPolicy yields event PolicySuspended is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -113,7 +113,7 @@ entity Policy as router is {
       |Suspends the policy.
     }
   }
-  command ReinstatePolicy is {
+  command ReinstatePolicy yields event PolicyReinstated is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -132,7 +132,7 @@ entity Policy as router is {
       |Reinstates suspended policy.
     }
   }
-  command CancelPolicy is {
+  command CancelPolicy yields event PolicyCancelled is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -157,7 +157,7 @@ entity Policy as router is {
       |Cancels the policy.
     }
   }
-  command NonRenewPolicy is {
+  command NonRenewPolicy yields event PolicyNonRenewed is {
     policyId: PolicyId with {
       briefly "Policy ID"
       described as {
@@ -176,7 +176,7 @@ entity Policy as router is {
       |Non-renews the policy.
     }
   }
-  command RecordProducer is {
+  command RecordProducer yields event ProducerRecorded is {
     policyId: PolicyId with {
       briefly "policy addressed"
       described as {
@@ -426,6 +426,12 @@ entity Policy as router is {
         |Cancellation time.
       }
     }
+    terminatedAt: TimeStamp with {
+      briefly "Terminated at"
+    }
+    terminationReason: String(1,500) with {
+      briefly "Termination reason"
+    }
   } with {
     briefly "Policy cancelled"
     described as {
@@ -450,6 +456,9 @@ entity Policy as router is {
       described as {
         |Non-renewal time.
       }
+    }
+    terminatedAt: TimeStamp with {
+      briefly "Terminated at"
     }
   } with {
     briefly "Policy non-renewed"
@@ -562,10 +571,113 @@ entity Policy as router is {
         |Issue time.
       }
     }
+    pendingRenewal: RenewalInfo? with {
+      briefly "pendingRenewal"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    producer: ProducerRecorded? with {
+      briefly "producer"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state"
     described as {
       |State for active policy.
+    }
+  }
+  record SuspendedStateData is {
+    policyId: PolicyId with {
+      briefly "Policy"
+      described as {
+        |Policy ID.
+      }
+    }
+    policyholder: PolicyholderInfo with {
+      briefly "Policyholder"
+      described as {
+        |Policyholder info.
+      }
+    }
+    policyType: PolicyType with {
+      briefly "Type"
+      described as {
+        |Policy type.
+      }
+    }
+    property: InsuredProperty with {
+      briefly "Property"
+      described as {
+        |Insured property.
+      }
+    }
+    coverages: CoverageInfo+ with {
+      briefly "Coverages"
+      described as {
+        |Policy coverages.
+      }
+    }
+    period: PolicyPeriod with {
+      briefly "Period"
+      described as {
+        |Policy period.
+      }
+    }
+    premium: PremiumInfo with {
+      briefly "Premium"
+      described as {
+        |Premium info.
+      }
+    }
+    endorsements: EndorsementInfo* with {
+      briefly "Endorsements"
+      described as {
+        |Policy endorsements.
+      }
+    }
+    status: PolicyStatus with {
+      briefly "Status"
+      described as {
+        |Policy status.
+      }
+    }
+    selectedPaymentFrequency: PaymentFrequency? with {
+      briefly "Frequency"
+      described as {
+        |Payment frequency.
+      }
+    }
+    issuedAt: TimeStamp with {
+      briefly "Issued"
+      described as {
+        |Issue time.
+      }
+    }
+    pendingRenewal: RenewalInfo? with {
+      briefly "pendingRenewal"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    suspensionReason: String(1,500)? with {
+      briefly "suspensionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    producer: ProducerRecorded? with {
+      briefly "producer"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "SuspendedState data"
+    described as {
+      |The policy while it is in SuspendedState.
     }
   }
   record TerminatedStateData is {
@@ -642,12 +754,56 @@ entity Policy as router is {
   state ActiveState of record Policy.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on cancelPolicy: command CancelPolicy is {
-        morph entity PolicyContext.Policy to state PolicyContext.Policy.TerminatedState with record Policy.TerminatedStateData(policyId = cancelPolicy.policyId, policyholder = ActiveStateData.policyholder, terminationReason = cancelPolicy.terminationReason, terminatedAt = system.now)
-        tell event PolicyCancelled(policyId = cancelPolicy.policyId, cancellation = cancelPolicy.cancellation, cancelledAt = system.now) to entity PolicyContext.Policy
+        yield event PolicyCancelled(policyId = cancelPolicy.policyId, cancellation = cancelPolicy.cancellation, cancelledAt = system.now, terminationReason = cancelPolicy.terminationReason, terminatedAt = system.now)
       }
       on nonRenewPolicy: command NonRenewPolicy is {
-        morph entity PolicyContext.Policy to state PolicyContext.Policy.TerminatedState with record Policy.TerminatedStateData(policyId = nonRenewPolicy.policyId, policyholder = ActiveStateData.policyholder, terminationReason = nonRenewPolicy.nonRenewalReason, terminatedAt = system.now)
-        tell event PolicyNonRenewed(policyId = nonRenewPolicy.policyId, nonRenewalReason = nonRenewPolicy.nonRenewalReason, nonRenewedAt = system.now) to entity PolicyContext.Policy
+        yield event PolicyNonRenewed(policyId = nonRenewPolicy.policyId, nonRenewalReason = nonRenewPolicy.nonRenewalReason, nonRenewedAt = system.now, terminatedAt = system.now)
+      }
+      on policyCancelled: event PolicyCancelled is {
+        morph entity PolicyContext.Policy to state PolicyContext.Policy.TerminatedState with record Policy.TerminatedStateData(policyId = policyCancelled.policyId, policyholder = ActiveStateData.policyholder, terminationReason = policyCancelled.terminationReason, terminatedAt = policyCancelled.terminatedAt)
+      }
+      on policyNonRenewed: event PolicyNonRenewed is {
+        morph entity PolicyContext.Policy to state PolicyContext.Policy.TerminatedState with record Policy.TerminatedStateData(policyId = policyNonRenewed.policyId, policyholder = ActiveStateData.policyholder, terminationReason = policyNonRenewed.nonRenewalReason, terminatedAt = policyNonRenewed.terminatedAt)
+      }
+      on addEndorsement: command AddEndorsement is {
+        yield event EndorsementAdded(policyId = addEndorsement.policyId, endorsement = addEndorsement.endorsement, addedAt = system.now)
+      }
+      on endorsementAdded: event EndorsementAdded is {
+        append endorsementAdded.endorsement to field Policy.ActiveState.endorsements
+      }
+      on bindPolicy: command BindPolicy is {
+        yield event PolicyBound(policyId = bindPolicy.policyId, paymentFrequency = bindPolicy.paymentFrequency, boundAt = system.now)
+      }
+      on policyBound: event PolicyBound is {
+        set field Policy.ActiveState.selectedPaymentFrequency to policyBound.paymentFrequency
+      }
+      on acceptRenewal: command AcceptRenewal is {
+        when ActiveStateData.pendingRenewal.renewalPeriod == empty then
+          error "a renewal cannot be accepted before one is offered"
+        else
+          yield event RenewalAccepted(policyId = acceptRenewal.policyId, newPeriod = ActiveStateData.pendingRenewal.renewalPeriod, acceptedAt = system.now)
+        end
+      }
+      on renewalAccepted: event RenewalAccepted is {
+        set field Policy.ActiveState.period to renewalAccepted.newPeriod
+      }
+      on suspendPolicy: command SuspendPolicy is {
+        yield event PolicySuspended(policyId = suspendPolicy.policyId, suspensionReason = suspendPolicy.suspensionReason, suspendedAt = system.now)
+      }
+      on policySuspended: event PolicySuspended is {
+        morph entity PolicyContext.Policy to state PolicyContext.Policy.SuspendedState with record Policy.SuspendedStateData(policyId = ActiveStateData.policyId, policyholder = ActiveStateData.policyholder, policyType = ActiveStateData.policyType, property = ActiveStateData.property, coverages = ActiveStateData.coverages, period = ActiveStateData.period, premium = ActiveStateData.premium, endorsements = ActiveStateData.endorsements, status = ActiveStateData.status, selectedPaymentFrequency = ActiveStateData.selectedPaymentFrequency, issuedAt = ActiveStateData.issuedAt, pendingRenewal = ActiveStateData.pendingRenewal, suspensionReason = policySuspended.suspensionReason, producer = ActiveStateData.producer)
+      }
+      on processRenewal: command ProcessRenewal is {
+        yield event RenewalOffered(policyId = processRenewal.policyId, renewal = processRenewal.renewal, offeredAt = system.now)
+      }
+      on renewalOffered: event RenewalOffered is {
+        set field Policy.ActiveState.pendingRenewal to renewalOffered.renewal
+      }
+      on recordProducer: command RecordProducer is {
+        yield event ProducerRecorded(policyId = recordProducer.policyId, agentId = recordProducer.agentId, agencyName = recordProducer.agencyName, commissionRate = recordProducer.commissionRate, recordedAt = system.now)
+      }
+      on producerRecorded: event ProducerRecorded is {
+        set field Policy.ActiveState.producer to producerRecorded
       }
     } with {
       briefly "While ActiveState"
@@ -661,6 +817,32 @@ entity Policy as router is {
       |Policy is active and in force.
     }
   }
+  state SuspendedState of record Policy.SuspendedStateData is {
+    initial handler SuspendedStateHandler is {
+      on reinstatePolicy: command ReinstatePolicy is {
+        yield event PolicyReinstated(policyId = reinstatePolicy.policyId, paymentReceived = reinstatePolicy.paymentReceived, reinstatedAt = system.now)
+      }
+      on policyReinstated: event PolicyReinstated is {
+        morph entity PolicyContext.Policy to state PolicyContext.Policy.ActiveState with record Policy.ActiveStateData(policyId = SuspendedStateData.policyId, policyholder = SuspendedStateData.policyholder, policyType = SuspendedStateData.policyType, property = SuspendedStateData.property, coverages = SuspendedStateData.coverages, period = SuspendedStateData.period, premium = SuspendedStateData.premium, endorsements = SuspendedStateData.endorsements, status = PolicyStatus.Active, selectedPaymentFrequency = SuspendedStateData.selectedPaymentFrequency, issuedAt = SuspendedStateData.issuedAt, pendingRenewal = SuspendedStateData.pendingRenewal, producer = SuspendedStateData.producer)
+      }
+      on cancelPolicy: command CancelPolicy is {
+        yield event PolicyCancelled(policyId = cancelPolicy.policyId, cancellation = cancelPolicy.cancellation, cancelledAt = system.now, terminationReason = cancelPolicy.terminationReason, terminatedAt = system.now)
+      }
+      on policyCancelled: event PolicyCancelled is {
+        morph entity PolicyContext.Policy to state PolicyContext.Policy.TerminatedState with record Policy.TerminatedStateData(policyId = policyCancelled.policyId, policyholder = SuspendedStateData.policyholder, terminationReason = policyCancelled.terminationReason, terminatedAt = policyCancelled.terminatedAt)
+      }
+    } with {
+      briefly "While SuspendedState"
+      described as {
+        |The commands and folds accepted while the policy is in SuspendedState.
+      }
+    }
+  } with {
+    briefly "SuspendedState state"
+    described as {
+      |Entered from ActiveState by PolicySuspended; it holds everything ActiveState held, so PolicyReinstated restores it.
+    }
+  }
   state TerminatedState of record Policy.TerminatedStateData with {
     briefly "Terminated state"
     described as {
@@ -669,63 +851,12 @@ entity Policy as router is {
   }
   // Handler
   handler PolicyHandler is {
-    on init(policyholder: type PolicyholderInfo, policyType: type PolicyType, property: type InsuredProperty, coverages: type CoverageInfo+, period: type PolicyPeriod, premium: type PremiumInfo) is {
-      morph entity PolicyContext.Policy to state PolicyContext.Policy.ActiveState with record Policy.ActiveStateData(policyId = self.id, policyholder = policyholder, policyType = policyType, property = property, coverages = coverages, period = period, premium = premium, endorsements = empty, status = prompt("the status of this active state data"), selectedPaymentFrequency = empty, issuedAt = prompt("the issued at of this active state data"))
-      tell event PolicyIssued(policyId = self.id, policyholder = policyholder, policyType = policyType, coverages = coverages, period = period, premium = premium, issuedAt = prompt("the issued at of this policy issued")) to entity PolicyContext.Policy
-    }
-    on bindPolicy: command BindPolicy is {
-      tell event PolicyBound(policyId = bindPolicy.policyId, paymentFrequency = bindPolicy.paymentFrequency, boundAt = system.now) to entity PolicyContext.Policy
-    }
-    on addEndorsement: command AddEndorsement is {
-      tell event EndorsementAdded(policyId = addEndorsement.policyId, endorsement = addEndorsement.endorsement, addedAt = system.now) to entity PolicyContext.Policy
-    }
-    on processRenewal: command ProcessRenewal is {
-      tell event RenewalOffered(policyId = processRenewal.policyId, renewal = processRenewal.renewal, offeredAt = system.now) to entity PolicyContext.Policy
-    }
-    on acceptRenewal: command AcceptRenewal is {
-      tell event RenewalAccepted(policyId = acceptRenewal.policyId, newPeriod = prompt("the new period of this renewal accepted"), acceptedAt = system.now) to entity PolicyContext.Policy
-    }
-    on suspendPolicy: command SuspendPolicy is {
-      tell event PolicySuspended(policyId = suspendPolicy.policyId, suspensionReason = suspendPolicy.suspensionReason, suspendedAt = system.now) to entity PolicyContext.Policy
-    }
-    on reinstatePolicy: command ReinstatePolicy is {
-      tell event PolicyReinstated(policyId = reinstatePolicy.policyId, paymentReceived = reinstatePolicy.paymentReceived, reinstatedAt = system.now) to entity PolicyContext.Policy
-    }
-    on recordProducer: command RecordProducer is {
-      tell event ProducerRecorded(policyId = recordProducer.policyId, agentId = recordProducer.agentId, agencyName = recordProducer.agencyName, commissionRate = recordProducer.commissionRate, recordedAt = system.now) to entity PolicyContext.Policy
+    on init(policyholder: type PolicyholderInfo, policyType: type PolicyType, property: type InsuredProperty, coverages: type CoverageInfo+, period: type PolicyPeriod, premium: type PremiumInfo, issuedAt: TimeStamp) is {
+      morph entity PolicyContext.Policy to state PolicyContext.Policy.ActiveState with record Policy.ActiveStateData(policyId = self.id, policyholder = policyholder, policyType = policyType, property = property, coverages = coverages, period = period, premium = premium, endorsements = empty, status = PolicyStatus.Active, selectedPaymentFrequency = empty, issuedAt = issuedAt, pendingRenewal = empty, producer = empty)
+      send event PolicyIssued(policyId = self.id, policyholder = policyholder, policyType = policyType, coverages = coverages, period = period, premium = premium, issuedAt = issuedAt) to outlet PolicyContext.Policy.PolicyEvents2
     }
     on getPolicy: query GetPolicy is {
       reply result PolicyResult(policyId = getPolicy.policyId, policyholder = prompt("the policyholder of this policy result"), status = prompt("the status of this policy result"))
-    }
-    on endorsementAdded: event EndorsementAdded is {
-      do "apply EndorsementAdded to the policy so it can be persisted and replayed"
-    }
-    on policyBound: event PolicyBound is {
-      do "apply PolicyBound to the policy so it can be persisted and replayed"
-    }
-    on policyCancelled: event PolicyCancelled is {
-      do "apply PolicyCancelled to the policy so it can be persisted and replayed"
-    }
-    on policyIssued: event PolicyIssued is {
-      do "apply PolicyIssued to the policy so it can be persisted and replayed"
-    }
-    on policyNonRenewed: event PolicyNonRenewed is {
-      do "apply PolicyNonRenewed to the policy so it can be persisted and replayed"
-    }
-    on policyReinstated: event PolicyReinstated is {
-      do "apply PolicyReinstated to the policy so it can be persisted and replayed"
-    }
-    on policySuspended: event PolicySuspended is {
-      do "apply PolicySuspended to the policy so it can be persisted and replayed"
-    }
-    on renewalAccepted: event RenewalAccepted is {
-      do "apply RenewalAccepted to the policy so it can be persisted and replayed"
-    }
-    on renewalOffered: event RenewalOffered is {
-      do "apply RenewalOffered to the policy so it can be persisted and replayed"
-    }
-    on producerRecorded: event ProducerRecorded is {
-      do "apply ProducerRecorded to the policy so it can be persisted and replayed"
     }
   } with {
     briefly "Processes policy commands"

@@ -1,5 +1,5 @@
 // Ride Sharing - Ride Entity
-entity Ride as router is {
+event-sourced entity Ride as router is {
   type RideCommand is one of {
     Ride.AssignDriver or Ride.DriverEnRoute or Ride.DriverArrived or Ride.StartTrip or Ride.UpdateLocation or Ride.CompleteTrip or Ride.ProcessPayment or Ride.RateRide or Ride.CancelRide or Ride.ReportRideIncident
   } with {
@@ -58,7 +58,7 @@ entity Ride as router is {
     }
   }
   // Commands
-  command AssignDriver is {
+  command AssignDriver yields event DriverAssigned is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -83,7 +83,7 @@ entity Ride as router is {
       |Assigns driver to ride.
     }
   }
-  command DriverEnRoute is {
+  command DriverEnRoute yields event DriverIsEnRoute is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -102,7 +102,7 @@ entity Ride as router is {
       |Driver heading to pickup.
     }
   }
-  command DriverArrived is {
+  command DriverArrived yields event DriverHasArrived is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -121,7 +121,7 @@ entity Ride as router is {
       |Driver arrived at pickup.
     }
   }
-  command StartTrip is {
+  command StartTrip yields event TripStarted is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -134,7 +134,7 @@ entity Ride as router is {
       |Starts the trip.
     }
   }
-  command UpdateLocation is {
+  command UpdateLocation yields event LocationUpdated is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -153,7 +153,7 @@ entity Ride as router is {
       |Updates vehicle location.
     }
   }
-  command CompleteTrip is {
+  command CompleteTrip yields event TripCompleted is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -178,7 +178,7 @@ entity Ride as router is {
       |Completes the trip.
     }
   }
-  command ProcessPayment is {
+  command ProcessPayment yields event PaymentProcessed is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -209,7 +209,7 @@ entity Ride as router is {
       |Processes ride payment.
     }
   }
-  command RateRide is {
+  command RateRide yields event RideRated is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -234,7 +234,7 @@ entity Ride as router is {
       |Rates the ride.
     }
   }
-  command CancelRide is {
+  command CancelRide yields event RideCancelled is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -472,6 +472,15 @@ entity Ride as router is {
         |Process time.
       }
     }
+    completedAt: TimeStamp with {
+      briefly "Completed at"
+    }
+    tripDetails: TripDetails with {
+      briefly "Trip details"
+    }
+    finalFare: FareEstimate with {
+      briefly "Final fare"
+    }
   } with {
     briefly "Payment processed"
     described as {
@@ -509,7 +518,7 @@ entity Ride as router is {
       |Emitted when ride is rated.
     }
   }
-  command ReportRideIncident is {
+  command ReportRideIncident yields event SafetyIncidentReported is {
     rideId: RideId with {
       briefly "Ride ID"
       described as {
@@ -656,10 +665,47 @@ entity Ride as router is {
         |Request time.
       }
     }
+    tripStartedAt: TimeStamp? with {
+      briefly "tripStartedAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    ratings: RideRated* with {
+      briefly "ratings"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    safetyIncidents: SafetyIncidentReported* with {
+      briefly "safetyIncidents"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state"
     described as {
       |State for active ride.
+    }
+  }
+  record CancelledStateData is {
+    rideId: RideId with {
+      briefly "Ride"
+      described as {
+        |Ride ID.
+      }
+    }
+    cancellation: CancellationInfo with {
+      briefly "cancellation"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The ride while it is in CancelledState.
     }
   }
   record CompletedStateData is {
@@ -734,15 +780,68 @@ entity Ride as router is {
         when ActiveStateData.assignedDriver == empty then
           error "a ride cannot be paid before a driver is assigned"
         else
-          morph entity RideContext.Ride to state RideContext.Ride.CompletedState with record Ride.CompletedStateData(rideId = processPayment.rideId, payment = processPayment.payment, rider = ActiveStateData.rider, driver = ActiveStateData.assignedDriver, tripDetails = processPayment.tripDetails, finalFare = processPayment.finalFare, riderRating = empty, driverRating = empty, completedAt = system.now)
-          tell event PaymentProcessed(rideId = processPayment.rideId, payment = processPayment.payment, processedAt = system.now) to entity RideContext.Ride
+          yield event PaymentProcessed(rideId = processPayment.rideId, payment = processPayment.payment, processedAt = system.now, tripDetails = processPayment.tripDetails, finalFare = processPayment.finalFare, completedAt = system.now)
         end
       }
       on driverAssigned: event DriverAssigned is {
         set field Ride.ActiveState.assignedDriver to driverAssigned.driver
       }
       on assignDriver: command AssignDriver is {
-        tell event DriverAssigned(rideId = assignDriver.rideId, driver = assignDriver.driver, etaMinutes = assignDriver.etaMinutes, assignedAt = system.now) to entity RideContext.Ride
+        yield event DriverAssigned(rideId = assignDriver.rideId, driver = assignDriver.driver, etaMinutes = assignDriver.etaMinutes, assignedAt = system.now)
+      }
+      on paymentProcessed: event PaymentProcessed is {
+        when ActiveStateData.assignedDriver != empty then
+          morph entity RideContext.Ride to state RideContext.Ride.CompletedState with record Ride.CompletedStateData(rideId = paymentProcessed.rideId, payment = paymentProcessed.payment, rider = ActiveStateData.rider, driver = ActiveStateData.assignedDriver, tripDetails = paymentProcessed.tripDetails, finalFare = paymentProcessed.finalFare, riderRating = empty, driverRating = empty, completedAt = paymentProcessed.completedAt)
+        end
+      }
+      on driverEnRoute: command DriverEnRoute is {
+        yield event DriverIsEnRoute(rideId = driverEnRoute.rideId, driverLocation = driverEnRoute.driverLocation, updatedAt = system.now)
+      }
+      on driverIsEnRoute: event DriverIsEnRoute is {
+        set field Ride.ActiveState.currentLocation to driverIsEnRoute.driverLocation
+      }
+      on updateLocation: command UpdateLocation is {
+        yield event LocationUpdated(rideId = updateLocation.rideId, location = updateLocation.location, updatedAt = system.now)
+      }
+      on locationUpdated: event LocationUpdated is {
+        set field Ride.ActiveState.currentLocation to locationUpdated.location
+      }
+      on completeTrip: command CompleteTrip is {
+        yield event TripCompleted(rideId = completeTrip.rideId, tripDetails = completeTrip.tripDetails, finalFare = completeTrip.finalFare, completedAt = system.now)
+      }
+      on tripCompleted: event TripCompleted is {
+        set field Ride.ActiveState.fareEstimate to tripCompleted.finalFare
+      }
+      on driverArrived: command DriverArrived is {
+        yield event DriverHasArrived(rideId = driverArrived.rideId, arrivedAt = driverArrived.arrivedAt)
+      }
+      on driverHasArrived: event DriverHasArrived is {
+        set field Ride.ActiveState.status to RideStatus.DriverArrivedStatus
+      }
+      on cancelRide: command CancelRide is {
+        yield event RideCancelled(rideId = cancelRide.rideId, cancellation = cancelRide.cancellation)
+      }
+      on rideCancelled: event RideCancelled is {
+        morph entity RideContext.Ride to state RideContext.Ride.CancelledState with record Ride.CancelledStateData(rideId = ActiveStateData.rideId, cancellation = rideCancelled.cancellation)
+      }
+      on reportRideIncident: command ReportRideIncident is {
+        yield event SafetyIncidentReported(rideId = reportRideIncident.rideId, incidentReportedBy = reportRideIncident.incidentReportedBy, incidentType = reportRideIncident.incidentType, incidentDescription = reportRideIncident.incidentDescription)
+      }
+      on safetyIncidentReported: event SafetyIncidentReported is {
+        append safetyIncidentReported to field Ride.ActiveState.safetyIncidents
+      }
+      on rateRide: command RateRide is {
+        yield event RideRated(rideId = rateRide.rideId, riderRating = rateRide.riderRating, driverRating = rateRide.driverRating, ratedAt = system.now)
+      }
+      on rideRated: event RideRated is {
+        append rideRated to field Ride.ActiveState.ratings
+      }
+      on startTrip: command StartTrip is {
+        yield event TripStarted(rideId = startTrip.rideId, startedAt = system.now)
+      }
+      on tripStarted: event TripStarted is {
+        set field Ride.ActiveState.tripStartedAt to tripStarted.startedAt
+        set field Ride.ActiveState.status to RideStatus.InProgress
       }
     } with {
       briefly "ActiveState initialization"
@@ -757,6 +856,12 @@ entity Ride as router is {
       |The active state of the Ride entity, carrying ActiveStateData.
     }
   }
+  state CancelledState of record Ride.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ActiveState by RideCancelled. Nothing is accepted here.
+    }
+  }
   state CompletedState of record Ride.CompletedStateData with {
     briefly "Completed state"
     described as {
@@ -765,63 +870,9 @@ entity Ride as router is {
   }
   // Handler
   handler RideHandler is {
-    on init(rider: type RiderInfo, pickup: type LocationInfo, dropoff: type LocationInfo, vehicleType: type VehicleType, fareEstimate: type FareEstimate) is {
-      morph entity RideContext.Ride to state RideContext.Ride.ActiveState with record Ride.ActiveStateData(rideId = self.id, rider = rider, pickup = pickup, dropoff = dropoff, vehicleType = vehicleType, fareEstimate = fareEstimate, assignedDriver = empty, currentLocation = empty, status = prompt("the status of this active state data"), requestedAt = prompt("the requested at of this active state data"))
-      tell event RideRequested(rideId = self.id, rider = rider, pickup = pickup, dropoff = dropoff, vehicleType = vehicleType, fareEstimate = fareEstimate, requestedAt = prompt("the requested at of this ride requested")) to entity RideContext.Ride
-    }
-    on driverEnRoute: command DriverEnRoute is {
-      tell event DriverIsEnRoute(rideId = driverEnRoute.rideId, driverLocation = driverEnRoute.driverLocation, updatedAt = system.now) to entity RideContext.Ride
-    }
-    on driverArrived: command DriverArrived is {
-      tell event DriverHasArrived(rideId = driverArrived.rideId, arrivedAt = driverArrived.arrivedAt) to entity RideContext.Ride
-    }
-    on startTrip: command StartTrip is {
-      tell event TripStarted(rideId = startTrip.rideId, startedAt = system.now) to entity RideContext.Ride
-    }
-    on updateLocation: command UpdateLocation is {
-      tell event LocationUpdated(rideId = updateLocation.rideId, location = updateLocation.location, updatedAt = system.now) to entity RideContext.Ride
-    }
-    on completeTrip: command CompleteTrip is {
-      tell event TripCompleted(rideId = completeTrip.rideId, tripDetails = completeTrip.tripDetails, finalFare = completeTrip.finalFare, completedAt = system.now) to entity RideContext.Ride
-    }
-    on rateRide: command RateRide is {
-      tell event RideRated(rideId = rateRide.rideId, riderRating = rateRide.riderRating, driverRating = rateRide.driverRating, ratedAt = system.now) to entity RideContext.Ride
-    }
-    on cancelRide: command CancelRide is {
-      tell event RideCancelled(rideId = cancelRide.rideId, cancellation = cancelRide.cancellation) to entity RideContext.Ride
-    }
-    on reportRideIncident: command ReportRideIncident is {
-      tell event SafetyIncidentReported(rideId = reportRideIncident.rideId, incidentReportedBy = reportRideIncident.incidentReportedBy, incidentType = reportRideIncident.incidentType, incidentDescription = reportRideIncident.incidentDescription) to entity RideContext.Ride
-    }
-    on driverHasArrived: event DriverHasArrived is {
-      do "apply DriverHasArrived to the ride so it can be persisted and replayed"
-    }
-    on driverIsEnRoute: event DriverIsEnRoute is {
-      do "apply DriverIsEnRoute to the ride so it can be persisted and replayed"
-    }
-    on locationUpdated: event LocationUpdated is {
-      do "apply LocationUpdated to the ride so it can be persisted and replayed"
-    }
-    on paymentProcessed: event PaymentProcessed is {
-      do "apply PaymentProcessed to the ride so it can be persisted and replayed"
-    }
-    on rideCancelled: event RideCancelled is {
-      do "apply RideCancelled to the ride so it can be persisted and replayed"
-    }
-    on safetyIncidentReported: event SafetyIncidentReported is {
-      do "apply SafetyIncidentReported to the ride so it can be persisted and replayed"
-    }
-    on rideRated: event RideRated is {
-      do "apply RideRated to the ride so it can be persisted and replayed"
-    }
-    on rideRequested: event RideRequested is {
-      do "apply RideRequested to the ride so it can be persisted and replayed"
-    }
-    on tripCompleted: event TripCompleted is {
-      do "apply TripCompleted to the ride so it can be persisted and replayed"
-    }
-    on tripStarted: event TripStarted is {
-      do "apply TripStarted to the ride so it can be persisted and replayed"
+    on init(rider: type RiderInfo, pickup: type LocationInfo, dropoff: type LocationInfo, vehicleType: type VehicleType, fareEstimate: type FareEstimate, requestedAt: TimeStamp) is {
+      morph entity RideContext.Ride to state RideContext.Ride.ActiveState with record Ride.ActiveStateData(rideId = self.id, rider = rider, pickup = pickup, dropoff = dropoff, vehicleType = vehicleType, fareEstimate = fareEstimate, assignedDriver = empty, currentLocation = empty, status = prompt("the status of this active state data"), requestedAt = requestedAt, tripStartedAt = empty, ratings = empty, safetyIncidents = empty)
+      send event RideRequested(rideId = self.id, rider = rider, pickup = pickup, dropoff = dropoff, vehicleType = vehicleType, fareEstimate = fareEstimate, requestedAt = requestedAt) to outlet RideContext.Ride.RideEvents2
     }
   } with {
     briefly "Processes ride commands"

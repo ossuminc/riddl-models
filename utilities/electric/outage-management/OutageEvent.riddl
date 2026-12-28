@@ -1,5 +1,5 @@
 // Outage Management - OutageEvent Entity
-entity OutageEvent as router is {
+event-sourced entity OutageEvent as router is {
   type OutageEventCommand is one of {
     OutageEvent.ConfirmOutage or OutageEvent.DispatchCrew or OutageEvent.RecordCrewArrival or OutageEvent.BeginRestoration or OutageEvent.CompleteRestorationStep or OutageEvent.RestorePower or OutageEvent.NotifyCustomers or OutageEvent.CloseOutage or OutageEvent.CancelOutage
   } with {
@@ -57,7 +57,7 @@ entity OutageEvent as router is {
       |Result carrying the requested OutageEvent data.
     }
   }
-  command ConfirmOutage is {
+  command ConfirmOutage yields event OutageConfirmed is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -82,7 +82,7 @@ entity OutageEvent as router is {
       |Confirms a detected outage event.
     }
   }
-  command DispatchCrew is {
+  command DispatchCrew yields event CrewDispatched is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -101,7 +101,7 @@ entity OutageEvent as router is {
       |Dispatches a crew to the outage location.
     }
   }
-  command RecordCrewArrival is {
+  command RecordCrewArrival yields event CrewArrived is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -126,7 +126,7 @@ entity OutageEvent as router is {
       |Records that a crew has arrived on site.
     }
   }
-  command BeginRestoration is {
+  command BeginRestoration yields event RestorationStarted is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -145,7 +145,7 @@ entity OutageEvent as router is {
       |Begins the power restoration process.
     }
   }
-  command CompleteRestorationStep is {
+  command CompleteRestorationStep yields event RestorationStepCompleted is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -170,7 +170,7 @@ entity OutageEvent as router is {
       |Records completion of a restoration step.
     }
   }
-  command RestorePower is {
+  command RestorePower yields event PowerRestored is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -189,7 +189,7 @@ entity OutageEvent as router is {
       |Marks power as restored for the outage area.
     }
   }
-  command NotifyCustomers is {
+  command NotifyCustomers yields event CustomersNotified is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -208,7 +208,7 @@ entity OutageEvent as router is {
       |Sends notifications to affected customers.
     }
   }
-  command CloseOutage is {
+  command CloseOutage yields event OutageClosed is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -233,7 +233,7 @@ entity OutageEvent as router is {
       |Closes the outage event with analysis.
     }
   }
-  command CancelOutage is {
+  command CancelOutage yields event OutageCancelled is {
     outageId: OutageEventId with {
       briefly "Outage ID"
       described as {
@@ -322,6 +322,12 @@ entity OutageEvent as router is {
         |Dispatch time.
       }
     }
+    assignment: CrewAssignment with {
+      briefly "assignment"
+      described as {
+        |What the command supplied for assignment.
+      }
+    }
   } with {
     briefly "Crew dispatched"
     described as {
@@ -370,6 +376,12 @@ entity OutageEvent as router is {
       briefly "Started"
       described as {
         |Start time.
+      }
+    }
+    steps: RestorationStep+ with {
+      briefly "steps"
+      described as {
+        |What the command supplied for steps.
       }
     }
   } with {
@@ -447,6 +459,12 @@ entity OutageEvent as router is {
         |Notification time.
       }
     }
+    customerNotifications: CustomerNotification+ with {
+      briefly "customerNotifications"
+      described as {
+        |What the command supplied for customerNotifications.
+      }
+    }
   } with {
     briefly "Customers notified"
     described as {
@@ -471,6 +489,9 @@ entity OutageEvent as router is {
       described as {
         |Close time.
       }
+    }
+    restoredAt: TimeStamp with {
+      briefly "Restored at"
     }
   } with {
     briefly "Outage closed"
@@ -559,10 +580,53 @@ entity OutageEvent as router is {
         |Detection time.
       }
     }
+    crewArrivals: CrewArrived* with {
+      briefly "crewArrivals"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedSteps: RestorationStepCompleted* with {
+      briefly "completedSteps"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    restoredAt: TimeStamp? with {
+      briefly "restoredAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active outage state"
     described as {
       |State for an active outage event.
+    }
+  }
+  record CancelledStateData is {
+    outageId: OutageEventId with {
+      briefly "Outage"
+      described as {
+        |Outage ID.
+      }
+    }
+    cancellationReason: String(1,500) with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When OutageCancelled happened.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The outageevent while it is in CancelledState.
     }
   }
   record ClosedStateData is {
@@ -603,8 +667,62 @@ entity OutageEvent as router is {
         reply outageEventResult
       }
       on closeOutage: command CloseOutage is {
-        morph entity OutageContext.OutageEvent to state OutageContext.OutageEvent.ClosedState with record OutageEvent.ClosedStateData(outageId = closeOutage.outageId, analysis = closeOutage.analysis, restoredAt = closeOutage.restoredAt, closedAt = system.now)
-        tell event OutageClosed(outageId = closeOutage.outageId, analysis = closeOutage.analysis, closedAt = system.now) to entity OutageContext.OutageEvent
+        yield event OutageClosed(outageId = closeOutage.outageId, analysis = closeOutage.analysis, closedAt = system.now, restoredAt = closeOutage.restoredAt)
+      }
+      on outageClosed: event OutageClosed is {
+        morph entity OutageContext.OutageEvent to state OutageContext.OutageEvent.ClosedState with record OutageEvent.ClosedStateData(outageId = outageClosed.outageId, analysis = outageClosed.analysis, restoredAt = outageClosed.restoredAt, closedAt = outageClosed.closedAt)
+      }
+      on confirmOutage: command ConfirmOutage is {
+        yield event OutageConfirmed(outageId = confirmOutage.outageId, cause = confirmOutage.cause, confirmedAt = system.now)
+      }
+      on outageConfirmed: event OutageConfirmed is {
+        set field OutageEvent.ActiveState.determinedCause to outageConfirmed.cause
+      }
+      on recordCrewArrival: command RecordCrewArrival is {
+        yield event CrewArrived(outageId = recordCrewArrival.outageId, crewId = recordCrewArrival.crewId, arrivedAt = recordCrewArrival.arrivedAt)
+      }
+      on crewArrived: event CrewArrived is {
+        append crewArrived to field OutageEvent.ActiveState.crewArrivals
+        set field OutageEvent.ActiveState.status to OutageStatus.CrewOnSiteStatus
+      }
+      on dispatchCrew: command DispatchCrew is {
+        yield event CrewDispatched(outageId = dispatchCrew.outageId, crewId = dispatchCrew.assignment.crewId, dispatchedAt = system.now, assignment = dispatchCrew.assignment)
+      }
+      on crewDispatched: event CrewDispatched is {
+        append crewDispatched.assignment to field OutageEvent.ActiveState.crewAssignments
+        set field OutageEvent.ActiveState.status to OutageStatus.CrewEnRouteStatus
+      }
+      on notifyCustomers: command NotifyCustomers is {
+        yield event CustomersNotified(outageId = notifyCustomers.outageId, notificationCount = count of notifyCustomers.customerNotifications, notifiedAt = system.now, customerNotifications = notifyCustomers.customerNotifications)
+      }
+      on customersNotified: event CustomersNotified is {
+        set field OutageEvent.ActiveState.notifications to customersNotified.customerNotifications
+      }
+      on cancelOutage: command CancelOutage is {
+        yield event OutageCancelled(outageId = cancelOutage.outageId, reason = cancelOutage.reason, cancelledAt = system.now)
+      }
+      on outageCancelled: event OutageCancelled is {
+        morph entity OutageContext.OutageEvent to state OutageContext.OutageEvent.CancelledState with record OutageEvent.CancelledStateData(outageId = ActiveStateData.outageId, cancellationReason = outageCancelled.reason, cancelledAt = outageCancelled.cancelledAt)
+      }
+      on restorePower: command RestorePower is {
+        yield event PowerRestored(outageId = restorePower.outageId, restoredAt = restorePower.restoredAt)
+      }
+      on powerRestored: event PowerRestored is {
+        set field OutageEvent.ActiveState.restoredAt to powerRestored.restoredAt
+        set field OutageEvent.ActiveState.status to OutageStatus.RestoredStatus
+      }
+      on beginRestoration: command BeginRestoration is {
+        yield event RestorationStarted(outageId = beginRestoration.outageId, stepCount = count of beginRestoration.steps, startedAt = system.now, steps = beginRestoration.steps)
+      }
+      on restorationStarted: event RestorationStarted is {
+        set field OutageEvent.ActiveState.restorationSteps to restorationStarted.steps
+        set field OutageEvent.ActiveState.status to OutageStatus.RestoringStatus
+      }
+      on completeRestorationStep: command CompleteRestorationStep is {
+        yield event RestorationStepCompleted(outageId = completeRestorationStep.outageId, stepId = completeRestorationStep.stepId, success = completeRestorationStep.success, completedAt = system.now)
+      }
+      on restorationStepCompleted: event RestorationStepCompleted is {
+        append restorationStepCompleted to field OutageEvent.ActiveState.completedSteps
       }
     } with {
       briefly "ActiveState initialization"
@@ -619,6 +737,12 @@ entity OutageEvent as router is {
       |The active state of the OutageEvent entity, carrying ActiveStateData.
     }
   }
+  state CancelledState of record OutageEvent.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ActiveState by OutageCancelled. Nothing is accepted here.
+    }
+  }
   state ClosedState of record OutageEvent.ClosedStateData with {
     briefly "Closed state"
     described as {
@@ -626,63 +750,9 @@ entity OutageEvent as router is {
     }
   }
   handler OutageEventHandler is {
-    on init(outageInfo: type OutageInfo) is {
-      morph entity OutageContext.OutageEvent to state OutageContext.OutageEvent.ActiveState with record OutageEvent.ActiveStateData(outageId = self.id, outageInfo = outageInfo, status = prompt("the status of this active state data"), determinedCause = empty, currentAffectedDevices = empty, crewAssignments = empty, restorationSteps = empty, notifications = empty, detectedAt = prompt("the detected at of this active state data"))
-      tell event OutageReported(outageId = self.id, outageInfo = outageInfo, reportedAt = prompt("the reported at of this outage reported")) to entity OutageContext.OutageEvent
-    }
-    on confirmOutage: command ConfirmOutage is {
-      tell event OutageConfirmed(outageId = confirmOutage.outageId, cause = confirmOutage.cause, confirmedAt = system.now) to entity OutageContext.OutageEvent
-    }
-    on dispatchCrew: command DispatchCrew is {
-      tell event CrewDispatched(outageId = dispatchCrew.outageId, crewId = prompt("the crew id of this crew dispatched"), dispatchedAt = system.now) to entity OutageContext.OutageEvent
-    }
-    on recordCrewArrival: command RecordCrewArrival is {
-      tell event CrewArrived(outageId = recordCrewArrival.outageId, crewId = recordCrewArrival.crewId, arrivedAt = recordCrewArrival.arrivedAt) to entity OutageContext.OutageEvent
-    }
-    on beginRestoration: command BeginRestoration is {
-      tell event RestorationStarted(outageId = beginRestoration.outageId, stepCount = prompt("the step count of this restoration started"), startedAt = system.now) to entity OutageContext.OutageEvent
-    }
-    on completeRestorationStep: command CompleteRestorationStep is {
-      tell event RestorationStepCompleted(outageId = completeRestorationStep.outageId, stepId = completeRestorationStep.stepId, success = completeRestorationStep.success, completedAt = system.now) to entity OutageContext.OutageEvent
-    }
-    on restorePower: command RestorePower is {
-      tell event PowerRestored(outageId = restorePower.outageId, restoredAt = restorePower.restoredAt) to entity OutageContext.OutageEvent
-    }
-    on notifyCustomers: command NotifyCustomers is {
-      tell event CustomersNotified(outageId = notifyCustomers.outageId, notificationCount = prompt("the notification count of this customers notified"), notifiedAt = system.now) to entity OutageContext.OutageEvent
-    }
-    on cancelOutage: command CancelOutage is {
-      tell event OutageCancelled(outageId = cancelOutage.outageId, reason = cancelOutage.reason, cancelledAt = system.now) to entity OutageContext.OutageEvent
-    }
-    on crewArrived: event CrewArrived is {
-      do "apply CrewArrived to the outageEvent so it can be persisted and replayed"
-    }
-    on crewDispatched: event CrewDispatched is {
-      do "apply CrewDispatched to the outageEvent so it can be persisted and replayed"
-    }
-    on customersNotified: event CustomersNotified is {
-      do "apply CustomersNotified to the outageEvent so it can be persisted and replayed"
-    }
-    on outageCancelled: event OutageCancelled is {
-      do "apply OutageCancelled to the outageEvent so it can be persisted and replayed"
-    }
-    on outageClosed: event OutageClosed is {
-      do "apply OutageClosed to the outageEvent so it can be persisted and replayed"
-    }
-    on outageConfirmed: event OutageConfirmed is {
-      do "apply OutageConfirmed to the outageEvent so it can be persisted and replayed"
-    }
-    on outageReported: event OutageReported is {
-      do "apply OutageReported to the outageEvent so it can be persisted and replayed"
-    }
-    on powerRestored: event PowerRestored is {
-      do "apply PowerRestored to the outageEvent so it can be persisted and replayed"
-    }
-    on restorationStarted: event RestorationStarted is {
-      do "apply RestorationStarted to the outageEvent so it can be persisted and replayed"
-    }
-    on restorationStepCompleted: event RestorationStepCompleted is {
-      do "apply RestorationStepCompleted to the outageEvent so it can be persisted and replayed"
+    on init(outageInfo: type OutageInfo, reportedAt: TimeStamp) is {
+      morph entity OutageContext.OutageEvent to state OutageContext.OutageEvent.ActiveState with record OutageEvent.ActiveStateData(outageId = self.id, outageInfo = outageInfo, status = prompt("the status of this active state data"), determinedCause = empty, currentAffectedDevices = empty, crewAssignments = empty, restorationSteps = empty, notifications = empty, detectedAt = prompt("the detected at of this active state data"), crewArrivals = empty, completedSteps = empty, restoredAt = empty)
+      send event OutageReported(outageId = self.id, outageInfo = outageInfo, reportedAt = reportedAt) to outlet OutageContext.OutageEvent.OutageEventEvents2
     }
   } with {
     briefly "Processes outage event commands"

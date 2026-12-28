@@ -115,35 +115,35 @@ context OutageContext as router is {
       forward getOutageEvent to outlet OutageContext.OutageEventQueriesOut
     }
     on reportOutage: command OutageContext.ReportOutage is {
-      let newOutageEvent = create entity OutageContext.OutageEvent(outageInfo = reportOutage.outageInfo)
+      let newOutageEvent = create entity OutageContext.OutageEvent(outageInfo = reportOutage.outageInfo, reportedAt = system.now)
       log newOutageEvent
     }
     on confirmOutage: command OutageEvent.ConfirmOutage is {
-      send confirmOutage to outlet OutageContext.OutageEventCommandStreamOut
+      forward confirmOutage to outlet OutageContext.OutageEventCommandStreamOut
     }
     on dispatchCrew: command OutageEvent.DispatchCrew is {
-      send dispatchCrew to outlet OutageContext.OutageEventCommandStreamOut
+      forward dispatchCrew to outlet OutageContext.OutageEventCommandStreamOut
     }
     on recordCrewArrival: command OutageEvent.RecordCrewArrival is {
-      send recordCrewArrival to outlet OutageContext.OutageEventCommandStreamOut
+      forward recordCrewArrival to outlet OutageContext.OutageEventCommandStreamOut
     }
     on beginRestoration: command OutageEvent.BeginRestoration is {
-      send beginRestoration to outlet OutageContext.OutageEventCommandStreamOut
+      forward beginRestoration to outlet OutageContext.OutageEventCommandStreamOut
     }
     on completeRestorationStep: command OutageEvent.CompleteRestorationStep is {
-      send completeRestorationStep to outlet OutageContext.OutageEventCommandStreamOut
+      forward completeRestorationStep to outlet OutageContext.OutageEventCommandStreamOut
     }
     on restorePower: command OutageEvent.RestorePower is {
-      send restorePower to outlet OutageContext.OutageEventCommandStreamOut
+      forward restorePower to outlet OutageContext.OutageEventCommandStreamOut
     }
     on notifyCustomers: command OutageEvent.NotifyCustomers is {
-      send notifyCustomers to outlet OutageContext.OutageEventCommandStreamOut
+      forward notifyCustomers to outlet OutageContext.OutageEventCommandStreamOut
     }
     on closeOutage: command OutageEvent.CloseOutage is {
-      send closeOutage to outlet OutageContext.OutageEventCommandStreamOut
+      forward closeOutage to outlet OutageContext.OutageEventCommandStreamOut
     }
     on cancelOutage: command OutageEvent.CancelOutage is {
-      send cancelOutage to outlet OutageContext.OutageEventCommandStreamOut
+      forward cancelOutage to outlet OutageContext.OutageEventCommandStreamOut
     }
     on outageEventResult: result OutageEvent.OutageEventResult is {
       send outageEventResult to outlet OutageContext.OutageEventResultStreamOut
@@ -161,7 +161,8 @@ context OutageContext as router is {
   }
   connector 'OutageEventCommand Stream Intake' is from outlet OutageContext.OutageEventCommandStreamOut to inlet OutageContext.OutageEvent.OutageEventCommands
   connector 'OutageEventResult Stream Egress' is from outlet OutageContext.OutageEvent.OutageEventReplies to inlet OutageContext.OutageEventResultStreamIn
-  adaptor FromCrewDispatchSystem from context CrewDispatchSystem as flow is { 
+  adaptor FromCrewDispatchSystem from context CrewDispatchSystem as merge is { 
+    inlet OutageEventAnswers is event OutageEvent.CrewDispatched
     inlet FromCrewDispatchSystemIn is type CrewDispatchSystem.CrewDispatchSystemEvent
     outlet FromCrewDispatchSystemToOutageContext is command OutageEvent.DispatchCrew
     handler FromCrewDispatchSystemHandler is {
@@ -171,6 +172,9 @@ context OutageContext as router is {
       }
       on crewReleased: event CrewDispatchSystem.CrewReleased is {
         do "the crew is free; restoring power was recorded here"
+      }
+      on crewDispatched: event OutageEvent.CrewDispatched is {
+        log crewDispatched
       }
       on other is {
         error "Unexpected message for adaptor FromCrewDispatchSystem"
@@ -205,6 +209,9 @@ context OutageContext as router is {
       on powerRestored: event OutageEvent.PowerRestored is {
         let release: type CrewDispatchSystem.ReleaseCrew = prompt("translate the powerRestored event into a ReleaseCrew freeing the gang for the next job")
         send release to outlet OutageContext.ToCrewDispatchSystem.ToCrewDispatchSystemOut
+      }
+      on crewDispatched: event OutageEvent.CrewDispatched is {
+        log crewDispatched
       }
       on other is {
         error "Unexpected message for adaptor ToCrewDispatchSystem"
@@ -891,7 +898,9 @@ context OutageContext as router is {
       |persistence.
     }
   }
+  connector 'FromCrewDispatchSystem OutageEvent Answers' is from outlet OutageContext.OutageEventEventSplit.OutageEventEventSplitToFromCrewDispatchSystem to inlet OutageContext.FromCrewDispatchSystem.OutageEventAnswers
   streamlet OutageEventEventSplit as split is {
+    outlet OutageEventEventSplitToFromCrewDispatchSystem is event OutageEvent.CrewDispatched
     outlet OutageEventEventSplitToToSCADASystem is type OutageEventEvent
     outlet OutageEventEventSplitToToCrewDispatchSystem is type OutageEventEvent
     inlet OutageEventEventSplitIn is type OutageEventEvent
@@ -907,6 +916,8 @@ context OutageContext as router is {
         send outageConfirmed to outlet OutageEventEventSplitToToCrewDispatchSystem
       }
       on crewDispatched: event OutageEvent.CrewDispatched is {
+        send crewDispatched to outlet OutageEventEventSplitToFromCrewDispatchSystem
+        send crewDispatched to outlet OutageEventEventSplitToToCrewDispatchSystem
         send crewDispatched to outlet OutageEventEventSplitToOutageMetrics
       }
       on crewArrived: event OutageEvent.CrewArrived is {
