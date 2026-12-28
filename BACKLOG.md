@@ -64,7 +64,7 @@ before deciding whether to run it corpus-wide.
 
 ---
 
-## 42. 1,708 boilerplate folds — survey what state they hide (Reid, 2026-10-30)
+## 42. Boilerplate folds — lifecycle entities DONE; 36 single-state entities open (Reid, 2026-10-30)
 
 **What:** an `on event X` clause whose only statement is
 `do "apply X to the <entity> so it can be persisted and replayed"`. There are
@@ -104,128 +104,24 @@ event-sourced and self-`tell`s its own event**. No sibling-entity folds
 remain (class 2 is empty). 1,268 sit in 126 LIFECYCLE entities (2+ states,
 class 3); 444 in 36 single-state entities.
 
-**Converting the 126 under the 2026-09-12 rule is NOT mechanical.**
-`event-source.py` was brought up to date (a moved `system.now` becomes an
-event field the command sets; relays then go through `relay-forward.py`;
-parse errors and lost definitions now count as a regression -- they used to
-read as "unchanged"; any regression restores the model from a snapshot) and
-run on all 126: **all 126 restored**. What blocks them, by entity:
-- 122 `entity-event-sourced-prose-folds` -- folds whose command only told,
-  so nothing moves into them: this IS the hidden state #42 is about, and
-  each needs a ruling on what it records (`decisions.tsv` / `apply.py`)
-- 114 `msg-answer-unreachable` (311 findings) -- once the command declares
-  `yields`, every sender (boundary relays, adaptors, sagas) needs a path
-  for the answering event back
-- 85 `stmt-yield-argument-prompt` (275) -- existing prompts now in a yield
-- 27 `stmt-morph-after-morph`, 23 `value-optional-for-required`, 9
-  `msg-yield-mismatch` (a clause yielding two events), and a handful of
-  parse/constructor faults the script still makes
+**LIFECYCLE PART DONE 2026-12-29: all 126 lifecycle entities are
+event-sourced** (Reid chose a pilot, 2026-12-19, then "convert the
+remaining", 2026-12-20; "compute derived values now", 2026-12-22;
+"explicit states", 2026-12-28). Pilot `e94997cf3`, then one commit per
+sector through `921dc0929`; explicit states back-filled in `76e692dd0`
+and `f0341a6de`. Corpus at 0 of every severity, round trip 189/189,
+unsent 0; prompts 5,444 -> 4,840. The method and what it taught are in
+NOTEBOOK ("#42: all 126 lifecycle entities event-sourced"); the
+conventions are in CLAUDE.md ("Converting a lifecycle entity"). The
+decisions are data: `scripts/folds/f42-decisions.tsv` (one row per fold
+or yield value) and `scripts/folds/f42-explicit-states.tsv` (one row per
+pause or ending).
 
-**Decision needed (Reid):** (a) convert per model, answering each fold and
-wiring each answer path, about 125 model sessions; (b) keep the lifecycle
-entities CRUD and instead make each command clause state what it changes
-(`set`/`morph`) and delete the self-tell folds; (c) a pilot of (a) on a
-handful of models first, to measure the real cost per model.
-
-**Reid chose (c), 2026-12-19. PILOT DONE (`e94997cf3`)**: LearnerEnrollment,
-JobSite, Bid at 0 findings of every severity, ~2-3 minutes each once the
-tooling was right. The per-entity pipeline (run with `python3 -P`, since
-`scripts/folds/collections.py` shadows the stdlib module):
-1. `event-source.py <model> <Entity> --keep`
-2. `answers/facts.py` + `answers/wire-answers.py --apply` on that model's
-   findings: `msg-answer-unreachable` is MECHANICAL under the 2026-11-21
-   ruling (every answer comes home, logged)
-3. `colocate-folds.py <file> <Entity>`: folds move to the state(s) whose
-   command yields them, keeping per state only the morph that reads that
-   state's record. This clears `stmt-morph-after-morph` and the
-   `state-record-out-of-scope` reads it exposes, MECHANICALLY
-4. by hand, the only judgement left: each prose fold (append/remove to a
-   collection, a set, a new optional or log field), which states accept
-   each operational command, and `value-optional-for-required` (the fold
-   narrows with `when R.f != empty then morph end`)
-
-Also found in all three, and to fix in every entity: **every morph copied
-the departing state's status field** (an activated site read
-PreConstruction); set it by enumerator. And the creation idiom under 2.8+ is
-NOT a yielded event: `on init` takes the time as a parameter (the creating
-context passes `system.now`; init itself re-runs on replay), morphs, and
-`send`s the creation event, with no fold.
-
-**Conversion in progress (Reid: "convert the remaining", 2026-12-20;
-derived values "compute now", 2026-12-22).** Committed: pilot (3),
-`d4999fe0e` commerce (6), `24bff1482` construction (4), `6022a21bc`
-education (6), `b1dda557a` engineering (7), `a81bf2a75` entertainment (8),
-`8aa38d171` finance (7), `208eb71f2` healthcare (10), `809b65895` and
-`1ae31458e` manufacturing (10), `a8757eb79` marketing (10), `b050bcaa3`
-natural-resources (10), `eb2ce711a` logistics (9), `b5e1ee758`
-telecommunications (8), `684942e6f` investment (7); explicit states
-back-filled in `76e692dd0` and `f0341a6de`. 21 to go
-(`target/f42-rest2.txt`), one commit per sector, every model at 0 of
-every severity before it lands. Sectors left: technology 7,
-professional-services 6, utilities 5, hospitality 1, insurance 1,
-transportation 1.
-
-Per batch (all scripts run with `python3 -P`):
-1. the automated half is already in the tree for all 113 (dirty on
-   purpose; backup `target/f42-rest.patch`). To regenerate from HEAD: per
-   line of `target/f42-todo-rest.txt` run `scripts/folds/f42-mech.sh M E`
-   (~30 min for all), then `f42-folds.py M E`, then
-   `RIDDLC=~/.cache/riddlc/2.9.0/bin/riddlc scripts/yield-prompts/census.py
-   --apply --own <models>`
-2. `scripts/folds/model-warnings.py <models> > w.jsonl`, then
-   `scripts/folds/f42-look.sh w.jsonl M E` prints the sheet (states,
-   prose folds, findings), every automatic set/append/remove in the
-   states, and the entity-level clauses
-3. write rows in `scripts/folds/f42-decisions.tsv` (format in
-   `f42-folds.py`'s header: placement states, statements, `+Rec.f: T?`,
-   `>f: T = c.x`, `Y:Ev.f` for a yield prompt) and rerun `f42-folds.py M
-   E`; fix the rest by hand (morph-after-morph, constructor faults,
-   `msg-yield-mismatch`)
-4. REVIEW the automatic statements in `target/f42-folds.log` for the
-   batch: same-name and same-type matches were wrong several times
-   (a register's openedAt over the store's; offers placed in escrow)
-5. `git stash push -- <every other converted model>`, `sh
-   target/f3/gates.sh`, commit by path, `git stash pop`
-
-Conventions settled in batches 1-2: progress on one element of a
-collection is an id set (`deliveredSubOrders: SubOrderId*`) or a log of
-the events (`progressUpdates: TaskProgressUpdated*`), not an element
-rebuild; a value type that must be constructed (`Money`) becomes a
-`record`; a command declares one `yields`, so a second outcome is a
-command the clause tells to its own entity; paused states take only what
-the domain says they take. Batches 3-6 added:
-- a new id comes from the command (the caller mints it; riddlc has no
-  id-minting value), and so does an outcome of work done outside the
-  entity (a score, a test result, a connection latency)
-- a hold, suspension, cancellation, decline or return is an EXPLICIT
-  STATE (Reid, 2026-12-28, reversing the status-enumerator shortcut of
-  batches 4-6, which `76e692dd0` and `f0341a6de` converted): write the
-  fold as a status set plus a reason, then one row of
-  `scripts/folds/f42-explicit-states.tsv` makes it a state
-  (`f42-explicit-states.py <model>`; `pause` carries everything and
-  moves the resume in, `end` keeps identity, reason and time). A
-  suspension with no way back gets a reinstate command
-  (`scripts/folds/clone-message.py` copies the suspend pair's wiring;
-  keep only the paths a person or system would actually resume from).
-  `+Resume` copies a resume the source state also accepts (relaunch,
-  reactivate); end rows run before pause rows
-- a reminder's `when prompt(...)` guard is computed from state
-- riddlc cannot read a field of a `one of` result, and a `foreach`
-  leaves a path with no yield; carry the value on the command and
-  `require` that it matches state (Training `RegisterTrainee`)
-- narrowing matches the exact path: guard `playoff.currentRound`, not
-  `playoff`; and only the STATEMENT form narrows (`when x != empty then
-  <statements> end`); a value-form `when` does not, even in its then
-  branch, so branch on an optional at statement level (UsageRecord)
-- a command that yielded success or failure on a prompt (AnalyticsReport,
-  ClientReport) yields success, is refused without its inputs, and gets
-  a separate Fail command with an operator input
-The automatic statements were wrong in nearly every batch: a set of
-the OLD value (`fromQuality`, `oldStatus`, `oldPricing`), a remove
-by a key every element shares (all sessions removed on one cancelled
-registration), a version's createdAt over the entity's. Read every one.
-Keep snapshots OUT of the repo tree: the build and the sweep scan
-everything with a `.conf`.
+**OPEN: the 36 single-state entities** -- 438 boilerplate folds in 36
+models (grep above, 2026-12-29). These are not lifecycle entities, so
+the 2026-09-12 rule keeps them CRUD; what their self-tell folds should
+become (state the change in the command clause and delete the fold, or
+make them event-sourced too) is Reid's call, not yet asked.
 
 **Same family: 6 do-nothing `on other` clauses** (grep, 2026-11-11), in
 medication-dispensing `DispensingContext.riddl:936`, supply-chain

@@ -315,6 +315,45 @@ be edited. A `let` still cannot be typed `T+` inline, because a `let` takes
 a type NAME, so declare one. A constructor builds only a message or a
 `record`, never a `type X is { }`: write `record Receipt(…)`.
 
+**Converting a lifecycle entity** (BACKLOG #42 converted all 126 the
+2026-09-12 rule had missed, 2026-12-29). What the conversion settled, and
+what to write by hand in any new lifecycle entity:
+
+- **A fold states the change.** Progress on one element of a collection
+  is an id set (`completedMilestones: MilestoneId*`) or a log of the
+  events (`progressUpdates: TaskProgressUpdated*`), never a prose fold.
+  Status follows progress by enumerator.
+- **Derived values are computed** (Reid, 2026-12-22): totals, counts,
+  balances, averages from the state and the command (`count of`, `sum of
+  xs as x by e`, `all of`). A value type the model must construct becomes
+  a `record`. What only an outside system knows (a score, a test verdict,
+  a minted id, an engine's plan) arrives on the command; an adaptor that
+  sends the command prompts for it.
+- **A command declares one `yields`.** A second outcome is a command the
+  clause tells its own entity (`RecordTestFailure`, `CalculateCharges`).
+  A command that chose success or failure on a prompt yields success, is
+  refused without its inputs, and failure is a separate command.
+- **Holds and endings are explicit states** (Reid, 2026-12-28). A pause
+  (hold, suspension, quarantine, shut-in) is a state whose record carries
+  everything the state it left held, plus the reason; the resume lives in
+  it and morphs back. An ending (cancelled, declined, rejected, returned)
+  keeps the identity, the reason and the time. A pause with no way back
+  gets a resume or reinstate command, wired where a person or system
+  would actually send it. `scripts/folds/f42-explicit-states.py` and
+  `clone-message.py` do both.
+- **The creation idiom**: `on init` takes the time as a parameter (the
+  creator passes `system.now`), morphs, and `send`s the creation event;
+  there is no fold for it, and init never reads the clock.
+- **Narrowing**: only the statement form narrows (`when x != empty then
+  ... end`), and only on the exact path guarded. A value-form `when`
+  does not narrow even in its then branch, and `(one of xs as x where
+  p).f` does not parse; carry the value on the command and `require` it
+  matches state.
+- **Read every automatic statement.** A set of the OLD value
+  (`fromQuality`, `oldStatus`), a remove by a key every element shares, a
+  child's `createdAt` written over the entity's: the pipeline produced
+  each of these, in nearly every sector.
+
 **A clock-driven job is `on every <schedule>` on the context, not a
 port-less void** (Reid, 2026-09-14 and 2026-11-20). reactive-bbq's
 `NightlyCloseOut as void` was a message handler with no inlet; it became

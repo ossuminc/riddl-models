@@ -9,20 +9,14 @@ Development journal for active work on the riddl-models repository.
 `~/.cache/riddlc/2.9.0/bin/riddlc`; pass it as `RIDDLC` for manual runs.
 `../bin/riddlc` is `2.8.6-12-832a4388`, the commit 2.9.0 was cut from.
 
-**In flight: #42, converting the 126 lifecycle entities** (Reid chose
-the pilot, then "convert the rest", 2026-12-19/20; and "compute derived
-values now", 2026-12-22). Done and committed: the pilot (3) and six
-sector batches through investment (105 entities in all, listed in
-BACKLOG #42). **21 entities in 21 models remain
-(`target/f42-rest2.txt`), and the tree is DIRTY on purpose**:
-those models hold the
-regenerable automated half (mech + f42-folds + census), uncommitted
-because each still needs hand decisions. Backup:
-`target/f42-rest.patch`. The method, the lists (`target/f42-todo-rest.txt`,
-`target/f42-rest2.txt`) and how to regenerate from scratch are in BACKLOG
-#42 "Conversion in progress". Next after #42: #40/F7 `query one`, #44
-F2/F5/F6, #30, #9, #34, #23, #29, re-measure #1. Run
-`/ossuminc-skills:check-tasks` at the start of the next session.
+**#42's lifecycle part is DONE (2026-12-29)**: all 126 lifecycle
+entities are event-sourced, one commit per sector through `921dc0929`;
+corpus at 0 of every severity, round trip 189/189, unsent 0. The tree is
+clean. Still open in #42: the 36 single-state entities (438 boilerplate
+folds), which need Reid's direction before anything is done. Next in the
+agreed order: #40/F7 `query one`, #44 F2/F5/F6, #30, #9, #34, #23, #29,
+re-measure #1. Run `/ossuminc-skills:check-tasks` at the start of the
+next session.
 
 **Standing rules:**
 - Ask Reid ONE question at a time, with context, options and a
@@ -90,6 +84,47 @@ suspension with no way back gets a reinstate/resume command. See BACKLOG
 **Run `/ossuminc-skills:check-tasks` in the new session.**
 
 ---
+
+## 2026-12-29 — #42: all 126 lifecycle entities event-sourced
+
+The conversion BACKLOG #42 piloted on 2026-12-19 finished today: 126
+entities in 19 sectors, 16 sector commits plus two that back-filled
+explicit states. Every commit was gated on checkAll, the BAST round trip,
+the every-severity sweep and the unsent census. Prompts fell from 5,444 to
+4,840.
+
+What it taught, beyond the conventions now in CLAUDE.md ("Converting a
+lifecycle entity"):
+
+- **The pilot's estimate was off by an order of magnitude.** Three
+  entities took minutes each; the rest averaged far more, because the
+  pilot happened to have none of the ~300 derived-value prompts or the
+  ~480 prose folds that needed reading. Pilot on a sample chosen for
+  difficulty, not convenience.
+- **Automatic statements were wrong in nearly every sector**, and wrong in
+  the same few ways: a fold that set the OLD value (`fromQuality`,
+  `oldStatus`, `oldPricing`, `previousCondition`), a removal keyed on a
+  field every element shares (one cancelled registration removed every
+  session), a child's timestamp over the parent's. None was caught by
+  validation. Reading every generated statement was the only defence.
+- **Rulings mid-run cost a back-fill, and were worth it.** "Explicit
+  states" arrived after four sectors had used status flags; converting
+  them took two commits and a script, `f42-explicit-states.py`, that then
+  made every later batch cheaper. "Add reinstate" did the same for pauses
+  with no way back (`clone-message.py`).
+- **Tooling bugs surfaced as wrong models, not errors**: the relay rewrite
+  turned a timed `send` into `forward` (four models stopped parsing); the
+  census set every TimeStamp to `system.now`, including scheduled times;
+  `clone-message.py` read a prompt's "or" as an alternation and renamed
+  identifiers with prose rules; a chained rename made `ununsilencedAt`.
+  Each was fixed in the script, so a regeneration cannot bring it back.
+- **riddl gaps found** (recorded, not yet filed): a value-form `when` does
+  not narrow even in its then branch; `(one of ...).f` does not parse; a
+  `when x != empty` guard does not narrow the instant of `send ... at x`.
+
+The decisions are data, one row each, so any of them is cheap to revisit:
+`scripts/folds/f42-decisions.tsv` (651 rows) and
+`scripts/folds/f42-explicit-states.tsv` (84 rows).
 
 ## 2026-12-22 — #42: the pilot, then 13 entities converted, and what it cost
 
