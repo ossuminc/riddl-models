@@ -1,5 +1,5 @@
 // Learning Management - Course Entity
-entity Course as router is {
+event-sourced entity Course as router is {
   type CourseCommand is one of {
     Course.UpdateCourse or Course.AddModule or Course.UpdateModule or Course.RemoveModule or Course.AddContent or Course.PublishCourse or Course.ArchiveCourse or Course.EnrollLearner or Course.RecordProgress or Course.SubmitAssessment or Course.GradeAssessment or Course.CompleteCourse
   } with {
@@ -58,7 +58,7 @@ entity Course as router is {
     }
   }
   // Commands
-  command UpdateCourse is {
+  command UpdateCourse yields event CourseUpdated is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -77,7 +77,7 @@ entity Course as router is {
       |Updates course information.
     }
   }
-  command AddModule is {
+  command AddModule yields event ModuleAdded is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -96,7 +96,7 @@ entity Course as router is {
       |Adds a module to the course.
     }
   }
-  command UpdateModule is {
+  command UpdateModule yields event ModuleUpdated is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -115,7 +115,7 @@ entity Course as router is {
       |Updates an existing module.
     }
   }
-  command RemoveModule is {
+  command RemoveModule yields event ModuleRemoved is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -134,7 +134,7 @@ entity Course as router is {
       |Removes a module from course.
     }
   }
-  command AddContent is {
+  command AddContent yields event ContentAdded is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -159,7 +159,7 @@ entity Course as router is {
       |Adds content to a module.
     }
   }
-  command PublishCourse is {
+  command PublishCourse yields event CoursePublished is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -172,7 +172,7 @@ entity Course as router is {
       |Makes course available to learners.
     }
   }
-  command ArchiveCourse is {
+  command ArchiveCourse yields event CourseArchived is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -191,7 +191,7 @@ entity Course as router is {
       |Archives course from active catalog.
     }
   }
-  command EnrollLearner is {
+  command EnrollLearner yields event LearnerEnrolled is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -204,13 +204,19 @@ entity Course as router is {
         |Learner to enroll.
       }
     }
+    enrollmentId: EnrollmentId with {
+      briefly "Enrollment ID"
+      described as {
+        |The identifier the caller mints for the new enrollment.
+      }
+    }
   } with {
     briefly "Enroll learner"
     described as {
       |Enrolls a learner in the course.
     }
   }
-  command RecordProgress is {
+  command RecordProgress yields event ProgressRecorded is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -241,7 +247,7 @@ entity Course as router is {
       |Records learner progress on content.
     }
   }
-  command SubmitAssessment is {
+  command SubmitAssessment yields event AssessmentSubmitted is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -260,7 +266,7 @@ entity Course as router is {
       |Submits assessment for grading.
     }
   }
-  command GradeAssessment is {
+  command GradeAssessment yields event AssessmentGraded is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -291,7 +297,7 @@ entity Course as router is {
       |Grades an assessment attempt.
     }
   }
-  command CompleteCourse is {
+  command CompleteCourse yields event CourseCompleted is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -716,6 +722,12 @@ entity Course as router is {
         |Creation time.
       }
     }
+    contentAdditions: ContentAdded* with {
+      briefly "contentAdditions"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Draft course data"
     described as {
@@ -771,6 +783,36 @@ entity Course as router is {
         |Publish time.
       }
     }
+    contentAdditions: ContentAdded* with {
+      briefly "contentAdditions"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    progressRecords: ProgressRecorded* with {
+      briefly "progressRecords"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    attempts: AssessmentAttempt* with {
+      briefly "attempts"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    gradedAttempts: AssessmentGraded* with {
+      briefly "gradedAttempts"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedLearners: LearnerId* with {
+      briefly "completedLearners"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Published course data"
     described as {
@@ -822,12 +864,48 @@ entity Course as router is {
         reply courseResult
       }
       on publishCourse: command PublishCourse is {
-        morph entity LearningContext.Course to state LearningContext.Course.PublishedState with record Course.PublishedCourseData(courseId = publishCourse.courseId, stateValue = DraftCourseData.stateValue, info = DraftCourseData.info, instructorId = DraftCourseData.instructorId, modules = DraftCourseData.modules, assessments = DraftCourseData.assessments, enrollments = empty, publishedAt = system.now)
-        tell event CoursePublished(courseId = publishCourse.courseId, publishedAt = system.now) to entity LearningContext.Course
+        yield event CoursePublished(courseId = publishCourse.courseId, publishedAt = system.now)
       }
       on archiveCourse: command ArchiveCourse is {
-        morph entity LearningContext.Course to state LearningContext.Course.ArchivedState with record Course.ArchivedCourseData(courseId = archiveCourse.courseId, reason = archiveCourse.reason, stateValue = DraftCourseData.stateValue, info = DraftCourseData.info, archivedAt = system.now)
-        tell event CourseArchived(courseId = archiveCourse.courseId, reason = archiveCourse.reason, archivedAt = system.now) to entity LearningContext.Course
+        yield event CourseArchived(courseId = archiveCourse.courseId, reason = archiveCourse.reason, archivedAt = system.now)
+      }
+      on coursePublished: event CoursePublished is {
+        morph entity LearningContext.Course to state LearningContext.Course.PublishedState with record Course.PublishedCourseData(courseId = coursePublished.courseId, stateValue = CourseStatus.Published, info = DraftCourseData.info, instructorId = DraftCourseData.instructorId, modules = DraftCourseData.modules, assessments = DraftCourseData.assessments, enrollments = empty, publishedAt = coursePublished.publishedAt, contentAdditions = empty, progressRecords = empty, attempts = empty, gradedAttempts = empty, completedLearners = empty)
+      }
+      on courseArchived: event CourseArchived is {
+        morph entity LearningContext.Course to state LearningContext.Course.ArchivedState with record Course.ArchivedCourseData(courseId = courseArchived.courseId, reason = courseArchived.reason, stateValue = CourseStatus.Archived, info = DraftCourseData.info, archivedAt = courseArchived.archivedAt)
+      }
+      on updateCourse: command UpdateCourse is {
+        yield event CourseUpdated(courseId = updateCourse.courseId, info = updateCourse.info, updatedAt = system.now)
+      }
+      on courseUpdated: event CourseUpdated is {
+        set field Course.DraftState.info to courseUpdated.info
+      }
+      on addModule: command AddModule is {
+        yield event ModuleAdded(courseId = addModule.courseId, module = addModule.module, addedAt = system.now)
+      }
+      on moduleAdded: event ModuleAdded is {
+        append moduleAdded.module to field Course.DraftState.modules
+      }
+      on removeModule: command RemoveModule is {
+        yield event ModuleRemoved(courseId = removeModule.courseId, moduleId = removeModule.moduleId, removedAt = system.now)
+      }
+      on moduleRemoved: event ModuleRemoved is {
+        remove from field Course.DraftState.modules where moduleId == moduleRemoved.moduleId
+        remove from field Course.DraftState.assessments where moduleId == moduleRemoved.moduleId
+      }
+      on updateModule: command UpdateModule is {
+        yield event ModuleUpdated(courseId = updateModule.courseId, module = updateModule.module, updatedAt = system.now)
+      }
+      on moduleUpdated: event ModuleUpdated is {
+        remove from field Course.DraftState.modules where moduleId == moduleUpdated.module.moduleId
+        append moduleUpdated.module to field Course.DraftState.modules
+      }
+      on addContent: command AddContent is {
+        yield event ContentAdded(courseId = addContent.courseId, moduleId = addContent.moduleId, content = addContent.content, addedAt = system.now)
+      }
+      on contentAdded: event ContentAdded is {
+        append contentAdded to field Course.DraftState.contentAdditions
       }
     } with {
       briefly "DraftState init handler"
@@ -844,8 +922,72 @@ entity Course as router is {
   state PublishedState of record Course.PublishedCourseData is {
     initial handler PublishedStateHandler is {
       on archiveCourse: command ArchiveCourse is {
-        morph entity LearningContext.Course to state LearningContext.Course.ArchivedState with record Course.ArchivedCourseData(courseId = archiveCourse.courseId, reason = archiveCourse.reason, stateValue = PublishedCourseData.stateValue, info = PublishedCourseData.info, archivedAt = system.now)
-        tell event CourseArchived(courseId = archiveCourse.courseId, reason = archiveCourse.reason, archivedAt = system.now) to entity LearningContext.Course
+        yield event CourseArchived(courseId = archiveCourse.courseId, reason = archiveCourse.reason, archivedAt = system.now)
+      }
+      on courseArchived: event CourseArchived is {
+        morph entity LearningContext.Course to state LearningContext.Course.ArchivedState with record Course.ArchivedCourseData(courseId = courseArchived.courseId, reason = courseArchived.reason, stateValue = CourseStatus.Archived, info = PublishedCourseData.info, archivedAt = courseArchived.archivedAt)
+      }
+      on updateCourse: command UpdateCourse is {
+        yield event CourseUpdated(courseId = updateCourse.courseId, info = updateCourse.info, updatedAt = system.now)
+      }
+      on courseUpdated: event CourseUpdated is {
+        set field Course.PublishedState.info to courseUpdated.info
+      }
+      on addModule: command AddModule is {
+        yield event ModuleAdded(courseId = addModule.courseId, module = addModule.module, addedAt = system.now)
+      }
+      on moduleAdded: event ModuleAdded is {
+        append moduleAdded.module to field Course.PublishedState.modules
+      }
+      on removeModule: command RemoveModule is {
+        yield event ModuleRemoved(courseId = removeModule.courseId, moduleId = removeModule.moduleId, removedAt = system.now)
+      }
+      on moduleRemoved: event ModuleRemoved is {
+        remove from field Course.PublishedState.modules where moduleId == moduleRemoved.moduleId
+        remove from field Course.PublishedState.assessments where moduleId == moduleRemoved.moduleId
+      }
+      on updateModule: command UpdateModule is {
+        yield event ModuleUpdated(courseId = updateModule.courseId, module = updateModule.module, updatedAt = system.now)
+      }
+      on moduleUpdated: event ModuleUpdated is {
+        remove from field Course.PublishedState.modules where moduleId == moduleUpdated.module.moduleId
+        append moduleUpdated.module to field Course.PublishedState.modules
+      }
+      on gradeAssessment: command GradeAssessment is {
+        yield event AssessmentGraded(courseId = gradeAssessment.courseId, attemptId = gradeAssessment.attemptId, score = gradeAssessment.score, passed = any of PublishedCourseData.attempts as attempt where attempt.attemptId == gradeAssessment.attemptId and (any of PublishedCourseData.assessments as assessment where assessment.assessmentId == attempt.assessmentId and gradeAssessment.score >= assessment.passingScore), gradedAt = system.now)
+      }
+      on assessmentGraded: event AssessmentGraded is {
+        append assessmentGraded to field Course.PublishedState.gradedAttempts
+      }
+      on submitAssessment: command SubmitAssessment is {
+        yield event AssessmentSubmitted(courseId = submitAssessment.courseId, attempt = submitAssessment.attempt, submittedAt = system.now)
+      }
+      on assessmentSubmitted: event AssessmentSubmitted is {
+        append assessmentSubmitted.attempt to field Course.PublishedState.attempts
+      }
+      on addContent: command AddContent is {
+        yield event ContentAdded(courseId = addContent.courseId, moduleId = addContent.moduleId, content = addContent.content, addedAt = system.now)
+      }
+      on contentAdded: event ContentAdded is {
+        append contentAdded to field Course.PublishedState.contentAdditions
+      }
+      on completeCourse: command CompleteCourse is {
+        yield event CourseCompleted(courseId = completeCourse.courseId, learnerId = completeCourse.learnerId, completedAt = system.now)
+      }
+      on courseCompleted: event CourseCompleted is {
+        append courseCompleted.learnerId to field Course.PublishedState.completedLearners
+      }
+      on enrollLearner: command EnrollLearner is {
+        yield event LearnerEnrolled(courseId = enrollLearner.courseId, learnerId = enrollLearner.learnerId, enrollmentId = enrollLearner.enrollmentId, enrolledAt = system.now)
+      }
+      on learnerEnrolled: event LearnerEnrolled is {
+        append record Enrollment(enrollmentId = learnerEnrolled.enrollmentId, learnerId = learnerEnrolled.learnerId, courseId = learnerEnrolled.courseId, enrolledAt = learnerEnrolled.enrolledAt, enrollmentStatus = EnrollmentStatus.Active, courseProgress = record CourseProgress(percentComplete = 0, modulesCompleted = 0, totalModules = count of PublishedCourseData.modules, lastAccessedAt = learnerEnrolled.enrolledAt, timeSpent = 0 seconds), enrollmentCompletedAt = empty) to field Course.PublishedState.enrollments
+      }
+      on recordProgress: command RecordProgress is {
+        yield event ProgressRecorded(courseId = recordProgress.courseId, learnerId = recordProgress.learnerId, contentId = recordProgress.contentId, contentProgress = recordProgress.contentProgress, recordedAt = system.now)
+      }
+      on progressRecorded: event ProgressRecorded is {
+        append progressRecorded to field Course.PublishedState.progressRecords
       }
     } with {
       briefly "While PublishedState"
@@ -867,78 +1009,9 @@ entity Course as router is {
   }
   // Handler
   handler CourseHandler is {
-    on init(info: type CourseInfo, instructorId: type InstructorId) is {
-      morph entity LearningContext.Course to state LearningContext.Course.DraftState with record Course.DraftCourseData(courseId = self.id, info = info, instructorId = instructorId, stateValue = prompt("the state value of this draft course data"), modules = prompt("the modules of this draft course data"), assessments = prompt("the assessments of this draft course data"), createdAt = prompt("the created at of this draft course data"))
-      tell event CourseCreated(courseId = self.id, info = info, instructorId = instructorId, createdAt = prompt("the created at of this course created")) to entity LearningContext.Course
-    }
-    on updateCourse: command UpdateCourse is {
-      tell event CourseUpdated(courseId = updateCourse.courseId, info = updateCourse.info, updatedAt = system.now) to entity LearningContext.Course
-    }
-    on addModule: command AddModule is {
-      tell event ModuleAdded(courseId = addModule.courseId, module = addModule.module, addedAt = system.now) to entity LearningContext.Course
-    }
-    on updateModule: command UpdateModule is {
-      tell event ModuleUpdated(courseId = updateModule.courseId, module = updateModule.module, updatedAt = system.now) to entity LearningContext.Course
-    }
-    on removeModule: command RemoveModule is {
-      tell event ModuleRemoved(courseId = removeModule.courseId, moduleId = removeModule.moduleId, removedAt = system.now) to entity LearningContext.Course
-    }
-    on addContent: command AddContent is {
-      tell event ContentAdded(courseId = addContent.courseId, moduleId = addContent.moduleId, content = addContent.content, addedAt = system.now) to entity LearningContext.Course
-    }
-    on enrollLearner: command EnrollLearner is {
-      tell event LearnerEnrolled(courseId = enrollLearner.courseId, learnerId = enrollLearner.learnerId, enrollmentId = prompt("the enrollment id of this learner enrolled"), enrolledAt = system.now) to entity LearningContext.Course
-    }
-    on recordProgress: command RecordProgress is {
-      tell event ProgressRecorded(courseId = recordProgress.courseId, learnerId = recordProgress.learnerId, contentId = recordProgress.contentId, contentProgress = recordProgress.contentProgress, recordedAt = system.now) to entity LearningContext.Course
-    }
-    on submitAssessment: command SubmitAssessment is {
-      tell event AssessmentSubmitted(courseId = submitAssessment.courseId, attempt = submitAssessment.attempt, submittedAt = system.now) to entity LearningContext.Course
-    }
-    on gradeAssessment: command GradeAssessment is {
-      tell event AssessmentGraded(courseId = gradeAssessment.courseId, attemptId = gradeAssessment.attemptId, score = gradeAssessment.score, passed = prompt("the passed of this assessment graded"), gradedAt = system.now) to entity LearningContext.Course
-    }
-    on completeCourse: command CompleteCourse is {
-      tell event CourseCompleted(courseId = completeCourse.courseId, learnerId = completeCourse.learnerId, completedAt = system.now) to entity LearningContext.Course
-    }
-    on assessmentGraded: event AssessmentGraded is {
-      do "apply AssessmentGraded to the course so it can be persisted and replayed"
-    }
-    on assessmentSubmitted: event AssessmentSubmitted is {
-      do "apply AssessmentSubmitted to the course so it can be persisted and replayed"
-    }
-    on contentAdded: event ContentAdded is {
-      do "apply ContentAdded to the course so it can be persisted and replayed"
-    }
-    on courseArchived: event CourseArchived is {
-      do "apply CourseArchived to the course so it can be persisted and replayed"
-    }
-    on courseCompleted: event CourseCompleted is {
-      do "apply CourseCompleted to the course so it can be persisted and replayed"
-    }
-    on courseCreated: event CourseCreated is {
-      do "apply CourseCreated to the course so it can be persisted and replayed"
-    }
-    on coursePublished: event CoursePublished is {
-      do "apply CoursePublished to the course so it can be persisted and replayed"
-    }
-    on courseUpdated: event CourseUpdated is {
-      do "apply CourseUpdated to the course so it can be persisted and replayed"
-    }
-    on learnerEnrolled: event LearnerEnrolled is {
-      do "apply LearnerEnrolled to the course so it can be persisted and replayed"
-    }
-    on moduleAdded: event ModuleAdded is {
-      do "apply ModuleAdded to the course so it can be persisted and replayed"
-    }
-    on moduleRemoved: event ModuleRemoved is {
-      do "apply ModuleRemoved to the course so it can be persisted and replayed"
-    }
-    on moduleUpdated: event ModuleUpdated is {
-      do "apply ModuleUpdated to the course so it can be persisted and replayed"
-    }
-    on progressRecorded: event ProgressRecorded is {
-      do "apply ProgressRecorded to the course so it can be persisted and replayed"
+    on init(info: type CourseInfo, instructorId: type InstructorId, createdAt: TimeStamp) is {
+      morph entity LearningContext.Course to state LearningContext.Course.DraftState with record Course.DraftCourseData(courseId = self.id, info = info, instructorId = instructorId, stateValue = CourseStatus.Draft, modules = prompt("the modules of this draft course data"), assessments = prompt("the assessments of this draft course data"), createdAt = createdAt, contentAdditions = empty)
+      send event CourseCreated(courseId = self.id, info = info, instructorId = instructorId, createdAt = createdAt) to outlet LearningContext.Course.CourseEvents2
     }
   } with {
     briefly "Processes course commands"

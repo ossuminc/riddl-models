@@ -1,5 +1,5 @@
 // Student Information - Student Entity
-entity Student as router is {
+event-sourced entity Student as router is {
   type StudentCommand is one of {
     Student.UpdateStudentInfo or Student.EnrollInProgram or Student.ChangeEnrollmentStatus or Student.RecordCourse or Student.UpdateGrade or Student.PlaceHold or Student.ReleaseHold or Student.AssignAdvisor or Student.UpdateAcademicStanding or Student.Graduate
   } with {
@@ -58,7 +58,7 @@ entity Student as router is {
     }
   }
   // Commands
-  command UpdateStudentInfo is {
+  command UpdateStudentInfo yields event StudentInfoUpdated is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -77,7 +77,7 @@ entity Student as router is {
       |Updates student personal information.
     }
   }
-  command EnrollInProgram is {
+  command EnrollInProgram yields event ProgramEnrolled is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -96,7 +96,7 @@ entity Student as router is {
       |Enrolls student in academic program.
     }
   }
-  command ChangeEnrollmentStatus is {
+  command ChangeEnrollmentStatus yields event StatusChanged is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -121,7 +121,7 @@ entity Student as router is {
       |Changes student enrollment status.
     }
   }
-  command RecordCourse is {
+  command RecordCourse yields event CourseRecorded is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -140,7 +140,7 @@ entity Student as router is {
       |Records course on student record.
     }
   }
-  command UpdateGrade is {
+  command UpdateGrade yields event GradeUpdated is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -177,7 +177,7 @@ entity Student as router is {
       |Updates course grade.
     }
   }
-  command PlaceHold is {
+  command PlaceHold yields event HoldPlaced is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -196,7 +196,7 @@ entity Student as router is {
       |Places academic hold on record.
     }
   }
-  command ReleaseHold is {
+  command ReleaseHold yields event HoldReleased is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -215,7 +215,7 @@ entity Student as router is {
       |Releases academic hold.
     }
   }
-  command AssignAdvisor is {
+  command AssignAdvisor yields event AdvisorAssigned is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -234,7 +234,7 @@ entity Student as router is {
       |Assigns academic advisor.
     }
   }
-  command UpdateAcademicStanding is {
+  command UpdateAcademicStanding yields event AcademicStandingUpdated is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -259,7 +259,7 @@ entity Student as router is {
       |Updates academic standing.
     }
   }
-  command Graduate is {
+  command Graduate yields event StudentGraduated is {
     studentId: StudentId with {
       briefly "Student ID"
       described as {
@@ -634,6 +634,18 @@ entity Student as router is {
         |Registration time.
       }
     }
+    standing: AcademicStanding? with {
+      briefly "standing"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    gradeUpdates: GradeUpdated* with {
+      briefly "gradeUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active student data"
     described as {
@@ -716,8 +728,64 @@ entity Student as router is {
         reply studentResult
       }
       on graduate: command Graduate is {
-        morph entity StudentContext.Student to state StudentContext.Student.GraduatedState with record Student.GraduatedStudentData(studentId = graduate.studentId, info = ActiveStudentData.info, programs = ActiveStudentData.programs, courses = ActiveStudentData.courses, graduatedAt = system.now)
-        tell event StudentGraduated(studentId = graduate.studentId, programId = graduate.programId, graduationDate = graduate.graduationDate, graduatedAt = system.now) to entity StudentContext.Student
+        yield event StudentGraduated(studentId = graduate.studentId, programId = graduate.programId, graduationDate = graduate.graduationDate, graduatedAt = system.now)
+      }
+      on studentGraduated: event StudentGraduated is {
+        morph entity StudentContext.Student to state StudentContext.Student.GraduatedState with record Student.GraduatedStudentData(studentId = studentGraduated.studentId, info = ActiveStudentData.info, programs = ActiveStudentData.programs, courses = ActiveStudentData.courses, graduatedAt = studentGraduated.graduatedAt)
+      }
+      on assignAdvisor: command AssignAdvisor is {
+        yield event AdvisorAssigned(studentId = assignAdvisor.studentId, assignment = assignAdvisor.assignment, assignedAt = system.now)
+      }
+      on advisorAssigned: event AdvisorAssigned is {
+        append advisorAssigned.assignment to field Student.ActiveState.advisors
+      }
+      on recordCourse: command RecordCourse is {
+        yield event CourseRecorded(studentId = recordCourse.studentId, course = recordCourse.course, recordedAt = system.now)
+      }
+      on courseRecorded: event CourseRecorded is {
+        append courseRecorded.course to field Student.ActiveState.courses
+      }
+      on placeHold: command PlaceHold is {
+        yield event HoldPlaced(studentId = placeHold.studentId, hold = placeHold.hold, placedAt = system.now)
+      }
+      on holdPlaced: event HoldPlaced is {
+        append holdPlaced.hold to field Student.ActiveState.holds
+      }
+      on releaseHold: command ReleaseHold is {
+        yield event HoldReleased(studentId = releaseHold.studentId, holdId = releaseHold.holdId, releasedAt = system.now)
+      }
+      on holdReleased: event HoldReleased is {
+        remove from field Student.ActiveState.holds where holdId == holdReleased.holdId
+      }
+      on enrollInProgram: command EnrollInProgram is {
+        yield event ProgramEnrolled(studentId = enrollInProgram.studentId, enrollment = enrollInProgram.enrollment, enrolledAt = system.now)
+      }
+      on programEnrolled: event ProgramEnrolled is {
+        append programEnrolled.enrollment to field Student.ActiveState.programs
+      }
+      on changeEnrollmentStatus: command ChangeEnrollmentStatus is {
+        yield event StatusChanged(studentId = changeEnrollmentStatus.studentId, newStatus = changeEnrollmentStatus.newStatus, oldStatus = ActiveStudentData.status, changedAt = system.now)
+      }
+      on statusChanged: event StatusChanged is {
+        set field Student.ActiveState.status to statusChanged.newStatus
+      }
+      on updateStudentInfo: command UpdateStudentInfo is {
+        yield event StudentInfoUpdated(studentId = updateStudentInfo.studentId, info = updateStudentInfo.info, updatedAt = system.now)
+      }
+      on studentInfoUpdated: event StudentInfoUpdated is {
+        set field Student.ActiveState.info to studentInfoUpdated.info
+      }
+      on updateAcademicStanding: command UpdateAcademicStanding is {
+        yield event AcademicStandingUpdated(studentId = updateAcademicStanding.studentId, standing = updateAcademicStanding.standing, updatedAt = system.now)
+      }
+      on academicStandingUpdated: event AcademicStandingUpdated is {
+        set field Student.ActiveState.standing to academicStandingUpdated.standing
+      }
+      on updateGrade: command UpdateGrade is {
+        yield event GradeUpdated(studentId = updateGrade.studentId, courseCode = updateGrade.courseCode, grade = updateGrade.grade, updatedAt = system.now)
+      }
+      on gradeUpdated: event GradeUpdated is {
+        append gradeUpdated to field Student.ActiveState.gradeUpdates
       }
     } with {
       briefly "ActiveState init handler"
@@ -745,69 +813,9 @@ entity Student as router is {
   }
   // Handler
   handler StudentHandler is {
-    on init(info: type StudentInfo, programId: type ProgramId) is {
-      morph entity StudentContext.Student to state StudentContext.Student.ActiveState with record Student.ActiveStudentData(studentId = self.id, info = info, status = prompt("the status of this active student data"), programs = prompt("the programs of this active student data"), courses = prompt("the courses of this active student data"), holds = prompt("the holds of this active student data"), advisors = prompt("the advisors of this active student data"), registeredAt = prompt("the registered at of this active student data"))
-      tell event StudentRegistered(studentId = self.id, info = info, programId = programId, registeredAt = prompt("the registered at of this student registered")) to entity StudentContext.Student
-    }
-    on updateStudentInfo: command UpdateStudentInfo is {
-      tell event StudentInfoUpdated(studentId = updateStudentInfo.studentId, info = updateStudentInfo.info, updatedAt = system.now) to entity StudentContext.Student
-    }
-    on enrollInProgram: command EnrollInProgram is {
-      tell event ProgramEnrolled(studentId = enrollInProgram.studentId, enrollment = enrollInProgram.enrollment, enrolledAt = system.now) to entity StudentContext.Student
-    }
-    on changeEnrollmentStatus: command ChangeEnrollmentStatus is {
-      tell event StatusChanged(studentId = changeEnrollmentStatus.studentId, newStatus = changeEnrollmentStatus.newStatus, oldStatus = prompt("the old status of this status changed"), changedAt = system.now) to entity StudentContext.Student
-    }
-    on recordCourse: command RecordCourse is {
-      tell event CourseRecorded(studentId = recordCourse.studentId, course = recordCourse.course, recordedAt = system.now) to entity StudentContext.Student
-    }
-    on updateGrade: command UpdateGrade is {
-      tell event GradeUpdated(studentId = updateGrade.studentId, courseCode = updateGrade.courseCode, grade = updateGrade.grade, updatedAt = system.now) to entity StudentContext.Student
-    }
-    on placeHold: command PlaceHold is {
-      tell event HoldPlaced(studentId = placeHold.studentId, hold = placeHold.hold, placedAt = system.now) to entity StudentContext.Student
-    }
-    on releaseHold: command ReleaseHold is {
-      tell event HoldReleased(studentId = releaseHold.studentId, holdId = releaseHold.holdId, releasedAt = system.now) to entity StudentContext.Student
-    }
-    on assignAdvisor: command AssignAdvisor is {
-      tell event AdvisorAssigned(studentId = assignAdvisor.studentId, assignment = assignAdvisor.assignment, assignedAt = system.now) to entity StudentContext.Student
-    }
-    on updateAcademicStanding: command UpdateAcademicStanding is {
-      tell event AcademicStandingUpdated(studentId = updateAcademicStanding.studentId, standing = updateAcademicStanding.standing, updatedAt = system.now) to entity StudentContext.Student
-    }
-    on academicStandingUpdated: event AcademicStandingUpdated is {
-      do "apply AcademicStandingUpdated to the student so it can be persisted and replayed"
-    }
-    on advisorAssigned: event AdvisorAssigned is {
-      do "apply AdvisorAssigned to the student so it can be persisted and replayed"
-    }
-    on courseRecorded: event CourseRecorded is {
-      do "apply CourseRecorded to the student so it can be persisted and replayed"
-    }
-    on gradeUpdated: event GradeUpdated is {
-      do "apply GradeUpdated to the student so it can be persisted and replayed"
-    }
-    on holdPlaced: event HoldPlaced is {
-      do "apply HoldPlaced to the student so it can be persisted and replayed"
-    }
-    on holdReleased: event HoldReleased is {
-      do "apply HoldReleased to the student so it can be persisted and replayed"
-    }
-    on programEnrolled: event ProgramEnrolled is {
-      do "apply ProgramEnrolled to the student so it can be persisted and replayed"
-    }
-    on statusChanged: event StatusChanged is {
-      do "apply StatusChanged to the student so it can be persisted and replayed"
-    }
-    on studentGraduated: event StudentGraduated is {
-      do "apply StudentGraduated to the student so it can be persisted and replayed"
-    }
-    on studentInfoUpdated: event StudentInfoUpdated is {
-      do "apply StudentInfoUpdated to the student so it can be persisted and replayed"
-    }
-    on studentRegistered: event StudentRegistered is {
-      do "apply StudentRegistered to the student so it can be persisted and replayed"
+    on init(info: type StudentInfo, programId: type ProgramId, registeredAt: TimeStamp) is {
+      morph entity StudentContext.Student to state StudentContext.Student.ActiveState with record Student.ActiveStudentData(studentId = self.id, info = info, status = StudentStatus.Active, programs = prompt("the programs of this active student data"), courses = prompt("the courses of this active student data"), holds = prompt("the holds of this active student data"), advisors = prompt("the advisors of this active student data"), registeredAt = registeredAt, standing = empty, gradeUpdates = empty)
+      send event StudentRegistered(studentId = self.id, info = info, programId = programId, registeredAt = registeredAt) to outlet StudentContext.Student.StudentEvents2
     }
   } with {
     briefly "Processes student commands"

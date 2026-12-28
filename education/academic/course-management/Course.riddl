@@ -1,5 +1,5 @@
 // Course Management - Course Entity
-entity Course as router is {
+event-sourced entity Course as router is {
   type CourseCommand is one of {
     Course.UpdateCourse or Course.ActivateCourse or Course.DeactivateCourse or Course.ScheduleSection or Course.CancelSection or Course.EnrollStudent or Course.DropStudent or Course.RecordGrade or Course.CompleteSection
   } with {
@@ -58,7 +58,7 @@ entity Course as router is {
     }
   }
   // Commands
-  command UpdateCourse is {
+  command UpdateCourse yields event CourseUpdated is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -77,7 +77,7 @@ entity Course as router is {
       |Updates course information.
     }
   }
-  command ActivateCourse is {
+  command ActivateCourse yields event CourseActivated is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -96,7 +96,7 @@ entity Course as router is {
       |Makes course available for scheduling.
     }
   }
-  command DeactivateCourse is {
+  command DeactivateCourse yields event CourseDeactivated is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -115,7 +115,7 @@ entity Course as router is {
       |Removes course from active catalog.
     }
   }
-  command ScheduleSection is {
+  command ScheduleSection yields event SectionScheduled is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -134,7 +134,7 @@ entity Course as router is {
       |Creates a new course section.
     }
   }
-  command CancelSection is {
+  command CancelSection yields event SectionCancelled is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -159,7 +159,7 @@ entity Course as router is {
       |Cancels a scheduled section.
     }
   }
-  command EnrollStudent is {
+  command EnrollStudent yields event StudentEnrolled is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -184,7 +184,7 @@ entity Course as router is {
       |Enrolls a student in a section.
     }
   }
-  command DropStudent is {
+  command DropStudent yields event StudentDropped is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -215,7 +215,7 @@ entity Course as router is {
       |Drops a student from a section.
     }
   }
-  command RecordGrade is {
+  command RecordGrade yields event GradeRecorded is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -246,7 +246,7 @@ entity Course as router is {
       |Records final grade for student.
     }
   }
-  command CompleteSection is {
+  command CompleteSection yields event SectionCompleted is {
     courseId: CourseId with {
       briefly "Course ID"
       described as {
@@ -328,6 +328,9 @@ entity Course as router is {
       described as {
         |Activation time.
       }
+    }
+    sections: Section+ with {
+      briefly "Sections"
     }
   } with {
     briefly "Course was activated"
@@ -621,6 +624,18 @@ entity Course as router is {
         |Activation time.
       }
     }
+    gradesRecorded: GradeRecorded* with {
+      briefly "gradesRecorded"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    completedSections: SectionId* with {
+      briefly "completedSections"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active course data"
     described as {
@@ -672,8 +687,16 @@ entity Course as router is {
         reply courseResult
       }
       on activateCourse: command ActivateCourse is {
-        morph entity CourseContext.Course to state CourseContext.Course.ActiveState with record Course.ActiveCourseData(courseId = activateCourse.courseId, stateValue = DraftCourseData.stateValue, info = DraftCourseData.info, prerequisites = DraftCourseData.prerequisites, sections = activateCourse.sections, enrollments = empty, activatedAt = system.now)
-        tell event CourseActivated(courseId = activateCourse.courseId, activatedAt = system.now) to entity CourseContext.Course
+        yield event CourseActivated(courseId = activateCourse.courseId, activatedAt = system.now, sections = activateCourse.sections)
+      }
+      on courseActivated: event CourseActivated is {
+        morph entity CourseContext.Course to state CourseContext.Course.ActiveState with record Course.ActiveCourseData(courseId = courseActivated.courseId, stateValue = CourseStatus.Active, info = DraftCourseData.info, prerequisites = DraftCourseData.prerequisites, sections = courseActivated.sections, enrollments = empty, activatedAt = courseActivated.activatedAt, gradesRecorded = empty, completedSections = empty)
+      }
+      on updateCourse: command UpdateCourse is {
+        yield event CourseUpdated(courseId = updateCourse.courseId, info = updateCourse.info, updatedAt = system.now)
+      }
+      on courseUpdated: event CourseUpdated is {
+        set field Course.DraftState.info to courseUpdated.info
       }
     } with {
       briefly "DraftState init handler"
@@ -690,8 +713,53 @@ entity Course as router is {
   state ActiveState of record Course.ActiveCourseData is {
     initial handler ActiveStateHandler is {
       on deactivateCourse: command DeactivateCourse is {
-        morph entity CourseContext.Course to state CourseContext.Course.InactiveState with record Course.InactiveCourseData(courseId = deactivateCourse.courseId, reason = deactivateCourse.reason, stateValue = ActiveCourseData.stateValue, info = ActiveCourseData.info, deactivatedAt = system.now)
-        tell event CourseDeactivated(courseId = deactivateCourse.courseId, reason = deactivateCourse.reason, deactivatedAt = system.now) to entity CourseContext.Course
+        yield event CourseDeactivated(courseId = deactivateCourse.courseId, reason = deactivateCourse.reason, deactivatedAt = system.now)
+      }
+      on courseDeactivated: event CourseDeactivated is {
+        morph entity CourseContext.Course to state CourseContext.Course.InactiveState with record Course.InactiveCourseData(courseId = courseDeactivated.courseId, reason = courseDeactivated.reason, stateValue = CourseStatus.Inactive, info = ActiveCourseData.info, deactivatedAt = courseDeactivated.deactivatedAt)
+      }
+      on updateCourse: command UpdateCourse is {
+        yield event CourseUpdated(courseId = updateCourse.courseId, info = updateCourse.info, updatedAt = system.now)
+      }
+      on courseUpdated: event CourseUpdated is {
+        set field Course.ActiveState.info to courseUpdated.info
+      }
+      on cancelSection: command CancelSection is {
+        yield event SectionCancelled(courseId = cancelSection.courseId, sectionId = cancelSection.sectionId, reason = cancelSection.reason, cancelledAt = system.now)
+      }
+      on sectionCancelled: event SectionCancelled is {
+        remove from field Course.ActiveState.sections where sectionId == sectionCancelled.sectionId
+        remove from field Course.ActiveState.enrollments where sectionId == sectionCancelled.sectionId
+      }
+      on scheduleSection: command ScheduleSection is {
+        yield event SectionScheduled(courseId = scheduleSection.courseId, section = scheduleSection.section, scheduledAt = system.now)
+      }
+      on sectionScheduled: event SectionScheduled is {
+        append sectionScheduled.section to field Course.ActiveState.sections
+      }
+      on dropStudent: command DropStudent is {
+        yield event StudentDropped(courseId = dropStudent.courseId, sectionId = dropStudent.sectionId, studentId = dropStudent.studentId, droppedAt = system.now)
+      }
+      on studentDropped: event StudentDropped is {
+        remove from field Course.ActiveState.enrollments where studentId == studentDropped.studentId
+      }
+      on recordGrade: command RecordGrade is {
+        yield event GradeRecorded(courseId = recordGrade.courseId, sectionId = recordGrade.sectionId, studentId = recordGrade.studentId, grade = recordGrade.grade, recordedAt = system.now)
+      }
+      on gradeRecorded: event GradeRecorded is {
+        append gradeRecorded to field Course.ActiveState.gradesRecorded
+      }
+      on completeSection: command CompleteSection is {
+        yield event SectionCompleted(courseId = completeSection.courseId, sectionId = completeSection.sectionId, completedAt = system.now)
+      }
+      on sectionCompleted: event SectionCompleted is {
+        append sectionCompleted.sectionId to field Course.ActiveState.completedSections
+      }
+      on enrollStudent: command EnrollStudent is {
+        yield event StudentEnrolled(courseId = enrollStudent.courseId, sectionId = enrollStudent.sectionId, studentId = enrollStudent.studentId, enrolledAt = system.now)
+      }
+      on studentEnrolled: event StudentEnrolled is {
+        append record Enrollment(studentId = studentEnrolled.studentId, sectionId = studentEnrolled.sectionId, enrollmentStatus = EnrollmentStatus.Enrolled, enrolledAt = studentEnrolled.enrolledAt, updatedGrade = empty) to field Course.ActiveState.enrollments
       }
     } with {
       briefly "While ActiveState"
@@ -713,60 +781,9 @@ entity Course as router is {
   }
   // Handler
   handler CourseHandler is {
-    on init(info: type CourseInfo) is {
-      morph entity CourseContext.Course to state CourseContext.Course.DraftState with record Course.DraftCourseData(courseId = self.id, info = info, stateValue = prompt("the state value of this draft course data"), prerequisites = prompt("the prerequisites of this draft course data"), createdAt = prompt("the created at of this draft course data"))
-      tell event CourseCreated(courseId = self.id, info = info, createdAt = prompt("the created at of this course created")) to entity CourseContext.Course
-    }
-    on updateCourse: command UpdateCourse is {
-      tell event CourseUpdated(courseId = updateCourse.courseId, info = updateCourse.info, updatedAt = system.now) to entity CourseContext.Course
-    }
-    on scheduleSection: command ScheduleSection is {
-      tell event SectionScheduled(courseId = scheduleSection.courseId, section = scheduleSection.section, scheduledAt = prompt("the scheduled at of this section scheduled")) to entity CourseContext.Course
-    }
-    on cancelSection: command CancelSection is {
-      tell event SectionCancelled(courseId = cancelSection.courseId, sectionId = cancelSection.sectionId, reason = cancelSection.reason, cancelledAt = system.now) to entity CourseContext.Course
-    }
-    on enrollStudent: command EnrollStudent is {
-      tell event StudentEnrolled(courseId = enrollStudent.courseId, sectionId = enrollStudent.sectionId, studentId = enrollStudent.studentId, enrolledAt = system.now) to entity CourseContext.Course
-    }
-    on dropStudent: command DropStudent is {
-      tell event StudentDropped(courseId = dropStudent.courseId, sectionId = dropStudent.sectionId, studentId = dropStudent.studentId, droppedAt = system.now) to entity CourseContext.Course
-    }
-    on recordGrade: command RecordGrade is {
-      tell event GradeRecorded(courseId = recordGrade.courseId, sectionId = recordGrade.sectionId, studentId = recordGrade.studentId, grade = recordGrade.grade, recordedAt = system.now) to entity CourseContext.Course
-    }
-    on completeSection: command CompleteSection is {
-      tell event SectionCompleted(courseId = completeSection.courseId, sectionId = completeSection.sectionId, completedAt = system.now) to entity CourseContext.Course
-    }
-    on courseActivated: event CourseActivated is {
-      do "apply CourseActivated to the course so it can be persisted and replayed"
-    }
-    on courseCreated: event CourseCreated is {
-      do "apply CourseCreated to the course so it can be persisted and replayed"
-    }
-    on courseDeactivated: event CourseDeactivated is {
-      do "apply CourseDeactivated to the course so it can be persisted and replayed"
-    }
-    on courseUpdated: event CourseUpdated is {
-      do "apply CourseUpdated to the course so it can be persisted and replayed"
-    }
-    on gradeRecorded: event GradeRecorded is {
-      do "apply GradeRecorded to the course so it can be persisted and replayed"
-    }
-    on sectionCancelled: event SectionCancelled is {
-      do "apply SectionCancelled to the course so it can be persisted and replayed"
-    }
-    on sectionCompleted: event SectionCompleted is {
-      do "apply SectionCompleted to the course so it can be persisted and replayed"
-    }
-    on sectionScheduled: event SectionScheduled is {
-      do "apply SectionScheduled to the course so it can be persisted and replayed"
-    }
-    on studentDropped: event StudentDropped is {
-      do "apply StudentDropped to the course so it can be persisted and replayed"
-    }
-    on studentEnrolled: event StudentEnrolled is {
-      do "apply StudentEnrolled to the course so it can be persisted and replayed"
+    on init(info: type CourseInfo, createdAt: TimeStamp) is {
+      morph entity CourseContext.Course to state CourseContext.Course.DraftState with record Course.DraftCourseData(courseId = self.id, info = info, stateValue = CourseStatus.Draft, prerequisites = prompt("the prerequisites of this draft course data"), createdAt = createdAt)
+      send event CourseCreated(courseId = self.id, info = info, createdAt = createdAt) to outlet CourseContext.Course.CourseEvents2
     }
   } with {
     briefly "Processes course commands"

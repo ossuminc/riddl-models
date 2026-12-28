@@ -172,9 +172,12 @@ def main(argv):
                 if y:
                     own_hit = f"{rid}.{y}.{arg}"
             nmsg = nested(mfields) if binding and mfields.get(arg) != ftype else ""
-            occurrence = arg.endswith("At") or arg in OCCURRENCE_DATES
+            # the instant the event happens; a scheduled or due time (scheduledStart,
+            # publishDate, expirationDate) is not now, and stays a prompt
+            occurrence = (arg.endswith("At") or arg.lower().endswith("timestamp")
+                          or arg in OCCURRENCE_DATES)
             in_command = clause.get("id", "").startswith("command ")
-            if ftype == "TimeStamp" or (dates and in_command and occurrence
+            if (ftype == "TimeStamp" and occurrence) or (dates and in_command and occurrence
                                         and ftype in ("Date", "DateTime")):
                 c, fix = "NOW", "system.now"
             elif binding and mfields.get(arg) == ftype:
