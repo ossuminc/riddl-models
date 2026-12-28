@@ -610,6 +610,103 @@ event-sourced entity Stream as router is {
       |State data for active stream.
     }
   }
+  record PausedStateData is {
+    streamId: StreamId with {
+      briefly "Stream"
+      described as {
+        |Stream ID.
+      }
+    }
+    subscriberId: SubscriberId with {
+      briefly "Subscriber"
+      described as {
+        |Subscriber ID.
+      }
+    }
+    profileId: ProfileId with {
+      briefly "Profile"
+      described as {
+        |Profile ID.
+      }
+    }
+    content: StreamingContent with {
+      briefly "Content"
+      described as {
+        |Stream content.
+      }
+    }
+    device: PlaybackDevice with {
+      briefly "Device"
+      described as {
+        |Playback device.
+      }
+    }
+    status: StreamStatus with {
+      briefly "Status"
+      described as {
+        |Current status.
+      }
+    }
+    quality: StreamQuality with {
+      briefly "Quality"
+      described as {
+        |Current quality.
+      }
+    }
+    position: Duration with {
+      briefly "Position"
+      described as {
+        |Current position.
+      }
+    }
+    startedAt: TimeStamp with {
+      briefly "Started"
+      described as {
+        |Start time.
+      }
+    }
+    lastActivityAt: TimeStamp with {
+      briefly "Activity"
+      described as {
+        |Last activity.
+      }
+    }
+    lastMetrics: StreamMetrics? with {
+      briefly "lastMetrics"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lastError: StreamErrorOccurred? with {
+      briefly "lastError"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    recommendations: Recommendation* with {
+      briefly "recommendations"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    streamUrl: URL? with {
+      briefly "streamUrl"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    streamUrlExpiresAt: TimeStamp? with {
+      briefly "streamUrlExpiresAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "PausedState data"
+    described as {
+      |The stream while it is in PausedState.
+    }
+  }
   record EndedStateData is {
     streamId: StreamId with {
       briefly "Stream"
@@ -705,9 +802,7 @@ event-sourced entity Stream as router is {
         yield event StreamPaused(streamId = pauseStream.streamId, position = pauseStream.position, pausedAt = system.now)
       }
       on streamPaused: event StreamPaused is {
-        set field Stream.ActiveState.position to streamPaused.position
-        set field Stream.ActiveState.status to StreamStatus.Paused
-        set field Stream.ActiveState.lastActivityAt to streamPaused.pausedAt
+        morph entity StreamContext.Stream to state StreamContext.Stream.PausedState with record Stream.PausedStateData(streamId = ActiveStateData.streamId, subscriberId = ActiveStateData.subscriberId, profileId = ActiveStateData.profileId, content = ActiveStateData.content, device = ActiveStateData.device, status = ActiveStateData.status, quality = ActiveStateData.quality, position = streamPaused.position, startedAt = ActiveStateData.startedAt, lastActivityAt = streamPaused.pausedAt, lastMetrics = ActiveStateData.lastMetrics, lastError = ActiveStateData.lastError, recommendations = ActiveStateData.recommendations, streamUrl = ActiveStateData.streamUrl, streamUrlExpiresAt = ActiveStateData.streamUrlExpiresAt)
       }
       on reportMetrics: command ReportMetrics is {
         yield event MetricsReported(streamId = reportMetrics.streamId, metrics = reportMetrics.metrics, reportedAt = system.now)
@@ -728,13 +823,6 @@ event-sourced entity Stream as router is {
       on streamErrorOccurred: event StreamErrorOccurred is {
         set field Stream.ActiveState.status to StreamStatus.Error
         set field Stream.ActiveState.lastError to streamErrorOccurred
-      }
-      on resumeStream: command ResumeStream is {
-        yield event StreamResumed(streamId = resumeStream.streamId, resumedAt = system.now)
-      }
-      on streamResumed: event StreamResumed is {
-        set field Stream.ActiveState.status to StreamStatus.Playing
-        set field Stream.ActiveState.lastActivityAt to streamResumed.resumedAt
       }
       on recordRecommendations: command RecordRecommendations is {
         yield event RecommendationsRecorded(streamId = recordRecommendations.streamId, recommendations = recordRecommendations.recommendations, recordedAt = system.now)
@@ -759,6 +847,32 @@ event-sourced entity Stream as router is {
     briefly "Active state"
     described as {
       |Stream is active.
+    }
+  }
+  state PausedState of record Stream.PausedStateData is {
+    initial handler PausedStateHandler is {
+      on resumeStream: command ResumeStream is {
+        yield event StreamResumed(streamId = resumeStream.streamId, resumedAt = system.now)
+      }
+      on streamResumed: event StreamResumed is {
+        morph entity StreamContext.Stream to state StreamContext.Stream.ActiveState with record Stream.ActiveStateData(streamId = PausedStateData.streamId, subscriberId = PausedStateData.subscriberId, profileId = PausedStateData.profileId, content = PausedStateData.content, device = PausedStateData.device, status = StreamStatus.Playing, quality = PausedStateData.quality, position = PausedStateData.position, startedAt = PausedStateData.startedAt, lastActivityAt = streamResumed.resumedAt, lastMetrics = PausedStateData.lastMetrics, lastError = PausedStateData.lastError, recommendations = PausedStateData.recommendations, streamUrl = PausedStateData.streamUrl, streamUrlExpiresAt = PausedStateData.streamUrlExpiresAt)
+      }
+      on endStream: command EndStream is {
+        yield event StreamEnded(streamId = endStream.streamId, finalPosition = endStream.finalPosition, reason = endStream.reason, watchTime = endStream.watchTime, endedAt = system.now)
+      }
+      on streamEnded: event StreamEnded is {
+        morph entity StreamContext.Stream to state StreamContext.Stream.EndedState with record Stream.EndedStateData(streamId = streamEnded.streamId, finalPosition = streamEnded.finalPosition, subscriberId = PausedStateData.subscriberId, content = PausedStateData.content, watchTime = streamEnded.watchTime, startedAt = PausedStateData.startedAt, endedAt = streamEnded.endedAt)
+      }
+    } with {
+      briefly "While PausedState"
+      described as {
+        |The commands and folds accepted while the stream is in PausedState.
+      }
+    }
+  } with {
+    briefly "PausedState state"
+    described as {
+      |Entered from ActiveState by StreamPaused; it holds everything ActiveState held, so StreamResumed restores it.
     }
   }
   state EndedState of record Stream.EndedStateData with {

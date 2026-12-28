@@ -598,6 +598,79 @@ event-sourced entity TradingOrder as router is {
         |Recorded by the fold of the event that sets it; empty until then.
       }
     }
+  } with {
+    briefly "Open state data"
+    described as {
+      |State for open order.
+    }
+  }
+  record SuspendedStateData is {
+    orderId: OrderId with {
+      briefly "Order"
+      described as {
+        |Order ID.
+      }
+    }
+    details: OrderDetails with {
+      briefly "Details"
+      described as {
+        |Order details.
+      }
+    }
+    status: OrderStatus with {
+      briefly "Status"
+      described as {
+        |Order status.
+      }
+    }
+    assignedBrokerOrderId: String(1,50)? with {
+      briefly "Broker ID"
+      described as {
+        |Broker reference.
+      }
+    }
+    partialExecutions: Execution* with {
+      briefly "Executions"
+      described as {
+        |Order executions.
+      }
+    }
+    filledQuantity: Natural with {
+      briefly "Filled"
+      described as {
+        |Quantity filled.
+      }
+    }
+    remainingQuantity: Natural with {
+      briefly "Remaining"
+      described as {
+        |Quantity remaining.
+      }
+    }
+    avgPrice: Decimal(12,4) with {
+      briefly "Avg price"
+      described as {
+        |Average fill price.
+      }
+    }
+    placedBy: String(1,100) with {
+      briefly "Placed by"
+      described as {
+        |Trader.
+      }
+    }
+    placedAt: TimeStamp with {
+      briefly "Placed"
+      described as {
+        |Placement time.
+      }
+    }
+    amendments: OrderAmended* with {
+      briefly "amendments"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
     suspensionReason: String(1,200)? with {
       briefly "suspensionReason"
       described as {
@@ -605,9 +678,9 @@ event-sourced entity TradingOrder as router is {
       }
     }
   } with {
-    briefly "Open state data"
+    briefly "SuspendedState data"
     described as {
-      |State for open order.
+      |The tradingorder while it is in SuspendedState.
     }
   }
   record FilledStateData is {
@@ -808,19 +881,11 @@ event-sourced entity TradingOrder as router is {
       on orderAmended: event OrderAmended is {
         append orderAmended to field TradingOrder.OpenState.amendments
       }
-      on resumeOrder: command ResumeOrder is {
-        yield event OrderResumed(orderId = resumeOrder.orderId, resumedAt = system.now)
-      }
-      on orderResumed: event OrderResumed is {
-        set field TradingOrder.OpenState.status to when OpenStateData.filledQuantity == 0 then OrderStatus.Accepted else OrderStatus.PartiallyFilled end
-        set field TradingOrder.OpenState.suspensionReason to empty
-      }
       on suspendOrder: command SuspendOrder is {
         yield event OrderSuspended(orderId = suspendOrder.orderId, suspensionReason = suspendOrder.suspensionReason, suspendedAt = system.now)
       }
       on orderSuspended: event OrderSuspended is {
-        set field TradingOrder.OpenState.status to OrderStatus.Suspended
-        set field TradingOrder.OpenState.suspensionReason to orderSuspended.suspensionReason
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.SuspendedState with record TradingOrder.SuspendedStateData(orderId = OpenStateData.orderId, details = OpenStateData.details, status = OpenStateData.status, assignedBrokerOrderId = OpenStateData.assignedBrokerOrderId, partialExecutions = OpenStateData.partialExecutions, filledQuantity = OpenStateData.filledQuantity, remainingQuantity = OpenStateData.remainingQuantity, avgPrice = OpenStateData.avgPrice, placedBy = OpenStateData.placedBy, placedAt = OpenStateData.placedAt, amendments = OpenStateData.amendments, suspensionReason = orderSuspended.suspensionReason)
       }
     } with {
       briefly "While OpenState"
@@ -832,6 +897,38 @@ event-sourced entity TradingOrder as router is {
     briefly "Open state"
     described as {
       |Order is open and active in the market.
+    }
+  }
+  state SuspendedState of record TradingOrder.SuspendedStateData is {
+    initial handler SuspendedStateHandler is {
+      on resumeOrder: command ResumeOrder is {
+        yield event OrderResumed(orderId = resumeOrder.orderId, resumedAt = system.now)
+      }
+      on orderResumed: event OrderResumed is {
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.OpenState with record TradingOrder.OpenStateData(orderId = SuspendedStateData.orderId, details = SuspendedStateData.details, status = when SuspendedStateData.filledQuantity == 0 then OrderStatus.Accepted else OrderStatus.PartiallyFilled end, assignedBrokerOrderId = SuspendedStateData.assignedBrokerOrderId, partialExecutions = SuspendedStateData.partialExecutions, filledQuantity = SuspendedStateData.filledQuantity, remainingQuantity = SuspendedStateData.remainingQuantity, avgPrice = SuspendedStateData.avgPrice, placedBy = SuspendedStateData.placedBy, placedAt = SuspendedStateData.placedAt, amendments = SuspendedStateData.amendments)
+      }
+      on cancelOrder: command CancelOrder is {
+        yield event OrderCanceled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, canceledBy = cancelOrder.canceledBy, canceledAt = system.now, filledQuantity = SuspendedStateData.filledQuantity, closedReason = cancelOrder.closedReason, closedAt = system.now)
+      }
+      on orderCanceled: event OrderCanceled is {
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = orderCanceled.orderId, details = SuspendedStateData.details, finalStatus = OrderStatus.Canceled, priorExecutions = empty, filledQuantity = SuspendedStateData.filledQuantity, closedReason = orderCanceled.closedReason, closedAt = orderCanceled.closedAt)
+      }
+      on expireOrder: command ExpireOrder is {
+        yield event OrderExpired(orderId = expireOrder.orderId, expiredAt = expireOrder.expiredAt, filledQuantity = SuspendedStateData.filledQuantity)
+      }
+      on orderExpired: event OrderExpired is {
+        morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.ClosedState with record TradingOrder.ClosedStateData(orderId = orderExpired.orderId, details = SuspendedStateData.details, finalStatus = OrderStatus.Expired, priorExecutions = empty, filledQuantity = SuspendedStateData.filledQuantity, closedReason = "Expired before it filled", closedAt = orderExpired.expiredAt)
+      }
+    } with {
+      briefly "While SuspendedState"
+      described as {
+        |The commands and folds accepted while the tradingorder is in SuspendedState.
+      }
+    }
+  } with {
+    briefly "SuspendedState state"
+    described as {
+      |Entered from OpenState by OrderSuspended; it holds everything OpenState held, so OrderResumed restores it.
     }
   }
   state FilledState of record TradingOrder.FilledStateData with {
@@ -849,7 +946,7 @@ event-sourced entity TradingOrder as router is {
   // Handler
   handler OrderHandler is {
     on init(details: type OrderDetails, placedBy: String(1,100), placedAt: TimeStamp) is {
-      morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.OpenState with record TradingOrder.OpenStateData(orderId = self.id, details = details, placedBy = placedBy, status = OrderStatus.New, assignedBrokerOrderId = empty, partialExecutions = empty, filledQuantity = prompt("the filled quantity of this open state data"), remainingQuantity = prompt("the remaining quantity of this open state data"), avgPrice = prompt("the avg price of this open state data"), placedAt = placedAt, amendments = empty, suspensionReason = empty)
+      morph entity OrderContext.TradingOrder to state OrderContext.TradingOrder.OpenState with record TradingOrder.OpenStateData(orderId = self.id, details = details, placedBy = placedBy, status = OrderStatus.New, assignedBrokerOrderId = empty, partialExecutions = empty, filledQuantity = prompt("the filled quantity of this open state data"), remainingQuantity = prompt("the remaining quantity of this open state data"), avgPrice = prompt("the avg price of this open state data"), placedAt = placedAt, amendments = empty)
       send event OrderPlaced(orderId = self.id, details = details, placedBy = placedBy, placedAt = placedAt) to outlet OrderContext.TradingOrder.TradingOrderEvents
     }
     on getTradingOrder: query GetTradingOrder is {

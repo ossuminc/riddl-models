@@ -531,6 +531,61 @@ event-sourced entity Settlement as router is {
         |Recorded by the fold of the event that sets it; empty until then.
       }
     }
+  } with {
+    briefly "Pending state data"
+    described as {
+      |State for pending settlement.
+    }
+  }
+  record PendingOnHoldStateData is {
+    settlementId: SettlementId with {
+      briefly "Settlement"
+      described as {
+        |Settlement ID.
+      }
+    }
+    trade: TradeDetails with {
+      briefly "Trade"
+      described as {
+        |Trade details.
+      }
+    }
+    status: SettlementStatus with {
+      briefly "Status"
+      described as {
+        |Settlement status.
+      }
+    }
+    matchingResult: MatchingInfo? with {
+      briefly "Matching"
+      described as {
+        |Match info.
+      }
+    }
+    affirmed: Boolean with {
+      briefly "Affirmed"
+      described as {
+        |Is affirmed.
+      }
+    }
+    initiatedAt: TimeStamp with {
+      briefly "Initiated"
+      described as {
+        |Initiation time.
+      }
+    }
+    retryCount: Whole with {
+      briefly "Retries"
+      described as {
+        |Number of failed attempts so far; RetrySettlement adds one.
+      }
+    }
+    affirmedBy: CounterpartyId? with {
+      briefly "affirmedBy"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
     holdReason: String(1,200)? with {
       briefly "holdReason"
       described as {
@@ -538,12 +593,67 @@ event-sourced entity Settlement as router is {
       }
     }
   } with {
-    briefly "Pending state data"
+    briefly "PendingOnHoldState data"
     described as {
-      |State for pending settlement.
+      |The settlement while it is in PendingOnHoldState.
     }
   }
   record InProcessStateData is {
+    settlementId: SettlementId with {
+      briefly "Settlement"
+      described as {
+        |Settlement ID.
+      }
+    }
+    trade: TradeDetails with {
+      briefly "Trade"
+      described as {
+        |Trade details.
+      }
+    }
+    status: SettlementStatus with {
+      briefly "Status"
+      described as {
+        |Settlement status.
+      }
+    }
+    instructions: SettlementInstruction+ with {
+      briefly "Instructions"
+      described as {
+        |Sent instructions.
+      }
+    }
+    settledQuantity: Whole with {
+      briefly "Settled qty"
+      described as {
+        |Quantity settled.
+      }
+    }
+    settledAmount: Decimal(15,2) with {
+      briefly "Settled amt"
+      described as {
+        |Amount settled.
+      }
+    }
+    instructionsSentAt: TimeStamp with {
+      briefly "Sent"
+      described as {
+        |Instructions sent time.
+      }
+    }
+    retryCount: Whole with {
+      briefly "Retries"
+      described as {
+        |Number of failed attempts so far; RetrySettlement adds one.
+      }
+    }
+  } with {
+    briefly "In process state data"
+    described as {
+      |State for in-process settlement.
+    }
+  }
+  record InProcessOnHoldStateData is {
     settlementId: SettlementId with {
       briefly "Settlement"
       described as {
@@ -599,9 +709,9 @@ event-sourced entity Settlement as router is {
       }
     }
   } with {
-    briefly "In process state data"
+    briefly "InProcessOnHoldState data"
     described as {
-      |State for in-process settlement.
+      |The settlement while it is in InProcessOnHoldState.
     }
   }
   record SettledStateData is {
@@ -733,7 +843,7 @@ event-sourced entity Settlement as router is {
         yield event SettlementCanceled(settlementId = cancelSettlement.settlementId, reason = cancelSettlement.reason, canceledAt = system.now, failure = cancelSettlement.failure)
       }
       on instructionsSent: event InstructionsSent is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = instructionsSent.settlementId, instructions = instructionsSent.instructions, trade = PendingStateData.trade, status = PendingStateData.status, settledQuantity = 0, settledAmount = 0, instructionsSentAt = instructionsSent.instructionsSentAt, retryCount = PendingStateData.retryCount, holdReason = empty)
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = instructionsSent.settlementId, instructions = instructionsSent.instructions, trade = PendingStateData.trade, status = PendingStateData.status, settledQuantity = 0, settledAmount = 0, instructionsSentAt = instructionsSent.instructionsSentAt, retryCount = PendingStateData.retryCount)
       }
       on settlementCanceled: event SettlementCanceled is {
         morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = settlementCanceled.settlementId, trade = PendingStateData.trade, failure = settlementCanceled.failure, settledQuantity = 0, retryCount = PendingStateData.retryCount, status = SettlementStatus.Failed)
@@ -744,18 +854,11 @@ event-sourced entity Settlement as router is {
       on tradeMatched: event TradeMatched is {
         set field Settlement.PendingState.matchingResult to tradeMatched.matching
       }
-      on releaseHold: command ReleaseHold is {
-        yield event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now)
-      }
-      on holdReleased: event HoldReleased is {
-        set field Settlement.PendingState.holdReason to empty
-      }
       on holdSettlement: command HoldSettlement is {
         yield event SettlementOnHold(settlementId = holdSettlement.settlementId, reason = holdSettlement.reason, heldAt = system.now)
       }
       on settlementOnHold: event SettlementOnHold is {
-        set field Settlement.PendingState.status to SettlementStatus.OnHold
-        set field Settlement.PendingState.holdReason to settlementOnHold.reason
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingOnHoldState with record Settlement.PendingOnHoldStateData(settlementId = PendingStateData.settlementId, trade = PendingStateData.trade, status = PendingStateData.status, matchingResult = PendingStateData.matchingResult, affirmed = PendingStateData.affirmed, initiatedAt = PendingStateData.initiatedAt, retryCount = PendingStateData.retryCount, affirmedBy = PendingStateData.affirmedBy, holdReason = settlementOnHold.reason)
       }
       on affirmTrade: command AffirmTrade is {
         yield event TradeAffirmed(settlementId = affirmTrade.settlementId, affirmedBy = affirmTrade.affirmedBy, affirmedAt = system.now)
@@ -775,6 +878,32 @@ event-sourced entity Settlement as router is {
     briefly "Pending state"
     described as {
       |Settlement is pending matching and affirmation.
+    }
+  }
+  state PendingOnHoldState of record Settlement.PendingOnHoldStateData is {
+    initial handler PendingOnHoldStateHandler is {
+      on releaseHold: command ReleaseHold is {
+        yield event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now)
+      }
+      on holdReleased: event HoldReleased is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = PendingOnHoldStateData.settlementId, trade = PendingOnHoldStateData.trade, status = PendingOnHoldStateData.status, matchingResult = PendingOnHoldStateData.matchingResult, affirmed = PendingOnHoldStateData.affirmed, initiatedAt = PendingOnHoldStateData.initiatedAt, retryCount = PendingOnHoldStateData.retryCount, affirmedBy = PendingOnHoldStateData.affirmedBy)
+      }
+      on cancelSettlement: command CancelSettlement is {
+        yield event SettlementCanceled(settlementId = cancelSettlement.settlementId, reason = cancelSettlement.reason, canceledAt = system.now, failure = cancelSettlement.failure)
+      }
+      on settlementCanceled: event SettlementCanceled is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = settlementCanceled.settlementId, trade = PendingOnHoldStateData.trade, failure = settlementCanceled.failure, settledQuantity = 0, retryCount = PendingOnHoldStateData.retryCount, status = SettlementStatus.Failed)
+      }
+    } with {
+      briefly "While PendingOnHoldState"
+      described as {
+        |The commands and folds accepted while the settlement is in PendingOnHoldState.
+      }
+    }
+  } with {
+    briefly "PendingOnHoldState state"
+    described as {
+      |Entered from PendingState by SettlementOnHold; it holds everything PendingState held, so HoldReleased restores it.
     }
   }
   state InProcessState of record Settlement.InProcessStateData is {
@@ -799,18 +928,11 @@ event-sourced entity Settlement as router is {
         set field Settlement.InProcessState.settledAmount to InProcessStateData.settledAmount + partialSettlementRecorded.partialConfirmation.settledAmount
         set field Settlement.InProcessState.status to SettlementStatus.PartiallySettled
       }
-      on releaseHold: command ReleaseHold is {
-        yield event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now)
-      }
-      on holdReleased: event HoldReleased is {
-        set field Settlement.InProcessState.holdReason to empty
-      }
       on holdSettlement: command HoldSettlement is {
         yield event SettlementOnHold(settlementId = holdSettlement.settlementId, reason = holdSettlement.reason, heldAt = system.now)
       }
       on settlementOnHold: event SettlementOnHold is {
-        set field Settlement.InProcessState.status to SettlementStatus.OnHold
-        set field Settlement.InProcessState.holdReason to settlementOnHold.reason
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessOnHoldState with record Settlement.InProcessOnHoldStateData(settlementId = InProcessStateData.settlementId, trade = InProcessStateData.trade, status = InProcessStateData.status, instructions = InProcessStateData.instructions, settledQuantity = InProcessStateData.settledQuantity, settledAmount = InProcessStateData.settledAmount, instructionsSentAt = InProcessStateData.instructionsSentAt, retryCount = InProcessStateData.retryCount, holdReason = settlementOnHold.reason)
       }
     } with {
       briefly "While InProcessState"
@@ -822,6 +944,32 @@ event-sourced entity Settlement as router is {
     briefly "In process state"
     described as {
       |Settlement instructions have been sent for processing.
+    }
+  }
+  state InProcessOnHoldState of record Settlement.InProcessOnHoldStateData is {
+    initial handler InProcessOnHoldStateHandler is {
+      on releaseHold: command ReleaseHold is {
+        yield event HoldReleased(settlementId = releaseHold.settlementId, releasedAt = system.now)
+      }
+      on holdReleased: event HoldReleased is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.InProcessState with record Settlement.InProcessStateData(settlementId = InProcessOnHoldStateData.settlementId, trade = InProcessOnHoldStateData.trade, status = InProcessOnHoldStateData.status, instructions = InProcessOnHoldStateData.instructions, settledQuantity = InProcessOnHoldStateData.settledQuantity, settledAmount = InProcessOnHoldStateData.settledAmount, instructionsSentAt = InProcessOnHoldStateData.instructionsSentAt, retryCount = InProcessOnHoldStateData.retryCount)
+      }
+      on failSettlement: command FailSettlement is {
+        yield event SettlementFailed(settlementId = failSettlement.settlementId, failure = failSettlement.failure)
+      }
+      on settlementFailed: event SettlementFailed is {
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.FailedState with record Settlement.FailedStateData(settlementId = settlementFailed.settlementId, failure = settlementFailed.failure, trade = InProcessOnHoldStateData.trade, settledQuantity = InProcessOnHoldStateData.settledQuantity, retryCount = InProcessOnHoldStateData.retryCount, status = SettlementStatus.Failed)
+      }
+    } with {
+      briefly "While InProcessOnHoldState"
+      described as {
+        |The commands and folds accepted while the settlement is in InProcessOnHoldState.
+      }
+    }
+  } with {
+    briefly "InProcessOnHoldState state"
+    described as {
+      |Entered from InProcessState by SettlementOnHold; it holds everything InProcessState held, so HoldReleased restores it.
     }
   }
   state SettledState of record Settlement.SettledStateData with {
@@ -836,7 +984,7 @@ event-sourced entity Settlement as router is {
         yield event SettlementRetried(settlementId = retrySettlement.settlementId, newSettlementDate = retrySettlement.newSettlementDate, retriedAt = system.now, initiatedAt = system.now)
       }
       on settlementRetried: event SettlementRetried is {
-        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = settlementRetried.settlementId, trade = FailedStateData.trade, status = SettlementStatus.Pending, matchingResult = empty, affirmed = false, initiatedAt = settlementRetried.initiatedAt, retryCount = FailedStateData.retryCount + 1, affirmedBy = empty, holdReason = empty)
+        morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = settlementRetried.settlementId, trade = FailedStateData.trade, status = SettlementStatus.Pending, matchingResult = empty, affirmed = false, initiatedAt = settlementRetried.initiatedAt, retryCount = FailedStateData.retryCount + 1, affirmedBy = empty)
       }
     } with {
       briefly "While FailedState"
@@ -853,7 +1001,7 @@ event-sourced entity Settlement as router is {
   // Handler
   handler SettlementHandler is {
     on init(trade: type TradeDetails, initiatedAt: TimeStamp) is {
-      morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = self.id, trade = trade, status = SettlementStatus.Pending, matchingResult = empty, affirmed = false, initiatedAt = initiatedAt, retryCount = 0, affirmedBy = empty, holdReason = empty)
+      morph entity SettlementContext.Settlement to state SettlementContext.Settlement.PendingState with record Settlement.PendingStateData(settlementId = self.id, trade = trade, status = SettlementStatus.Pending, matchingResult = empty, affirmed = false, initiatedAt = initiatedAt, retryCount = 0, affirmedBy = empty)
       send event SettlementInitiated(settlementId = self.id, trade = trade, initiatedAt = initiatedAt) to outlet SettlementContext.Settlement.SettlementEvents2
     }
     on getSettlement: query GetSettlement is {

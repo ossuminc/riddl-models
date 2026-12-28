@@ -449,16 +449,35 @@ event-sourced entity Transfer as router is {
         |Submission time.
       }
     }
-    cancellationReason: String(1,200)? with {
+  } with {
+    briefly "Pending state data"
+    described as {
+      |State data for pending transfer.
+    }
+  }
+  record CancelledStateData is {
+    transferId: TransferId with {
+      briefly "Transfer"
+      described as {
+        |Transfer ID.
+      }
+    }
+    cancellationReason: String(1,200) with {
       briefly "cancellationReason"
       described as {
         |Recorded by the fold of the event that sets it; empty until then.
       }
     }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When TransferCancelled happened.
+      }
+    }
   } with {
-    briefly "Pending state data"
+    briefly "CancelledState data"
     described as {
-      |State data for pending transfer.
+      |The transfer while it is in CancelledState.
     }
   }
   record ProcessingStateData is {
@@ -504,16 +523,35 @@ event-sourced entity Transfer as router is {
         |Routing time.
       }
     }
-    returnReason: ReturnReason? with {
+  } with {
+    briefly "Processing state data"
+    described as {
+      |State data for processing transfer.
+    }
+  }
+  record ReturnedStateData is {
+    transferId: TransferId with {
+      briefly "Transfer"
+      described as {
+        |Transfer ID.
+      }
+    }
+    returnReason: ReturnReason with {
       briefly "returnReason"
       described as {
         |Recorded by the fold of the event that sets it; empty until then.
       }
     }
+    returnedAt: TimeStamp with {
+      briefly "returnedAt"
+      described as {
+        |When TransferReturned happened.
+      }
+    }
   } with {
-    briefly "Processing state data"
+    briefly "ReturnedState data"
     described as {
-      |State data for processing transfer.
+      |The transfer while it is in ReturnedState.
     }
   }
   record CompletedStateData is {
@@ -611,7 +649,7 @@ event-sourced entity Transfer as router is {
       }
       on transferRouted: event TransferRouted is {
         when PendingStateData.appliedFees != empty then
-          morph entity TransferContext.Transfer to state TransferContext.Transfer.ProcessingState with record Transfer.ProcessingStateData(transferId = transferRouted.transferId, info = PendingStateData.info, status = TransferStatus.Processing, tracking = transferRouted.tracking, fees = PendingStateData.appliedFees, submittedAt = PendingStateData.submittedAt, routedAt = transferRouted.routedAt, returnReason = empty)
+          morph entity TransferContext.Transfer to state TransferContext.Transfer.ProcessingState with record Transfer.ProcessingStateData(transferId = transferRouted.transferId, info = PendingStateData.info, status = TransferStatus.Processing, tracking = transferRouted.tracking, fees = PendingStateData.appliedFees, submittedAt = PendingStateData.submittedAt, routedAt = transferRouted.routedAt)
         end
       }
       on applyExchangeRate: command ApplyExchangeRate is {
@@ -624,8 +662,7 @@ event-sourced entity Transfer as router is {
         yield event TransferCancelled(transferId = cancelTransfer.transferId, reason = cancelTransfer.reason, cancelledAt = system.now)
       }
       on transferCancelled: event TransferCancelled is {
-        set field Transfer.PendingState.status to TransferStatus.Cancelled
-        set field Transfer.PendingState.cancellationReason to transferCancelled.reason
+        morph entity TransferContext.Transfer to state TransferContext.Transfer.CancelledState with record Transfer.CancelledStateData(transferId = PendingStateData.transferId, cancellationReason = transferCancelled.reason, cancelledAt = transferCancelled.cancelledAt)
       }
       on validateTransfer: command ValidateTransfer is {
         yield event TransferValidated(transferId = validateTransfer.transferId, validatedAt = system.now)
@@ -643,6 +680,12 @@ event-sourced entity Transfer as router is {
     briefly "Pending state"
     described as {
       |Transfer is pending validation and routing.
+    }
+  }
+  state CancelledState of record Transfer.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from PendingState by TransferCancelled. Nothing is accepted here.
     }
   }
   state ProcessingState of record Transfer.ProcessingStateData is {
@@ -663,8 +706,7 @@ event-sourced entity Transfer as router is {
         yield event TransferReturned(transferId = returnTransfer.transferId, returnReason = returnTransfer.returnReason, returnedAt = system.now)
       }
       on transferReturned: event TransferReturned is {
-        set field Transfer.ProcessingState.status to TransferStatus.Returned
-        set field Transfer.ProcessingState.returnReason to transferReturned.returnReason
+        morph entity TransferContext.Transfer to state TransferContext.Transfer.ReturnedState with record Transfer.ReturnedStateData(transferId = ProcessingStateData.transferId, returnReason = transferReturned.returnReason, returnedAt = transferReturned.returnedAt)
       }
     } with {
       briefly "While ProcessingState"
@@ -678,6 +720,12 @@ event-sourced entity Transfer as router is {
       |Transfer is being processed through payment network.
     }
   }
+  state ReturnedState of record Transfer.ReturnedStateData with {
+    briefly "ReturnedState state"
+    described as {
+      |Entered from ProcessingState by TransferReturned. Nothing is accepted here.
+    }
+  }
   state CompletedState of record Transfer.CompletedStateData with {
     briefly "Completed state"
     described as {
@@ -687,7 +735,7 @@ event-sourced entity Transfer as router is {
   // Handler
   handler TransferHandler is {
     on init(info: type TransferInfo, domesticRecipient: type DomesticRecipient?, internationalRecipient: type InternationalRecipient?, customerId: type CustomerId, submittedAt: TimeStamp) is {
-      morph entity TransferContext.Transfer to state TransferContext.Transfer.PendingState with record Transfer.PendingStateData(transferId = self.id, info = info, customerId = customerId, domesticRecipient = domesticRecipient, internationalRecipient = internationalRecipient, status = TransferStatus.Pending, appliedFees = empty, appliedExchangeRate = empty, submittedAt = submittedAt, cancellationReason = empty)
+      morph entity TransferContext.Transfer to state TransferContext.Transfer.PendingState with record Transfer.PendingStateData(transferId = self.id, info = info, customerId = customerId, domesticRecipient = domesticRecipient, internationalRecipient = internationalRecipient, status = TransferStatus.Pending, appliedFees = empty, appliedExchangeRate = empty, submittedAt = submittedAt)
       send event TransferSubmitted(transferId = self.id, info = info, customerId = customerId, submittedAt = submittedAt) to outlet TransferContext.Transfer.TransferEvents2
     }
     on getTransfer: query GetTransfer is {
