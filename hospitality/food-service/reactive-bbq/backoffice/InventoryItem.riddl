@@ -262,6 +262,12 @@ event-sourced entity InventoryItem as router is {
         |When the delivery landed, from which shelf life is counted.
       }
     }
+    inventoryItemStatus: InventoryItemStatus with {
+      briefly "Stock status"
+      described as {
+        |The item's stock status at the new level: out of stock, low against the reorder threshold, or in stock.
+      }
+    }
   } with {
     briefly "Stock received"
     described as {
@@ -293,6 +299,12 @@ event-sourced entity InventoryItem as router is {
       briefly "Remaining"
       described as {
         |Stock level after consumption.
+      }
+    }
+    inventoryItemStatus: InventoryItemStatus with {
+      briefly "Stock status"
+      described as {
+        |The item's stock status at the new level: out of stock, low against the reorder threshold, or in stock.
       }
     }
   } with {
@@ -334,6 +346,12 @@ event-sourced entity InventoryItem as router is {
         |When the correction was booked. Adjustments cluster around
         |stocktakes, which is how reporting recognises a count rather than a
         |loss.
+      }
+    }
+    inventoryItemStatus: InventoryItemStatus with {
+      briefly "Stock status"
+      described as {
+        |The item's stock status at the new level: out of stock, low against the reorder threshold, or in stock.
       }
     }
   } with {
@@ -524,13 +542,13 @@ event-sourced entity InventoryItem as router is {
   }
   initial handler InventoryItemHandler is {
     on receiveStock: command ReceiveStock is {
-      yield event StockReceived(inventoryItemId = receiveStock.inventoryItemId, receivedQuantity = receiveStock.receivedQuantity, receivedUnit = receiveStock.receivedUnit, stockReceivedAt = receiveStock.stockReceivedAt, newStockLevel = InventoryItemStateData.currentStockLevel + receiveStock.receivedQuantity)
+      yield event StockReceived(inventoryItemId = receiveStock.inventoryItemId, receivedQuantity = receiveStock.receivedQuantity, receivedUnit = receiveStock.receivedUnit, stockReceivedAt = receiveStock.stockReceivedAt, newStockLevel = InventoryItemStateData.currentStockLevel + receiveStock.receivedQuantity, inventoryItemStatus = when InventoryItemStateData.currentStockLevel + receiveStock.receivedQuantity <= InventoryItem.EmptyStockLevel then InventoryItemStatus.OutOfStock else when InventoryItemStateData.currentStockLevel + receiveStock.receivedQuantity <= (InventoryItemStateData.configuredReorderThreshold otherwise 0) then InventoryItemStatus.LowStock else InventoryItemStatus.InStock end end)
     }
     on consumeStock: command ConsumeStock is {
-      yield event StockConsumed(inventoryItemId = consumeStock.inventoryItemId, consumedQuantity = consumeStock.consumedQuantity, consumedUnit = consumeStock.consumedUnit, remainingStockLevel = InventoryItemStateData.currentStockLevel - consumeStock.consumedQuantity)
+      yield event StockConsumed(inventoryItemId = consumeStock.inventoryItemId, consumedQuantity = consumeStock.consumedQuantity, consumedUnit = consumeStock.consumedUnit, remainingStockLevel = InventoryItemStateData.currentStockLevel - consumeStock.consumedQuantity, inventoryItemStatus = when InventoryItemStateData.currentStockLevel - consumeStock.consumedQuantity <= InventoryItem.EmptyStockLevel then InventoryItemStatus.OutOfStock else when InventoryItemStateData.currentStockLevel - consumeStock.consumedQuantity <= (InventoryItemStateData.configuredReorderThreshold otherwise 0) then InventoryItemStatus.LowStock else InventoryItemStatus.InStock end end)
     }
     on adjustStock: command AdjustStock is {
-      yield event StockAdjusted(inventoryItemId = adjustStock.inventoryItemId, adjustmentQuantity = adjustStock.adjustmentQuantity, adjustmentReason = adjustStock.adjustmentReason, adjustedStockLevel = InventoryItemStateData.currentStockLevel + adjustStock.adjustmentQuantity, stockAdjustedAt = system.now)
+      yield event StockAdjusted(inventoryItemId = adjustStock.inventoryItemId, adjustmentQuantity = adjustStock.adjustmentQuantity, adjustmentReason = adjustStock.adjustmentReason, adjustedStockLevel = InventoryItemStateData.currentStockLevel + adjustStock.adjustmentQuantity, stockAdjustedAt = system.now, inventoryItemStatus = when InventoryItemStateData.currentStockLevel + adjustStock.adjustmentQuantity <= InventoryItem.EmptyStockLevel then InventoryItemStatus.OutOfStock else when InventoryItemStateData.currentStockLevel + adjustStock.adjustmentQuantity <= (InventoryItemStateData.configuredReorderThreshold otherwise 0) then InventoryItemStatus.LowStock else InventoryItemStatus.InStock end end)
     }
     on setReorderThreshold: command SetReorderThreshold is {
       yield event ReorderThresholdSet(inventoryItemId = setReorderThreshold.inventoryItemId, reorderThreshold = setReorderThreshold.reorderThreshold, reorderUnit = setReorderThreshold.reorderUnit)
@@ -539,38 +557,22 @@ event-sourced entity InventoryItem as router is {
       yield event PurchaseOrderCreated(inventoryItemId = createPurchaseOrder.inventoryItemId, orderQuantity = createPurchaseOrder.orderQuantity, orderUnit = createPurchaseOrder.orderUnit, purchaseOrderCreatedAt = system.now, preferredSupplier = createPurchaseOrder.preferredSupplier)
     }
     on init(givenName: String, givenUnit: type UnitOfMeasure) is {
-      morph entity Inventory.InventoryItem to state Inventory.InventoryItem.TrackedItem with record InventoryItemStateData(inventoryItemId = self.id, inventoryItemName = givenName, currentStockLevel = 0, stockUnit = givenUnit, inventoryItemStatus = InStock, configuredReorderThreshold = empty, preferredSupplier = empty, lastReceivedAt = empty, onOrderQuantity = empty, lastPurchaseOrderCreatedAt = empty)
+      morph entity Inventory.InventoryItem to state Inventory.InventoryItem.TrackedItem with record InventoryItemStateData(inventoryItemId = self.id, inventoryItemName = givenName, currentStockLevel = 0, stockUnit = givenUnit, inventoryItemStatus = InventoryItemStatus.OutOfStock, configuredReorderThreshold = empty, preferredSupplier = empty, lastReceivedAt = empty, onOrderQuantity = empty, lastPurchaseOrderCreatedAt = empty)
       send event InventoryItemInitialized(inventoryItemId = self.id, inventoryItemName = givenName, stockUnit = givenUnit) to outlet Inventory.InventoryItem.InventoryItemEvents2
     }
     on stockReceived: event StockReceived is {
       set field InventoryItem.TrackedItem.currentStockLevel to stockReceived.newStockLevel
       set field InventoryItem.TrackedItem.stockUnit to stockReceived.receivedUnit
       set field InventoryItem.TrackedItem.lastReceivedAt to stockReceived.stockReceivedAt
-      set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.InStock
+      set field InventoryItem.TrackedItem.inventoryItemStatus to stockReceived.inventoryItemStatus
     }
     on stockConsumed: event StockConsumed is {
       set field InventoryItem.TrackedItem.currentStockLevel to stockConsumed.remainingStockLevel
-      when stockConsumed.remainingStockLevel <= InventoryItem.EmptyStockLevel then
-        set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.OutOfStock
-      else
-        when stockConsumed.remainingStockLevel <= (InventoryItem.TrackedItem.configuredReorderThreshold otherwise 0) then
-          set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.LowStock
-        else
-          set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.InStock
-        end
-      end
+      set field InventoryItem.TrackedItem.inventoryItemStatus to stockConsumed.inventoryItemStatus
     }
     on stockAdjusted: event StockAdjusted is {
       set field InventoryItem.TrackedItem.currentStockLevel to stockAdjusted.adjustedStockLevel
-      when stockAdjusted.adjustedStockLevel <= InventoryItem.EmptyStockLevel then
-        set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.OutOfStock
-      else
-        when stockAdjusted.adjustedStockLevel <= (InventoryItem.TrackedItem.configuredReorderThreshold otherwise 0) then
-          set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.LowStock
-        else
-          set field InventoryItem.TrackedItem.inventoryItemStatus to InventoryItemStatus.InStock
-        end
-      end
+      set field InventoryItem.TrackedItem.inventoryItemStatus to stockAdjusted.inventoryItemStatus
     }
     on reorderThresholdSet: event ReorderThresholdSet is {
       set field InventoryItem.TrackedItem.configuredReorderThreshold to reorderThresholdSet.reorderThreshold
