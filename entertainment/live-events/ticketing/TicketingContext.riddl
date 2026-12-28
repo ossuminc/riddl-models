@@ -1,5 +1,6 @@
 // Event Ticketing - Ticketing Context
 context TicketingContext as router is {
+  inlet TicketAnswers is event Ticket.ReservationExpired
   command CreateTicket is {
     eventInfo: EventInfo with {
       briefly "Event info"
@@ -125,34 +126,37 @@ context TicketingContext as router is {
       forward getTicket to outlet TicketingContext.TicketQueriesOut
     }
     on createTicket: command TicketingContext.CreateTicket is {
-      let newTicket = create entity TicketingContext.Ticket(eventInfo = createTicket.eventInfo, seatInfo = createTicket.seatInfo, pricingInfo = createTicket.pricingInfo)
+      let newTicket = create entity TicketingContext.Ticket(eventInfo = createTicket.eventInfo, seatInfo = createTicket.seatInfo, pricingInfo = createTicket.pricingInfo, createdAt = system.now)
       log newTicket
     }
     on reserveTicket: command Ticket.ReserveTicket is {
-      send reserveTicket to outlet TicketingContext.TicketCommandStreamOut
       let expiry: type Ticket.ExpireReservation = prompt("an ExpireReservation naming this ticket, to be reconsidered when the hold runs out")
       send expiry to outlet TicketingContext.TicketCommandStreamOut at reserveTicket.reservedUntil
+      forward reserveTicket to outlet TicketingContext.TicketCommandStreamOut
     }
     on purchaseTicket: command Ticket.PurchaseTicket is {
-      send purchaseTicket to outlet TicketingContext.TicketCommandStreamOut
+      forward purchaseTicket to outlet TicketingContext.TicketCommandStreamOut
     }
     on deliverTicket: command Ticket.DeliverTicket is {
-      send deliverTicket to outlet TicketingContext.TicketCommandStreamOut
+      forward deliverTicket to outlet TicketingContext.TicketCommandStreamOut
     }
     on validateTicket: command Ticket.ValidateTicket is {
-      send validateTicket to outlet TicketingContext.TicketCommandStreamOut
+      forward validateTicket to outlet TicketingContext.TicketCommandStreamOut
     }
     on refundTicket: command Ticket.RefundTicket is {
-      send refundTicket to outlet TicketingContext.TicketCommandStreamOut
+      forward refundTicket to outlet TicketingContext.TicketCommandStreamOut
     }
     on cancelTicket: command Ticket.CancelTicket is {
-      send cancelTicket to outlet TicketingContext.TicketCommandStreamOut
+      forward cancelTicket to outlet TicketingContext.TicketCommandStreamOut
     }
     on expireReservation: command Ticket.ExpireReservation is {
-      send expireReservation to outlet TicketingContext.TicketCommandStreamOut
+      forward expireReservation to outlet TicketingContext.TicketCommandStreamOut
     }
     on ticketResult: result Ticket.TicketResult is {
       send ticketResult to outlet TicketingContext.TicketResultStreamOut
+    }
+    on reservationExpired: event Ticket.ReservationExpired is {
+      log reservationExpired
     }
     on other is {
       error "Unexpected message at the TicketingContext boundary"
@@ -167,7 +171,8 @@ context TicketingContext as router is {
   }
   connector 'TicketCommand Stream Intake' is from outlet TicketingContext.TicketCommandStreamOut to inlet TicketingContext.Ticket.TicketCommands
   connector 'TicketResult Stream Egress' is from outlet TicketingContext.Ticket.TicketReplies to inlet TicketingContext.TicketResultStreamIn
-  adaptor FromPaymentGateway from context PaymentGateway as flow is { 
+  adaptor FromPaymentGateway from context PaymentGateway as merge is { 
+    inlet TicketAnswers is type TicketEvent
     inlet FromPaymentGatewayIn is type PaymentGateway.PaymentGatewayEvent
     outlet FromPaymentGatewayToTicketingContext is type TicketingContext.FromPaymentGatewayCommand
     handler FromPaymentGatewayHandler is {
@@ -178,6 +183,12 @@ context TicketingContext as router is {
       on refundProcessed: event PaymentGateway.RefundProcessed is {
         let item0: type Ticket.RefundTicket = prompt("translate the refundProcessed event into a RefundTicket, money actually returned is what makes the ticket refunded")
         send item0 to outlet TicketingContext.FromPaymentGateway.FromPaymentGatewayToTicketingContext
+      }
+      on ticketPurchased: event Ticket.TicketPurchased is {
+        log ticketPurchased
+      }
+      on ticketRefunded: event Ticket.TicketRefunded is {
+        log ticketRefunded
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentGateway"
@@ -221,7 +232,8 @@ context TicketingContext as router is {
       |The model's side of the PaymentGateway conversation.
     }
   }
-  adaptor FromVenueSystem from context VenueSystem as flow is { 
+  adaptor FromVenueSystem from context VenueSystem as merge is { 
+    inlet TicketAnswers is type TicketEvent
     inlet FromVenueSystemIn is type VenueSystem.VenueSystemEvent
     outlet FromVenueSystemToTicketingContext is type TicketingContext.FromVenueSystemCommand
     handler FromVenueSystemHandler is {
@@ -232,6 +244,12 @@ context TicketingContext as router is {
       on seatReserved: event VenueSystem.SeatReserved is {
         let item0: type Ticket.ReserveTicket = prompt("translate the seatReserved event into a ReserveTicket, the venue holding the seat is what a ticket reservation rests on")
         send item0 to outlet TicketingContext.FromVenueSystem.FromVenueSystemToTicketingContext
+      }
+      on reservationExpired: event Ticket.ReservationExpired is {
+        log reservationExpired
+      }
+      on ticketReserved: event Ticket.TicketReserved is {
+        log ticketReserved
       }
       on other is {
         error "Unexpected message for adaptor FromVenueSystem"
@@ -817,7 +835,13 @@ context TicketingContext as router is {
       |Ticket sales and entry analytics.
     }
   }
+  connector 'TicketingContext Ticket Answers' is from outlet TicketingContext.TicketEventSplit.TicketEventSplitToTicketingContext to inlet TicketingContext.TicketAnswers
+  connector 'FromPaymentGateway Ticket Answers' is from outlet TicketingContext.TicketEventSplit.TicketEventSplitToFromPaymentGateway to inlet TicketingContext.FromPaymentGateway.TicketAnswers
+  connector 'FromVenueSystem Ticket Answers' is from outlet TicketingContext.TicketEventSplit.TicketEventSplitToFromVenueSystem to inlet TicketingContext.FromVenueSystem.TicketAnswers
   streamlet TicketEventSplit as split is {
+    outlet TicketEventSplitToTicketingContext is event Ticket.ReservationExpired
+    outlet TicketEventSplitToFromPaymentGateway is type TicketEvent
+    outlet TicketEventSplitToFromVenueSystem is type TicketEvent
     outlet TicketEventSplitToToVenueSystem is type TicketEvent
     outlet TicketEventSplitToToPaymentGateway is type TicketEvent
     inlet TicketEventSplitIn is type TicketEvent
@@ -828,10 +852,12 @@ context TicketingContext as router is {
         send ticketCreated to outlet TicketEventSplitToToVenueSystem
       }
       on ticketReserved: event Ticket.TicketReserved is {
+        send ticketReserved to outlet TicketEventSplitToFromVenueSystem
         send ticketReserved to outlet TicketEventSplitToTicketingMetrics
         send ticketReserved to outlet TicketEventSplitToToVenueSystem
       }
       on ticketPurchased: event Ticket.TicketPurchased is {
+        send ticketPurchased to outlet TicketEventSplitToFromPaymentGateway
         send ticketPurchased to outlet TicketEventSplitToTicketingMetrics
         send ticketPurchased to outlet TicketEventSplitToToPaymentGateway
       }
@@ -842,6 +868,7 @@ context TicketingContext as router is {
         send ticketValidated to outlet TicketEventSplitToTicketingMetrics
       }
       on ticketRefunded: event Ticket.TicketRefunded is {
+        send ticketRefunded to outlet TicketEventSplitToFromPaymentGateway
         send ticketRefunded to outlet TicketEventSplitToTicketingMetrics
         send ticketRefunded to outlet TicketEventSplitToToPaymentGateway
       }
@@ -850,6 +877,8 @@ context TicketingContext as router is {
         send ticketCancelled to outlet TicketEventSplitToToVenueSystem
       }
       on reservationExpired: event Ticket.ReservationExpired is {
+        send reservationExpired to outlet TicketEventSplitToTicketingContext
+        send reservationExpired to outlet TicketEventSplitToFromVenueSystem
         send reservationExpired to outlet TicketEventSplitToTicketingMetrics
         send reservationExpired to outlet TicketEventSplitToToVenueSystem
       }

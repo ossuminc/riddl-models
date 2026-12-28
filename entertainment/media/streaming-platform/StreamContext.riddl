@@ -139,35 +139,35 @@ context StreamContext as router is {
       forward getStream to outlet StreamContext.StreamQueriesOut
     }
     on recordRecommendations: command Stream.RecordRecommendations is {
-      send recordRecommendations to outlet StreamContext.StreamCommandStreamOut
+      forward recordRecommendations to outlet StreamContext.StreamCommandStreamOut
     }
     on recordStreamUrl: command Stream.RecordStreamUrl is {
-      send recordStreamUrl to outlet StreamContext.StreamCommandStreamOut
+      forward recordStreamUrl to outlet StreamContext.StreamCommandStreamOut
     }
     on startStream: command StreamContext.StartStream is {
-      let newStream = create entity StreamContext.Stream(subscriberId = startStream.subscriberId, profileId = startStream.profileId, content = startStream.content, device = startStream.device, quality = startStream.quality)
+      let newStream = create entity StreamContext.Stream(subscriberId = startStream.subscriberId, profileId = startStream.profileId, content = startStream.content, device = startStream.device, quality = startStream.quality, startedAt = system.now)
       log newStream
     }
     on pauseStream: command Stream.PauseStream is {
-      send pauseStream to outlet StreamContext.StreamCommandStreamOut
+      forward pauseStream to outlet StreamContext.StreamCommandStreamOut
     }
     on resumeStream: command Stream.ResumeStream is {
-      send resumeStream to outlet StreamContext.StreamCommandStreamOut
+      forward resumeStream to outlet StreamContext.StreamCommandStreamOut
     }
     on seekPosition: command Stream.SeekPosition is {
-      send seekPosition to outlet StreamContext.StreamCommandStreamOut
+      forward seekPosition to outlet StreamContext.StreamCommandStreamOut
     }
     on changeQuality: command Stream.ChangeQuality is {
-      send changeQuality to outlet StreamContext.StreamCommandStreamOut
+      forward changeQuality to outlet StreamContext.StreamCommandStreamOut
     }
     on reportMetrics: command Stream.ReportMetrics is {
-      send reportMetrics to outlet StreamContext.StreamCommandStreamOut
+      forward reportMetrics to outlet StreamContext.StreamCommandStreamOut
     }
     on endStream: command Stream.EndStream is {
-      send endStream to outlet StreamContext.StreamCommandStreamOut
+      forward endStream to outlet StreamContext.StreamCommandStreamOut
     }
     on reportError: command Stream.ReportError is {
-      send reportError to outlet StreamContext.StreamCommandStreamOut
+      forward reportError to outlet StreamContext.StreamCommandStreamOut
     }
     on streamResult: result Stream.StreamResult is {
       send streamResult to outlet StreamContext.StreamResultStreamOut
@@ -196,7 +196,8 @@ context StreamContext as router is {
   connector 'FromVideoPlayer Intake' is from outlet StreamContext.FromVideoPlayer.FromVideoPlayerToStreamContext to inlet StreamContext.StreamContextFromVideoPlayer with {
     briefly "What FromVideoPlayer makes of that news, on its way in"
   }
-  adaptor FromVideoPlayer from context VideoPlayer as flow is { 
+  adaptor FromVideoPlayer from context VideoPlayer as merge is { 
+    inlet StreamAnswers is type StreamEvent
     inlet FromVideoPlayerIn is type VideoPlayer.VideoPlayerEvent
     outlet FromVideoPlayerToStreamContext is type StreamContext.FromVideoPlayerCommand
     handler FromVideoPlayerHandler is {
@@ -205,6 +206,12 @@ context StreamContext as router is {
       }
       on playbackMetricsReported: event VideoPlayer.PlaybackMetricsReported is {
         send command Stream.ReportMetrics(streamId = playbackMetricsReported.streamId, metrics = playbackMetricsReported.metrics) to outlet StreamContext.FromVideoPlayer.FromVideoPlayerToStreamContext
+      }
+      on streamErrorOccurred: event Stream.StreamErrorOccurred is {
+        log streamErrorOccurred
+      }
+      on metricsReported: event Stream.MetricsReported is {
+        log metricsReported
       }
       on other is {
         error "Unexpected message for adaptor FromVideoPlayer"
@@ -276,6 +283,9 @@ context StreamContext as router is {
         do "a stream starting needing an edge URL to play from"
         send command Stream.RecordStreamUrl(streamId = streamStarted.streamId, streamUrl = askAnswer.streamUrl, expiresAt = askAnswer.expiresAt) to outlet StreamContext.ToCDNService.ToCDNServiceToStreamContext
       }
+      on streamUrlRecorded: event Stream.StreamUrlRecorded is {
+        log streamUrlRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToCDNService"
       }
@@ -309,6 +319,9 @@ context StreamContext as router is {
       on streamEnded: event Stream.StreamEnded is {
         let item0: type ContinueWatchingService.SaveProgress = prompt("translate the streamEnded event into a SaveProgress, and the end being where they will start next")
         send item0 to outlet StreamContext.ToContinueWatchingService.ToContinueWatchingServiceOut
+      }
+      on positionSeeked: event Stream.PositionSeeked is {
+        log positionSeeked
       }
       on other is {
         error "Unexpected message for adaptor ToContinueWatchingService"
@@ -382,6 +395,9 @@ context StreamContext as router is {
         do "a finished stream needing something to offer next"
         send command Stream.RecordRecommendations(streamId = streamEnded.streamId, recommendations = askAnswer.recommendations) to outlet StreamContext.ToRecommendationService.ToRecommendationServiceToStreamContext
       }
+      on recommendationsRecorded: event Stream.RecommendationsRecorded is {
+        log recommendationsRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToRecommendationService"
       }
@@ -409,6 +425,9 @@ context StreamContext as router is {
         when not askAnswer.entitled then
           send command Stream.EndStream(streamId = streamStarted.streamId, finalPosition = 0 seconds, reason = askAnswer.denialReason otherwise "not entitled to this content", watchTime = prompt("the watchTime for this EndStream")) to outlet StreamContext.ToSubscriptionService.ToSubscriptionServiceToStreamContext
         end
+      }
+      on streamEnded: event Stream.StreamEnded is {
+        log streamEnded
       }
       on other is {
         error "Unexpected message for adaptor ToSubscriptionService"
@@ -1029,7 +1048,9 @@ context StreamContext as router is {
       |Maintains streaming analytics data.
     }
   }
+  connector 'FromVideoPlayer Stream Answers' is from outlet StreamContext.StreamEventSplit.StreamEventSplitToFromVideoPlayer to inlet StreamContext.FromVideoPlayer.StreamAnswers
   streamlet StreamEventSplit as split is {
+    outlet StreamEventSplitToFromVideoPlayer is type StreamEvent
     outlet StreamEventSplitToToSubscriptionService is type StreamEvent
     outlet StreamEventSplitToToRecommendationService is type StreamEvent
     outlet StreamEventSplitToToDRMService is type StreamEvent
@@ -1054,27 +1075,33 @@ context StreamContext as router is {
         send streamResumed to outlet StreamEventSplitToStreamAnalytics
       }
       on positionSeeked: event Stream.PositionSeeked is {
+        send positionSeeked to outlet StreamEventSplitToToContinueWatchingService
         send positionSeeked to outlet StreamEventSplitToStreamAnalytics
       }
       on qualityChanged: event Stream.QualityChanged is {
         send qualityChanged to outlet StreamEventSplitToStreamAnalytics
       }
       on metricsReported: event Stream.MetricsReported is {
+        send metricsReported to outlet StreamEventSplitToFromVideoPlayer
         send metricsReported to outlet StreamEventSplitToStreamAnalytics
         send metricsReported to outlet StreamEventSplitToToAnalyticsService
       }
       on streamEnded: event Stream.StreamEnded is {
+        send streamEnded to outlet StreamEventSplitToToSubscriptionService
         send streamEnded to outlet StreamEventSplitToStreamAnalytics
         send streamEnded to outlet StreamEventSplitToToRecommendationService
         send streamEnded to outlet StreamEventSplitToToContinueWatchingService
       }
       on streamErrorOccurred: event Stream.StreamErrorOccurred is {
+        send streamErrorOccurred to outlet StreamEventSplitToFromVideoPlayer
         send streamErrorOccurred to outlet StreamEventSplitToStreamAnalytics
       }
       on recommendationsRecorded: event Stream.RecommendationsRecorded is {
+        send recommendationsRecorded to outlet StreamEventSplitToToRecommendationService
         send recommendationsRecorded to outlet StreamEventSplitToStreamAnalytics
       }
       on streamUrlRecorded: event Stream.StreamUrlRecorded is {
+        send streamUrlRecorded to outlet StreamEventSplitToToCDNService
         send streamUrlRecorded to outlet StreamEventSplitToStreamAnalytics
       }
       on other is {

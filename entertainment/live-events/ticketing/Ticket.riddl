@@ -1,5 +1,5 @@
 // Event Ticketing - Ticket Entity
-entity Ticket as router is {
+event-sourced entity Ticket as router is {
   type TicketCommand is one of {
     Ticket.ReserveTicket or Ticket.PurchaseTicket or Ticket.DeliverTicket or Ticket.ValidateTicket or Ticket.RefundTicket or Ticket.CancelTicket or Ticket.ExpireReservation
   } with {
@@ -23,7 +23,7 @@ entity Ticket as router is {
   }
   inlet TicketCommands is type TicketCommand
   outlet TicketEvents2 is type TicketEvent
-  command ReserveTicket is {
+  command ReserveTicket yields event TicketReserved is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -48,7 +48,7 @@ entity Ticket as router is {
       |Reserves a ticket for a buyer temporarily.
     }
   }
-  command PurchaseTicket is {
+  command PurchaseTicket yields event TicketPurchased is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -79,7 +79,7 @@ entity Ticket as router is {
       |Completes ticket purchase with payment.
     }
   }
-  command DeliverTicket is {
+  command DeliverTicket yields event TicketDelivered is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -98,7 +98,7 @@ entity Ticket as router is {
       |Delivers digital ticket to buyer.
     }
   }
-  command ValidateTicket is {
+  command ValidateTicket yields event TicketValidated is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -117,7 +117,7 @@ entity Ticket as router is {
       |Validates ticket at event entry.
     }
   }
-  command RefundTicket is {
+  command RefundTicket yields event TicketRefunded is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -136,7 +136,7 @@ entity Ticket as router is {
       |Processes a ticket refund.
     }
   }
-  command CancelTicket is {
+  command CancelTicket yields event TicketCancelled is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -155,7 +155,7 @@ entity Ticket as router is {
       |Cancels a ticket.
     }
   }
-  command ExpireReservation is {
+  command ExpireReservation yields event ReservationExpired is {
     ticketId: TicketId with {
       briefly "Ticket ID"
       described as {
@@ -306,6 +306,9 @@ entity Ticket as router is {
         |Validation record.
       }
     }
+    completedAt: TimeStamp with {
+      briefly "Completed at"
+    }
   } with {
     briefly "Ticket validated"
     described as {
@@ -443,6 +446,12 @@ entity Ticket as router is {
         |Creation time.
       }
     }
+    cancellationReason: String(1,500)? with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active ticket state"
     described as {
@@ -528,12 +537,59 @@ entity Ticket as router is {
   state ActiveState of record Ticket.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on validateTicket: command ValidateTicket is {
-        morph entity TicketingContext.Ticket to state TicketingContext.Ticket.CompletedState with record Ticket.CompletedStateData(ticketId = validateTicket.ticketId, validation = validateTicket.validation, completedAt = system.now)
-        tell event TicketValidated(ticketId = validateTicket.ticketId, validation = validateTicket.validation) to entity TicketingContext.Ticket
+        yield event TicketValidated(ticketId = validateTicket.ticketId, validation = validateTicket.validation, completedAt = system.now)
       }
       on refundTicket: command RefundTicket is {
-        morph entity TicketingContext.Ticket to state TicketingContext.Ticket.RefundedState with record Ticket.RefundedStateData(ticketId = refundTicket.ticketId, refundInfo = refundTicket.refundInfo, refundedAt = system.now)
-        tell event TicketRefunded(ticketId = refundTicket.ticketId, refundInfo = refundTicket.refundInfo, refundedAt = system.now) to entity TicketingContext.Ticket
+        yield event TicketRefunded(ticketId = refundTicket.ticketId, refundInfo = refundTicket.refundInfo, refundedAt = system.now)
+      }
+      on ticketValidated: event TicketValidated is {
+        morph entity TicketingContext.Ticket to state TicketingContext.Ticket.CompletedState with record Ticket.CompletedStateData(ticketId = ticketValidated.ticketId, validation = ticketValidated.validation, completedAt = ticketValidated.completedAt)
+      }
+      on ticketRefunded: event TicketRefunded is {
+        morph entity TicketingContext.Ticket to state TicketingContext.Ticket.RefundedState with record Ticket.RefundedStateData(ticketId = ticketRefunded.ticketId, refundInfo = ticketRefunded.refundInfo, refundedAt = ticketRefunded.refundedAt)
+      }
+      on deliverTicket: command DeliverTicket is {
+        yield event TicketDelivered(ticketId = deliverTicket.ticketId, digitalTicket = deliverTicket.digitalTicket, ticketDeliveredAt = system.now)
+      }
+      on ticketDelivered: event TicketDelivered is {
+        set field Ticket.ActiveState.currentDigitalTicket to ticketDelivered.digitalTicket
+        set field Ticket.ActiveState.status to TicketStatus.Delivered
+      }
+      on purchaseTicket: command PurchaseTicket is {
+        yield event TicketPurchased(ticketId = purchaseTicket.ticketId, buyerInfo = purchaseTicket.buyerInfo, transactionId = purchaseTicket.transactionId, purchasedAt = system.now)
+      }
+      on ticketPurchased: event TicketPurchased is {
+        set field Ticket.ActiveState.currentBuyerInfo to ticketPurchased.buyerInfo
+        set field Ticket.ActiveState.paymentTransactionId to ticketPurchased.transactionId
+        set field Ticket.ActiveState.currentReservedUntil to empty
+        set field Ticket.ActiveState.status to TicketStatus.Purchased
+      }
+      on reserveTicket: command ReserveTicket is {
+        yield event TicketReserved(ticketId = reserveTicket.ticketId, buyerInfo = reserveTicket.buyerInfo, reservedUntil = reserveTicket.reservedUntil, reservedAt = system.now)
+      }
+      on ticketReserved: event TicketReserved is {
+        set field Ticket.ActiveState.currentBuyerInfo to ticketReserved.buyerInfo
+        set field Ticket.ActiveState.currentReservedUntil to ticketReserved.reservedUntil
+        set field Ticket.ActiveState.status to TicketStatus.Reserved
+      }
+      on expireReservation: command ExpireReservation is {
+        when (ActiveStateData.status == TicketStatus.Reserved and ActiveStateData.currentReservedUntil != empty) and ActiveStateData.currentReservedUntil <= system.now then
+          yield event ReservationExpired(ticketId = expireReservation.ticketId, expiredAt = system.now)
+        else
+          error "The reservation was already resolved; this scheduled expiry is stale"
+        end
+      }
+      on reservationExpired: event ReservationExpired is {
+        set field Ticket.ActiveState.status to TicketStatus.Available
+        set field Ticket.ActiveState.currentBuyerInfo to empty
+        set field Ticket.ActiveState.currentReservedUntil to empty
+      }
+      on cancelTicket: command CancelTicket is {
+        yield event TicketCancelled(ticketId = cancelTicket.ticketId, cancellationReason = cancelTicket.cancellationReason, cancelledAt = system.now)
+      }
+      on ticketCancelled: event TicketCancelled is {
+        set field Ticket.ActiveState.status to TicketStatus.Cancelled
+        set field Ticket.ActiveState.cancellationReason to ticketCancelled.cancellationReason
       }
     } with {
       briefly "While ActiveState"
@@ -560,55 +616,12 @@ entity Ticket as router is {
     }
   }
   handler TicketHandler is {
-    on init(eventInfo: type EventInfo, seatInfo: type SeatInfo, pricingInfo: type PricingInfo) is {
-      morph entity TicketingContext.Ticket to state TicketingContext.Ticket.ActiveState with record Ticket.ActiveStateData(ticketId = self.id, eventInfo = eventInfo, seatInfo = seatInfo, pricingInfo = pricingInfo, status = prompt("the status of this active state data"), currentBuyerInfo = empty, paymentTransactionId = empty, currentDigitalTicket = empty, currentReservedUntil = empty, createdAt = prompt("the created at of this active state data"))
-      tell event TicketCreated(ticketId = self.id, eventInfo = eventInfo, seatInfo = seatInfo, pricingInfo = pricingInfo, createdAt = prompt("the created at of this ticket created")) to entity TicketingContext.Ticket
-    }
-    on reserveTicket: command ReserveTicket is {
-      tell event TicketReserved(ticketId = reserveTicket.ticketId, buyerInfo = reserveTicket.buyerInfo, reservedUntil = reserveTicket.reservedUntil, reservedAt = system.now) to entity TicketingContext.Ticket
-    }
-    on purchaseTicket: command PurchaseTicket is {
-      tell event TicketPurchased(ticketId = purchaseTicket.ticketId, buyerInfo = purchaseTicket.buyerInfo, transactionId = purchaseTicket.transactionId, purchasedAt = system.now) to entity TicketingContext.Ticket
-    }
-    on deliverTicket: command DeliverTicket is {
-      tell event TicketDelivered(ticketId = deliverTicket.ticketId, digitalTicket = deliverTicket.digitalTicket, ticketDeliveredAt = system.now) to entity TicketingContext.Ticket
-    }
-    on cancelTicket: command CancelTicket is {
-      tell event TicketCancelled(ticketId = cancelTicket.ticketId, cancellationReason = cancelTicket.cancellationReason, cancelledAt = system.now) to entity TicketingContext.Ticket
-    }
-    on expireReservation: command ExpireReservation is {
-      when prompt("the ticket is still held on the reservation this message was scheduled for, and was not since purchased, refunded or cancelled") then
-        tell event ReservationExpired(ticketId = expireReservation.ticketId, expiredAt = system.now) to entity TicketingContext.Ticket
-      else
-        error "The reservation was already resolved; this scheduled expiry is stale"
-      end
+    on init(eventInfo: type EventInfo, seatInfo: type SeatInfo, pricingInfo: type PricingInfo, createdAt: TimeStamp) is {
+      morph entity TicketingContext.Ticket to state TicketingContext.Ticket.ActiveState with record Ticket.ActiveStateData(ticketId = self.id, eventInfo = eventInfo, seatInfo = seatInfo, pricingInfo = pricingInfo, status = TicketStatus.Available, currentBuyerInfo = empty, paymentTransactionId = empty, currentDigitalTicket = empty, currentReservedUntil = empty, createdAt = createdAt, cancellationReason = empty)
+      send event TicketCreated(ticketId = self.id, eventInfo = eventInfo, seatInfo = seatInfo, pricingInfo = pricingInfo, createdAt = createdAt) to outlet TicketingContext.Ticket.TicketEvents2
     }
     on getTicket: query GetTicket is {
       reply result TicketResult(ticketId = getTicket.ticketId)
-    }
-    on reservationExpired: event ReservationExpired is {
-      do "apply ReservationExpired to the ticket so it can be persisted and replayed"
-    }
-    on ticketCancelled: event TicketCancelled is {
-      do "apply TicketCancelled to the ticket so it can be persisted and replayed"
-    }
-    on ticketCreated: event TicketCreated is {
-      do "apply TicketCreated to the ticket so it can be persisted and replayed"
-    }
-    on ticketDelivered: event TicketDelivered is {
-      do "apply TicketDelivered to the ticket so it can be persisted and replayed"
-    }
-    on ticketPurchased: event TicketPurchased is {
-      do "apply TicketPurchased to the ticket so it can be persisted and replayed"
-    }
-    on ticketRefunded: event TicketRefunded is {
-      do "apply TicketRefunded to the ticket so it can be persisted and replayed"
-    }
-    on ticketReserved: event TicketReserved is {
-      do "apply TicketReserved to the ticket so it can be persisted and replayed"
-    }
-    on ticketValidated: event TicketValidated is {
-      do "apply TicketValidated to the ticket so it can be persisted and replayed"
     }
   } with {
     briefly "Processes ticket commands"

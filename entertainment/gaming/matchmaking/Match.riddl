@@ -1,5 +1,5 @@
 // Matchmaking - Match Entity
-entity Match as router is {
+event-sourced entity Match as router is {
   type MatchCommand is one of {
     Match.AssignServer or Match.ConfirmPlayer or Match.StartMatch or Match.UpdateScore or Match.EndMatch or Match.CancelMatch or Match.RemovePlayer
   } with {
@@ -24,7 +24,7 @@ entity Match as router is {
   inlet MatchCommands is type MatchCommand
   outlet MatchEvents2 is type MatchEvent
   // Commands
-  command AssignServer is {
+  command AssignServer yields event ServerAssigned is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -43,7 +43,7 @@ entity Match as router is {
       |Assigns game server to match.
     }
   }
-  command ConfirmPlayer is {
+  command ConfirmPlayer yields event PlayerConfirmed is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -62,7 +62,7 @@ entity Match as router is {
       |Records player ready confirmation.
     }
   }
-  command StartMatch is {
+  command StartMatch yields event MatchStarted is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -75,7 +75,7 @@ entity Match as router is {
       |Starts the match.
     }
   }
-  command UpdateScore is {
+  command UpdateScore yields event ScoreUpdated is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -100,7 +100,7 @@ entity Match as router is {
       |Updates player score.
     }
   }
-  command EndMatch is {
+  command EndMatch yields event MatchEnded is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -119,7 +119,7 @@ entity Match as router is {
       |Ends the match.
     }
   }
-  command CancelMatch is {
+  command CancelMatch yields event MatchCancelled is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -138,7 +138,7 @@ entity Match as router is {
       |Cancels the match.
     }
   }
-  command RemovePlayer is {
+  command RemovePlayer yields event PlayerRemoved is {
     matchId: MatchId with {
       briefly "Match ID"
       described as {
@@ -432,6 +432,12 @@ entity Match as router is {
         |Creation time.
       }
     }
+    cancellationReason: String(1,200)? with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Forming state data"
     described as {
@@ -479,6 +485,12 @@ entity Match as router is {
       briefly "Started"
       described as {
         |Start time.
+      }
+    }
+    scoreUpdates: ScoreUpdated* with {
+      briefly "Score updates"
+      described as {
+        |Each score update, in order; a player's standing is the last of theirs.
       }
     }
   } with {
@@ -582,15 +594,32 @@ entity Match as router is {
         when FormingStateData.pendingServer == empty then
           error "a match cannot start before a server is assigned"
         else
-          morph entity MatchContext.Match to state MatchContext.Match.ActiveState with record Match.ActiveStateData(matchId = startMatch.matchId, gameMode = FormingStateData.gameMode, matchType = FormingStateData.matchType, teams = FormingStateData.teams, server = FormingStateData.pendingServer, scores = empty, startedAt = system.now)
-          tell event MatchStarted(matchId = startMatch.matchId, startedAt = system.now) to entity MatchContext.Match
+          yield event MatchStarted(matchId = startMatch.matchId, startedAt = system.now)
         end
       }
       on serverAssigned: event ServerAssigned is {
         set field Match.FormingState.pendingServer to serverAssigned.server
       }
       on assignServer: command AssignServer is {
-        tell event ServerAssigned(matchId = assignServer.matchId, server = assignServer.server, assignedAt = system.now) to entity MatchContext.Match
+        yield event ServerAssigned(matchId = assignServer.matchId, server = assignServer.server, assignedAt = system.now)
+      }
+      on matchStarted: event MatchStarted is {
+        when FormingStateData.pendingServer != empty then
+          morph entity MatchContext.Match to state MatchContext.Match.ActiveState with record Match.ActiveStateData(scoreUpdates = empty, matchId = matchStarted.matchId, gameMode = FormingStateData.gameMode, matchType = FormingStateData.matchType, teams = FormingStateData.teams, server = FormingStateData.pendingServer, scores = empty, startedAt = matchStarted.startedAt)
+        end
+      }
+      on confirmPlayer: command ConfirmPlayer is {
+        yield event PlayerConfirmed(matchId = confirmPlayer.matchId, playerId = confirmPlayer.playerId, confirmedAt = system.now)
+      }
+      on playerConfirmed: event PlayerConfirmed is {
+        append playerConfirmed.playerId to field Match.FormingState.confirmedPlayers
+      }
+      on cancelMatch: command CancelMatch is {
+        yield event MatchCancelled(matchId = cancelMatch.matchId, reason = cancelMatch.reason, cancelledAt = system.now)
+      }
+      on matchCancelled: event MatchCancelled is {
+        set field Match.FormingState.stateValue to MatchStatus.Cancelled
+        set field Match.FormingState.cancellationReason to matchCancelled.reason
       }
     } with {
       briefly "While FormingState"
@@ -607,8 +636,22 @@ entity Match as router is {
   state ActiveState of record Match.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on endMatch: command EndMatch is {
-        morph entity MatchContext.Match to state MatchContext.Match.CompletedState with record Match.CompletedStateData(matchId = endMatch.matchId, result = endMatch.result, stateValue = MatchStatus.Completed, gameMode = ActiveStateData.gameMode, matchType = ActiveStateData.matchType, startedAt = ActiveStateData.startedAt, endedAt = system.now)
-        tell event MatchEnded(matchId = endMatch.matchId, result = endMatch.result, endedAt = system.now) to entity MatchContext.Match
+        yield event MatchEnded(matchId = endMatch.matchId, result = endMatch.result, endedAt = system.now)
+      }
+      on matchEnded: event MatchEnded is {
+        morph entity MatchContext.Match to state MatchContext.Match.CompletedState with record Match.CompletedStateData(matchId = matchEnded.matchId, result = matchEnded.result, stateValue = MatchStatus.Completed, gameMode = ActiveStateData.gameMode, matchType = ActiveStateData.matchType, startedAt = ActiveStateData.startedAt, endedAt = matchEnded.endedAt)
+      }
+      on removePlayer: command RemovePlayer is {
+        yield event PlayerRemoved(matchId = removePlayer.matchId, playerId = removePlayer.playerId, reason = removePlayer.reason, removedAt = system.now)
+      }
+      on playerRemoved: event PlayerRemoved is {
+        remove from field Match.ActiveState.scores where playerId == playerRemoved.playerId
+      }
+      on updateScore: command UpdateScore is {
+        yield event ScoreUpdated(matchId = updateScore.matchId, playerId = updateScore.playerId, score = updateScore.score, updatedAt = system.now)
+      }
+      on scoreUpdated: event ScoreUpdated is {
+        append scoreUpdated to field Match.ActiveState.scoreUpdates
       }
     } with {
       briefly "While ActiveState"
@@ -630,45 +673,12 @@ entity Match as router is {
   }
   // Handler
   handler MatchHandler is {
-    on init(gameMode: type GameMode, matchType: type MatchType, teams: type MatchTeam+) is {
-      morph entity MatchContext.Match to state MatchContext.Match.FormingState with record Match.FormingStateData(matchId = self.id, gameMode = gameMode, matchType = matchType, teams = teams, stateValue = prompt("the state value of this forming state data"), confirmedPlayers = prompt("the confirmed players of this forming state data"), pendingServer = empty, createdAt = prompt("the created at of this forming state data"))
-      tell event MatchCreated(matchId = self.id, gameMode = gameMode, matchType = matchType, teams = teams, createdAt = prompt("the created at of this match created")) to entity MatchContext.Match
-    }
-    on confirmPlayer: command ConfirmPlayer is {
-      tell event PlayerConfirmed(matchId = confirmPlayer.matchId, playerId = confirmPlayer.playerId, confirmedAt = system.now) to entity MatchContext.Match
-    }
-    on updateScore: command UpdateScore is {
-      tell event ScoreUpdated(matchId = updateScore.matchId, playerId = updateScore.playerId, score = updateScore.score, updatedAt = system.now) to entity MatchContext.Match
-    }
-    on cancelMatch: command CancelMatch is {
-      tell event MatchCancelled(matchId = cancelMatch.matchId, reason = cancelMatch.reason, cancelledAt = system.now) to entity MatchContext.Match
-    }
-    on removePlayer: command RemovePlayer is {
-      tell event PlayerRemoved(matchId = removePlayer.matchId, playerId = removePlayer.playerId, reason = removePlayer.reason, removedAt = system.now) to entity MatchContext.Match
+    on init(gameMode: type GameMode, matchType: type MatchType, teams: type MatchTeam+, createdAt: TimeStamp) is {
+      morph entity MatchContext.Match to state MatchContext.Match.FormingState with record Match.FormingStateData(matchId = self.id, gameMode = gameMode, matchType = matchType, teams = teams, stateValue = MatchStatus.Forming, confirmedPlayers = prompt("the confirmed players of this forming state data"), pendingServer = empty, createdAt = createdAt, cancellationReason = empty)
+      send event MatchCreated(matchId = self.id, gameMode = gameMode, matchType = matchType, teams = teams, createdAt = createdAt) to outlet MatchContext.Match.MatchEvents2
     }
     on getMatch: query GetMatch is {
       reply result MatchQueryResult(matchId = getMatch.matchId, gameMode = prompt("the game mode of this match query result"), matchType = prompt("the match type of this match query result"))
-    }
-    on matchCancelled: event MatchCancelled is {
-      do "apply MatchCancelled to the match so it can be persisted and replayed"
-    }
-    on matchCreated: event MatchCreated is {
-      do "apply MatchCreated to the match so it can be persisted and replayed"
-    }
-    on matchEnded: event MatchEnded is {
-      do "apply MatchEnded to the match so it can be persisted and replayed"
-    }
-    on matchStarted: event MatchStarted is {
-      do "apply MatchStarted to the match so it can be persisted and replayed"
-    }
-    on playerConfirmed: event PlayerConfirmed is {
-      do "apply PlayerConfirmed to the match so it can be persisted and replayed"
-    }
-    on playerRemoved: event PlayerRemoved is {
-      do "apply PlayerRemoved to the match so it can be persisted and replayed"
-    }
-    on scoreUpdated: event ScoreUpdated is {
-      do "apply ScoreUpdated to the match so it can be persisted and replayed"
     }
   } with {
     briefly "Processes match commands"

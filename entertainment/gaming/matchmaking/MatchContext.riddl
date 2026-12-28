@@ -109,29 +109,29 @@ context MatchContext as router is {
       forward getMatch to outlet MatchContext.MatchQueriesOut
     }
     on createMatch: command MatchContext.CreateMatch is {
-      let newMatch = create entity MatchContext.Match(gameMode = createMatch.gameMode, matchType = createMatch.matchType, teams = createMatch.teams)
+      let newMatch = create entity MatchContext.Match(gameMode = createMatch.gameMode, matchType = createMatch.matchType, teams = createMatch.teams, createdAt = system.now)
       log newMatch
     }
     on assignServer: command Match.AssignServer is {
-      send assignServer to outlet MatchContext.MatchCommandStreamOut
+      forward assignServer to outlet MatchContext.MatchCommandStreamOut
     }
     on confirmPlayer: command Match.ConfirmPlayer is {
-      send confirmPlayer to outlet MatchContext.MatchCommandStreamOut
+      forward confirmPlayer to outlet MatchContext.MatchCommandStreamOut
     }
     on startMatch: command Match.StartMatch is {
-      send startMatch to outlet MatchContext.MatchCommandStreamOut
+      forward startMatch to outlet MatchContext.MatchCommandStreamOut
     }
     on updateScore: command Match.UpdateScore is {
-      send updateScore to outlet MatchContext.MatchCommandStreamOut
+      forward updateScore to outlet MatchContext.MatchCommandStreamOut
     }
     on endMatch: command Match.EndMatch is {
-      send endMatch to outlet MatchContext.MatchCommandStreamOut
+      forward endMatch to outlet MatchContext.MatchCommandStreamOut
     }
     on cancelMatch: command Match.CancelMatch is {
-      send cancelMatch to outlet MatchContext.MatchCommandStreamOut
+      forward cancelMatch to outlet MatchContext.MatchCommandStreamOut
     }
     on removePlayer: command Match.RemovePlayer is {
-      send removePlayer to outlet MatchContext.MatchCommandStreamOut
+      forward removePlayer to outlet MatchContext.MatchCommandStreamOut
     }
     on matchQueryResult: result Match.MatchQueryResult is {
       send matchQueryResult to outlet MatchContext.MatchQueryResultStreamOut
@@ -160,7 +160,8 @@ context MatchContext as router is {
   connector 'FromGameServer Intake' is from outlet MatchContext.FromGameServer.FromGameServerToMatchContext to inlet MatchContext.MatchContextFromGameServer with {
     briefly "What FromGameServer makes of that news, on its way in"
   }
-  adaptor FromGameServer from context GameServer as flow is { 
+  adaptor FromGameServer from context GameServer as merge is { 
+    inlet MatchAnswers is type MatchEvent
     inlet FromGameServerIn is type GameServer.GameServerEvent
     outlet FromGameServerToMatchContext is type MatchContext.FromGameServerCommand
     handler FromGameServerHandler is {
@@ -172,6 +173,15 @@ context MatchContext as router is {
       }
       on gameEnded: event GameServer.GameEnded is {
         send command Match.EndMatch(matchId = gameEnded.matchId, result = gameEnded.result) to outlet MatchContext.FromGameServer.FromGameServerToMatchContext
+      }
+      on matchStarted: event Match.MatchStarted is {
+        log matchStarted
+      }
+      on scoreUpdated: event Match.ScoreUpdated is {
+        log scoreUpdated
+      }
+      on matchEnded: event Match.MatchEnded is {
+        log matchEnded
       }
       on other is {
         error "Unexpected message for adaptor FromGameServer"
@@ -188,13 +198,17 @@ context MatchContext as router is {
       |The model's side of the GameServer conversation.
     }
   }
-  adaptor FromAntiCheatService from context AntiCheatService as flow is { 
+  adaptor FromAntiCheatService from context AntiCheatService as merge is { 
+    inlet MatchAnswers is event Match.PlayerConfirmed
     inlet FromAntiCheatServiceIn is event AntiCheatService.PlayerValidated
     outlet FromAntiCheatServiceToMatchContext is command Match.ConfirmPlayer
     handler FromAntiCheatServiceHandler is {
       on playerValidated: event AntiCheatService.PlayerValidated is {
         let item0: type Match.ConfirmPlayer = prompt("translate the playerValidated event into a ConfirmPlayer, a player cleared by anti-cheat is one the match can confirm")
         send item0 to outlet MatchContext.FromAntiCheatService.FromAntiCheatServiceToMatchContext
+      }
+      on playerConfirmed: event Match.PlayerConfirmed is {
+        log playerConfirmed
       }
       on other is {
         error "Unexpected message for adaptor FromAntiCheatService"
@@ -363,12 +377,16 @@ context MatchContext as router is {
       |The model's side of the RatingService conversation.
     }
   }
-  adaptor FromServerAllocationService from context ServerAllocationService as flow is { 
+  adaptor FromServerAllocationService from context ServerAllocationService as merge is { 
+    inlet MatchAnswers is event Match.ServerAssigned
     inlet FromServerAllocationServiceIn is event ServerAllocationService.ServerAllocated
     outlet FromServerAllocationServiceToMatchContext is command Match.AssignServer
     handler FromServerAllocationServiceHandler is {
       on serverAllocated: event ServerAllocationService.ServerAllocated is {
         send command Match.AssignServer(matchId = serverAllocated.matchId, server = serverAllocated.server) to outlet MatchContext.FromServerAllocationService.FromServerAllocationServiceToMatchContext
+      }
+      on serverAssigned: event Match.ServerAssigned is {
+        log serverAssigned
       }
       on other is {
         error "Unexpected message for adaptor FromServerAllocationService"
@@ -940,7 +958,13 @@ context MatchContext as router is {
       |Maintains matchmaking analytics data.
     }
   }
+  connector 'FromAntiCheatService Match Answers' is from outlet MatchContext.MatchEventSplit.MatchEventSplitToFromAntiCheatService to inlet MatchContext.FromAntiCheatService.MatchAnswers
+  connector 'FromGameServer Match Answers' is from outlet MatchContext.MatchEventSplit.MatchEventSplitToFromGameServer to inlet MatchContext.FromGameServer.MatchAnswers
+  connector 'FromServerAllocationService Match Answers' is from outlet MatchContext.MatchEventSplit.MatchEventSplitToFromServerAllocationService to inlet MatchContext.FromServerAllocationService.MatchAnswers
   streamlet MatchEventSplit as split is {
+    outlet MatchEventSplitToFromAntiCheatService is event Match.PlayerConfirmed
+    outlet MatchEventSplitToFromGameServer is type MatchEvent
+    outlet MatchEventSplitToFromServerAllocationService is event Match.ServerAssigned
     outlet MatchEventSplitToToServerAllocationService is type MatchEvent
     outlet MatchEventSplitToToRatingService is type MatchEvent
     outlet MatchEventSplitToToQueueService is type MatchEvent
@@ -956,21 +980,26 @@ context MatchContext as router is {
         send matchCreated to outlet MatchEventSplitToToNotificationService
       }
       on serverAssigned: event Match.ServerAssigned is {
+        send serverAssigned to outlet MatchEventSplitToFromServerAllocationService
         send serverAssigned to outlet MatchEventSplitToMatchAnalytics
         send serverAssigned to outlet MatchEventSplitToToNotificationService
       }
       on playerConfirmed: event Match.PlayerConfirmed is {
+        send playerConfirmed to outlet MatchEventSplitToFromAntiCheatService
         send playerConfirmed to outlet MatchEventSplitToMatchAnalytics
         send playerConfirmed to outlet MatchEventSplitToToAntiCheatService
       }
       on matchStarted: event Match.MatchStarted is {
+        send matchStarted to outlet MatchEventSplitToFromGameServer
         send matchStarted to outlet MatchEventSplitToMatchAnalytics
         send matchStarted to outlet MatchEventSplitToToNotificationService
       }
       on scoreUpdated: event Match.ScoreUpdated is {
+        send scoreUpdated to outlet MatchEventSplitToFromGameServer
         send scoreUpdated to outlet MatchEventSplitToMatchAnalytics
       }
       on matchEnded: event Match.MatchEnded is {
+        send matchEnded to outlet MatchEventSplitToFromGameServer
         send matchEnded to outlet MatchEventSplitToMatchAnalytics
         send matchEnded to outlet MatchEventSplitToToRatingService
       }

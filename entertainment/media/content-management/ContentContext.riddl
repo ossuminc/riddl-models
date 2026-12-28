@@ -109,41 +109,41 @@ context ContentContext as router is {
       forward getContent to outlet ContentContext.ContentQueriesOut
     }
     on createContent: command ContentContext.CreateContent is {
-      let newContent = create entity ContentContext.Content(info = createContent.info, createdBy = createContent.createdBy)
+      let newContent = create entity ContentContext.Content(info = createContent.info, createdBy = createContent.createdBy, createdAt = system.now)
       log newContent
     }
     on updateMetadata: command Content.UpdateMetadata is {
-      send updateMetadata to outlet ContentContext.ContentCommandStreamOut
+      forward updateMetadata to outlet ContentContext.ContentCommandStreamOut
     }
     on addAsset: command Content.AddAsset is {
-      send addAsset to outlet ContentContext.ContentCommandStreamOut
+      forward addAsset to outlet ContentContext.ContentCommandStreamOut
     }
     on removeAsset: command Content.RemoveAsset is {
-      send removeAsset to outlet ContentContext.ContentCommandStreamOut
+      forward removeAsset to outlet ContentContext.ContentCommandStreamOut
     }
     on createVersion: command Content.CreateVersion is {
-      send createVersion to outlet ContentContext.ContentCommandStreamOut
+      forward createVersion to outlet ContentContext.ContentCommandStreamOut
     }
     on assignRights: command Content.AssignRights is {
-      send assignRights to outlet ContentContext.ContentCommandStreamOut
+      forward assignRights to outlet ContentContext.ContentCommandStreamOut
     }
     on submitForReview: command Content.SubmitForReview is {
-      send submitForReview to outlet ContentContext.ContentCommandStreamOut
+      forward submitForReview to outlet ContentContext.ContentCommandStreamOut
     }
     on approveContent: command Content.ApproveContent is {
-      send approveContent to outlet ContentContext.ContentCommandStreamOut
+      forward approveContent to outlet ContentContext.ContentCommandStreamOut
     }
     on rejectContent: command Content.RejectContent is {
-      send rejectContent to outlet ContentContext.ContentCommandStreamOut
+      forward rejectContent to outlet ContentContext.ContentCommandStreamOut
     }
     on publishContent: command Content.PublishContent is {
-      send publishContent to outlet ContentContext.ContentCommandStreamOut
+      forward publishContent to outlet ContentContext.ContentCommandStreamOut
     }
     on unpublishContent: command Content.UnpublishContent is {
-      send unpublishContent to outlet ContentContext.ContentCommandStreamOut
+      forward unpublishContent to outlet ContentContext.ContentCommandStreamOut
     }
     on archiveContent: command Content.ArchiveContent is {
-      send archiveContent to outlet ContentContext.ContentCommandStreamOut
+      forward archiveContent to outlet ContentContext.ContentCommandStreamOut
     }
     on contentResult: result Content.ContentResult is {
       send contentResult to outlet ContentContext.ContentResultStreamOut
@@ -205,13 +205,17 @@ context ContentContext as router is {
       |The model's side of the CDNService conversation.
     }
   }
-  adaptor FromMediaAssetService from context MediaAssetService as flow is { 
+  adaptor FromMediaAssetService from context MediaAssetService as merge is { 
+    inlet ContentAnswers is event Content.AssetAdded
     inlet FromMediaAssetServiceIn is event MediaAssetService.AssetUploaded
     outlet FromMediaAssetServiceToContentContext is command Content.AddAsset
     handler FromMediaAssetServiceHandler is {
       on assetUploaded: event MediaAssetService.AssetUploaded is {
         let item0: type Content.AddAsset = prompt("translate the assetUploaded event into a AddAsset, an asset that has actually landed is what the content record can point at")
         send item0 to outlet ContentContext.FromMediaAssetService.FromMediaAssetServiceToContentContext
+      }
+      on assetAdded: event Content.AssetAdded is {
+        log assetAdded
       }
       on other is {
         error "Unexpected message for adaptor FromMediaAssetService"
@@ -299,6 +303,9 @@ context ContentContext as router is {
           send command Content.RejectContent(contentId = contentSubmittedForReview.contentId, rejectedBy = prompt("the rights service, acting for the review"), reason = prompt("the restrictions in askAnswer that block clearance")) to outlet ContentContext.ToRightsService.ToRightsServiceToContentContext
         end
       }
+      on contentRejected: event Content.ContentRejected is {
+        log contentRejected
+      }
       on other is {
         error "Unexpected message for adaptor ToRightsService"
       }
@@ -358,13 +365,17 @@ context ContentContext as router is {
       |The model's side of the SearchService conversation.
     }
   }
-  adaptor FromTranscodingService from context TranscodingService as flow is { 
+  adaptor FromTranscodingService from context TranscodingService as merge is { 
+    inlet ContentAnswers is event Content.VersionCreated
     inlet FromTranscodingServiceIn is event TranscodingService.TranscodingCompleted
     outlet FromTranscodingServiceToContentContext is command Content.CreateVersion
     handler FromTranscodingServiceHandler is {
       on transcodingCompleted: event TranscodingService.TranscodingCompleted is {
         let item0: type Content.CreateVersion = prompt("translate the transcodingCompleted event into a CreateVersion, a transcoded rendition is a new version of the content, not a change to the old one")
         send item0 to outlet ContentContext.FromTranscodingService.FromTranscodingServiceToContentContext
+      }
+      on versionCreated: event Content.VersionCreated is {
+        log versionCreated
       }
       on other is {
         error "Unexpected message for adaptor FromTranscodingService"
@@ -1089,7 +1100,11 @@ context ContentContext as router is {
       |Maintains content library analytics data.
     }
   }
+  connector 'FromMediaAssetService Content Answers' is from outlet ContentContext.ContentEventSplit.ContentEventSplitToFromMediaAssetService to inlet ContentContext.FromMediaAssetService.ContentAnswers
+  connector 'FromTranscodingService Content Answers' is from outlet ContentContext.ContentEventSplit.ContentEventSplitToFromTranscodingService to inlet ContentContext.FromTranscodingService.ContentAnswers
   streamlet ContentEventSplit as split is {
+    outlet ContentEventSplitToFromMediaAssetService is event Content.AssetAdded
+    outlet ContentEventSplitToFromTranscodingService is event Content.VersionCreated
     outlet ContentEventSplitToToTranscodingService is type ContentEvent
     outlet ContentEventSplitToToSearchService is type ContentEvent
     outlet ContentEventSplitToToRightsService is type ContentEvent
@@ -1106,6 +1121,7 @@ context ContentContext as router is {
         send metadataUpdated to outlet ContentEventSplitToContentAnalytics
       }
       on assetAdded: event Content.AssetAdded is {
+        send assetAdded to outlet ContentEventSplitToFromMediaAssetService
         send assetAdded to outlet ContentEventSplitToContentAnalytics
         send assetAdded to outlet ContentEventSplitToToTranscodingService
         send assetAdded to outlet ContentEventSplitToToMediaAssetService
@@ -1114,6 +1130,7 @@ context ContentContext as router is {
         send assetRemoved to outlet ContentEventSplitToContentAnalytics
       }
       on versionCreated: event Content.VersionCreated is {
+        send versionCreated to outlet ContentEventSplitToFromTranscodingService
         send versionCreated to outlet ContentEventSplitToContentAnalytics
       }
       on rightsAssigned: event Content.RightsAssigned is {
@@ -1128,6 +1145,7 @@ context ContentContext as router is {
         send contentApproved to outlet ContentEventSplitToToNotificationService
       }
       on contentRejected: event Content.ContentRejected is {
+        send contentRejected to outlet ContentEventSplitToToRightsService
         send contentRejected to outlet ContentEventSplitToContentAnalytics
         send contentRejected to outlet ContentEventSplitToToNotificationService
       }

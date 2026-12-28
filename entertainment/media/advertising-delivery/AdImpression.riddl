@@ -1,5 +1,5 @@
 // Advertising Delivery - AdImpression Entity
-entity AdImpression as router is {
+event-sourced entity AdImpression as router is {
   type AdImpressionCommand is one of {
     AdImpression.OpenImpressionOpportunity or AdImpression.RecordStart or AdImpression.RecordQuartile or AdImpression.RecordComplete or AdImpression.RecordSkip or AdImpression.RecordClick or AdImpression.RecordError or AdImpression.RecordTargetingOutcome or AdImpression.AttributeToCampaign
   } with {
@@ -24,7 +24,7 @@ entity AdImpression as router is {
   inlet AdImpressionCommands is type AdImpressionCommand
   outlet AdImpressionEvents2 is type AdImpressionEvent
   // Commands
-  command OpenImpressionOpportunity is {
+  command OpenImpressionOpportunity yields event ImpressionOpportunityOpened is {
     impressionId: ImpressionId with {
       briefly "Impression"
       described as {
@@ -53,7 +53,7 @@ entity AdImpression as router is {
       |chosen, so the bid request that chooses one had nothing to fire on.
     }
   }
-  command RecordStart is {
+  command RecordStart yields event AdStarted is {
     impressionId: ImpressionId with {
       briefly "Impression ID"
       described as {
@@ -66,7 +66,7 @@ entity AdImpression as router is {
       |Records ad playback start.
     }
   }
-  command RecordQuartile is {
+  command RecordQuartile yields event QuartileReached is {
     impressionId: ImpressionId with {
       briefly "Impression ID"
       described as {
@@ -85,7 +85,7 @@ entity AdImpression as router is {
       |Records quartile progress.
     }
   }
-  command RecordComplete is {
+  command RecordComplete yields event AdCompleted is {
     impressionId: ImpressionId with {
       briefly "Impression ID"
       described as {
@@ -110,7 +110,7 @@ entity AdImpression as router is {
       |Records ad completion.
     }
   }
-  command RecordSkip is {
+  command RecordSkip yields event AdSkipped is {
     impressionId: ImpressionId with {
       briefly "Impression ID"
       described as {
@@ -141,7 +141,7 @@ entity AdImpression as router is {
       |Records ad skip event.
     }
   }
-  command RecordClick is {
+  command RecordClick yields event AdClicked is {
     impressionId: ImpressionId with {
       briefly "Impression ID"
       described as {
@@ -160,7 +160,7 @@ entity AdImpression as router is {
       |Records ad click event.
     }
   }
-  command RecordError is {
+  command RecordError yields event AdErrorOccurred is {
     impressionId: ImpressionId with {
       briefly "Impression ID"
       described as {
@@ -185,7 +185,7 @@ entity AdImpression as router is {
       |Records ad delivery error.
     }
   }
-  command RecordTargetingOutcome is {
+  command RecordTargetingOutcome yields event TargetingOutcomeRecorded is {
     impressionId: ImpressionId with {
       briefly "ad impression addressed"
       described as {
@@ -210,7 +210,7 @@ entity AdImpression as router is {
       |Carries an answer obtained from an external service into the ad impression.
     }
   }
-  command AttributeToCampaign is {
+  command AttributeToCampaign yields event CampaignAttributed is {
     impressionId: ImpressionId with {
       briefly "ad impression addressed"
       described as {
@@ -356,6 +356,9 @@ entity AdImpression as router is {
         |Completion time.
       }
     }
+    clicked: Boolean with {
+      briefly "Clicked"
+    }
   } with {
     briefly "Ad was completed"
     described as {
@@ -380,6 +383,15 @@ entity AdImpression as router is {
       described as {
         |Skip time.
       }
+    }
+    completedAt: TimeStamp with {
+      briefly "Completed at"
+    }
+    metrics: ImpressionMetrics with {
+      briefly "Metrics"
+    }
+    clicked: Boolean with {
+      briefly "Clicked"
     }
   } with {
     briefly "Ad was skipped"
@@ -537,6 +549,24 @@ entity AdImpression as router is {
         |Serve time.
       }
     }
+    lastError: AdErrorOccurred? with {
+      briefly "lastError"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    targetingOutcome: TargetingOutcomeRecorded? with {
+      briefly "targetingOutcome"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    campaignId: CampaignId? with {
+      briefly "campaignId"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Served state data"
     described as {
@@ -584,6 +614,30 @@ entity AdImpression as router is {
       briefly "Started"
       described as {
         |Start time.
+      }
+    }
+    click: AdClicked? with {
+      briefly "click"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lastError: AdErrorOccurred? with {
+      briefly "lastError"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    targetingOutcome: TargetingOutcomeRecorded? with {
+      briefly "targetingOutcome"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    campaignId: CampaignId? with {
+      briefly "campaignId"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -671,8 +725,36 @@ entity AdImpression as router is {
   state ServedState of record AdImpression.ServedStateData is {
     initial handler ServedStateHandler is {
       on recordStart: command RecordStart is {
-        morph entity AdContext.AdImpression to state AdContext.AdImpression.ActiveState with record AdImpression.ActiveStateData(impressionId = recordStart.impressionId, adUnit = ServedStateData.adUnit, placement = ServedStateData.placement, viewer = ServedStateData.viewer, status = ServedStateData.status, currentQuartile = 0, startedAt = system.now)
-        tell event AdStarted(impressionId = recordStart.impressionId, startedAt = system.now) to entity AdContext.AdImpression
+        yield event AdStarted(impressionId = recordStart.impressionId, startedAt = system.now)
+      }
+      on adStarted: event AdStarted is {
+        morph entity AdContext.AdImpression to state AdContext.AdImpression.ActiveState with record AdImpression.ActiveStateData(impressionId = adStarted.impressionId, adUnit = ServedStateData.adUnit, placement = ServedStateData.placement, viewer = ServedStateData.viewer, status = ServedStateData.status, currentQuartile = 0, startedAt = adStarted.startedAt, click = empty, lastError = empty, targetingOutcome = empty, campaignId = empty)
+      }
+      on openImpressionOpportunity: command OpenImpressionOpportunity is {
+        yield event ImpressionOpportunityOpened(impressionId = openImpressionOpportunity.impressionId, placement = openImpressionOpportunity.placement, viewer = openImpressionOpportunity.viewer)
+      }
+      on impressionOpportunityOpened: event ImpressionOpportunityOpened is {
+        set field AdImpression.ServedState.placement to impressionOpportunityOpened.placement
+        set field AdImpression.ServedState.viewer to impressionOpportunityOpened.viewer
+      }
+      on recordError: command RecordError is {
+        yield event AdErrorOccurred(impressionId = recordError.impressionId, errorCode = recordError.errorCode, errorMessage = recordError.errorMessage, occurredAt = system.now)
+      }
+      on adErrorOccurred: event AdErrorOccurred is {
+        set field AdImpression.ServedState.status to AdStatus.Failed
+        set field AdImpression.ServedState.lastError to adErrorOccurred
+      }
+      on recordTargetingOutcome: command RecordTargetingOutcome is {
+        yield event TargetingOutcomeRecorded(impressionId = recordTargetingOutcome.impressionId, matches = recordTargetingOutcome.matches, score = recordTargetingOutcome.score, recordedAt = system.now)
+      }
+      on targetingOutcomeRecorded: event TargetingOutcomeRecorded is {
+        set field AdImpression.ServedState.targetingOutcome to targetingOutcomeRecorded
+      }
+      on attributeToCampaign: command AttributeToCampaign is {
+        yield event CampaignAttributed(impressionId = attributeToCampaign.impressionId, campaignId = attributeToCampaign.campaignId, recordedAt = system.now)
+      }
+      on campaignAttributed: event CampaignAttributed is {
+        set field AdImpression.ServedState.campaignId to campaignAttributed.campaignId
       }
     } with {
       briefly "While ServedState"
@@ -689,12 +771,55 @@ entity AdImpression as router is {
   state ActiveState of record AdImpression.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on recordComplete: command RecordComplete is {
-        morph entity AdContext.AdImpression to state AdContext.AdImpression.CompletedState with record AdImpression.CompletedStateData(impressionId = recordComplete.impressionId, metrics = recordComplete.metrics, adUnit = ActiveStateData.adUnit, placement = ActiveStateData.placement, status = ActiveStateData.status, clicked = recordComplete.clicked, completedAt = system.now)
-        tell event AdCompleted(impressionId = recordComplete.impressionId, metrics = recordComplete.metrics, completedAt = system.now) to entity AdContext.AdImpression
+        yield event AdCompleted(impressionId = recordComplete.impressionId, metrics = recordComplete.metrics, completedAt = system.now, clicked = recordComplete.clicked)
       }
       on recordSkip: command RecordSkip is {
-        morph entity AdContext.AdImpression to state AdContext.AdImpression.CompletedState with record AdImpression.CompletedStateData(impressionId = recordSkip.impressionId, adUnit = ActiveStateData.adUnit, placement = ActiveStateData.placement, status = ActiveStateData.status, metrics = recordSkip.metrics, clicked = recordSkip.clicked, completedAt = system.now)
-        tell event AdSkipped(impressionId = recordSkip.impressionId, skipTime = recordSkip.skipTime, skippedAt = system.now) to entity AdContext.AdImpression
+        yield event AdSkipped(impressionId = recordSkip.impressionId, skipTime = recordSkip.skipTime, skippedAt = system.now, metrics = recordSkip.metrics, clicked = recordSkip.clicked, completedAt = system.now)
+      }
+      on adCompleted: event AdCompleted is {
+        morph entity AdContext.AdImpression to state AdContext.AdImpression.CompletedState with record AdImpression.CompletedStateData(impressionId = adCompleted.impressionId, metrics = adCompleted.metrics, adUnit = ActiveStateData.adUnit, placement = ActiveStateData.placement, status = AdStatus.Completed, clicked = adCompleted.clicked, completedAt = adCompleted.completedAt)
+      }
+      on adSkipped: event AdSkipped is {
+        morph entity AdContext.AdImpression to state AdContext.AdImpression.CompletedState with record AdImpression.CompletedStateData(impressionId = adSkipped.impressionId, adUnit = ActiveStateData.adUnit, placement = ActiveStateData.placement, status = AdStatus.Completed, metrics = adSkipped.metrics, clicked = adSkipped.clicked, completedAt = adSkipped.completedAt)
+      }
+      on openImpressionOpportunity: command OpenImpressionOpportunity is {
+        yield event ImpressionOpportunityOpened(impressionId = openImpressionOpportunity.impressionId, placement = openImpressionOpportunity.placement, viewer = openImpressionOpportunity.viewer)
+      }
+      on impressionOpportunityOpened: event ImpressionOpportunityOpened is {
+        set field AdImpression.ActiveState.placement to impressionOpportunityOpened.placement
+        set field AdImpression.ActiveState.viewer to impressionOpportunityOpened.viewer
+      }
+      on recordClick: command RecordClick is {
+        yield event AdClicked(impressionId = recordClick.impressionId, clickTime = recordClick.clickTime, clickedAt = system.now)
+      }
+      on adClicked: event AdClicked is {
+        set field AdImpression.ActiveState.status to AdStatus.Clicked
+        set field AdImpression.ActiveState.click to adClicked
+      }
+      on recordError: command RecordError is {
+        yield event AdErrorOccurred(impressionId = recordError.impressionId, errorCode = recordError.errorCode, errorMessage = recordError.errorMessage, occurredAt = system.now)
+      }
+      on adErrorOccurred: event AdErrorOccurred is {
+        set field AdImpression.ActiveState.status to AdStatus.Failed
+        set field AdImpression.ActiveState.lastError to adErrorOccurred
+      }
+      on recordQuartile: command RecordQuartile is {
+        yield event QuartileReached(impressionId = recordQuartile.impressionId, quartile = recordQuartile.quartile, reachedAt = system.now)
+      }
+      on quartileReached: event QuartileReached is {
+        set field AdImpression.ActiveState.currentQuartile to quartileReached.quartile
+      }
+      on recordTargetingOutcome: command RecordTargetingOutcome is {
+        yield event TargetingOutcomeRecorded(impressionId = recordTargetingOutcome.impressionId, matches = recordTargetingOutcome.matches, score = recordTargetingOutcome.score, recordedAt = system.now)
+      }
+      on targetingOutcomeRecorded: event TargetingOutcomeRecorded is {
+        set field AdImpression.ActiveState.targetingOutcome to targetingOutcomeRecorded
+      }
+      on attributeToCampaign: command AttributeToCampaign is {
+        yield event CampaignAttributed(impressionId = attributeToCampaign.impressionId, campaignId = attributeToCampaign.campaignId, recordedAt = system.now)
+      }
+      on campaignAttributed: event CampaignAttributed is {
+        set field AdImpression.ActiveState.campaignId to campaignAttributed.campaignId
       }
     } with {
       briefly "While ActiveState"
@@ -716,60 +841,12 @@ entity AdImpression as router is {
   }
   // Handler
   handler AdImpressionHandler is {
-    on init(adUnit: type AdUnit, placement: type AdPlacement, viewer: type ViewerContext) is {
-      morph entity AdContext.AdImpression to state AdContext.AdImpression.ServedState with record AdImpression.ServedStateData(impressionId = self.id, adUnit = adUnit, placement = placement, viewer = viewer, status = prompt("the status of this served state data"), servedAt = prompt("the served at of this served state data"))
-      tell event ImpressionRecorded(impressionId = self.id, adUnit = adUnit, placement = placement, viewer = viewer, recordedAt = prompt("the recorded at of this impression recorded")) to entity AdContext.AdImpression
-    }
-    on openImpressionOpportunity: command OpenImpressionOpportunity is {
-      tell event ImpressionOpportunityOpened(impressionId = openImpressionOpportunity.impressionId, placement = openImpressionOpportunity.placement, viewer = openImpressionOpportunity.viewer) to entity AdContext.AdImpression
-    }
-    on impressionOpportunityOpened: event ImpressionOpportunityOpened is {
-      do "apply ImpressionOpportunityOpened to the impression so it can be persisted and replayed"
-    }
-    on recordQuartile: command RecordQuartile is {
-      tell event QuartileReached(impressionId = recordQuartile.impressionId, quartile = recordQuartile.quartile, reachedAt = system.now) to entity AdContext.AdImpression
-    }
-    on recordClick: command RecordClick is {
-      tell event AdClicked(impressionId = recordClick.impressionId, clickTime = recordClick.clickTime, clickedAt = system.now) to entity AdContext.AdImpression
-    }
-    on recordError: command RecordError is {
-      tell event AdErrorOccurred(impressionId = recordError.impressionId, errorCode = recordError.errorCode, errorMessage = recordError.errorMessage, occurredAt = prompt("the occurred at of this ad error occurred")) to entity AdContext.AdImpression
-    }
-    on recordTargetingOutcome: command RecordTargetingOutcome is {
-      tell event TargetingOutcomeRecorded(impressionId = recordTargetingOutcome.impressionId, matches = recordTargetingOutcome.matches, score = recordTargetingOutcome.score, recordedAt = system.now) to entity AdContext.AdImpression
-    }
-    on attributeToCampaign: command AttributeToCampaign is {
-      tell event CampaignAttributed(impressionId = attributeToCampaign.impressionId, campaignId = attributeToCampaign.campaignId, recordedAt = system.now) to entity AdContext.AdImpression
+    on init(adUnit: type AdUnit, placement: type AdPlacement, viewer: type ViewerContext, recordedAt: TimeStamp) is {
+      morph entity AdContext.AdImpression to state AdContext.AdImpression.ServedState with record AdImpression.ServedStateData(impressionId = self.id, adUnit = adUnit, placement = placement, viewer = viewer, status = AdStatus.Served, servedAt = prompt("the served at of this served state data"), lastError = empty, targetingOutcome = empty, campaignId = empty)
+      send event ImpressionRecorded(impressionId = self.id, adUnit = adUnit, placement = placement, viewer = viewer, recordedAt = recordedAt) to outlet AdContext.AdImpression.AdImpressionEvents2
     }
     on getAdImpression: query GetAdImpression is {
       reply result AdImpressionResult(impressionId = getAdImpression.impressionId)
-    }
-    on adClicked: event AdClicked is {
-      do "apply AdClicked to the adImpression so it can be persisted and replayed"
-    }
-    on adCompleted: event AdCompleted is {
-      do "apply AdCompleted to the adImpression so it can be persisted and replayed"
-    }
-    on adErrorOccurred: event AdErrorOccurred is {
-      do "apply AdErrorOccurred to the adImpression so it can be persisted and replayed"
-    }
-    on adSkipped: event AdSkipped is {
-      do "apply AdSkipped to the adImpression so it can be persisted and replayed"
-    }
-    on adStarted: event AdStarted is {
-      do "apply AdStarted to the adImpression so it can be persisted and replayed"
-    }
-    on impressionRecorded: event ImpressionRecorded is {
-      do "apply ImpressionRecorded to the adImpression so it can be persisted and replayed"
-    }
-    on quartileReached: event QuartileReached is {
-      do "apply QuartileReached to the adImpression so it can be persisted and replayed"
-    }
-    on targetingOutcomeRecorded: event TargetingOutcomeRecorded is {
-      do "apply TargetingOutcomeRecorded to the ad impression so it can be persisted and replayed"
-    }
-    on campaignAttributed: event CampaignAttributed is {
-      do "apply CampaignAttributed to the ad impression so it can be persisted and replayed"
     }
   } with {
     briefly "Processes impression commands"

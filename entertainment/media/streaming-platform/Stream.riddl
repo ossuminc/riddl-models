@@ -1,5 +1,5 @@
 // Streaming Platform - Stream Entity
-entity Stream as router is {
+event-sourced entity Stream as router is {
   type StreamCommand is one of {
     Stream.PauseStream or Stream.ResumeStream or Stream.SeekPosition or Stream.ChangeQuality or Stream.ReportMetrics or Stream.EndStream or Stream.ReportError or Stream.RecordRecommendations or Stream.RecordStreamUrl
   } with {
@@ -24,7 +24,7 @@ entity Stream as router is {
   inlet StreamCommands is type StreamCommand
   outlet StreamEvents2 is type StreamEvent
   // Commands
-  command PauseStream is {
+  command PauseStream yields event StreamPaused is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -43,7 +43,7 @@ entity Stream as router is {
       |Pauses playback.
     }
   }
-  command ResumeStream is {
+  command ResumeStream yields event StreamResumed is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -56,7 +56,7 @@ entity Stream as router is {
       |Resumes playback.
     }
   }
-  command SeekPosition is {
+  command SeekPosition yields event PositionSeeked is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -75,7 +75,7 @@ entity Stream as router is {
       |Jumps to position.
     }
   }
-  command ChangeQuality is {
+  command ChangeQuality yields event QualityChanged is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -94,7 +94,7 @@ entity Stream as router is {
       |Adjusts stream quality.
     }
   }
-  command ReportMetrics is {
+  command ReportMetrics yields event MetricsReported is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -113,7 +113,7 @@ entity Stream as router is {
       |Reports playback quality.
     }
   }
-  command EndStream is {
+  command EndStream yields event StreamEnded is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -144,7 +144,7 @@ entity Stream as router is {
       |Ends streaming session.
     }
   }
-  command ReportError is {
+  command ReportError yields event StreamErrorOccurred is {
     streamId: StreamId with {
       briefly "Stream ID"
       described as {
@@ -169,7 +169,7 @@ entity Stream as router is {
       |Reports playback error.
     }
   }
-  command RecordRecommendations is {
+  command RecordRecommendations yields event RecommendationsRecorded is {
     streamId: StreamId with {
       briefly "stream addressed"
       described as {
@@ -188,7 +188,7 @@ entity Stream as router is {
       |Carries an answer obtained from an external service into the stream.
     }
   }
-  command RecordStreamUrl is {
+  command RecordStreamUrl yields event StreamUrlRecorded is {
     streamId: StreamId with {
       briefly "stream addressed"
       described as {
@@ -574,6 +574,36 @@ entity Stream as router is {
         |Last activity.
       }
     }
+    lastMetrics: StreamMetrics? with {
+      briefly "lastMetrics"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lastError: StreamErrorOccurred? with {
+      briefly "lastError"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    recommendations: Recommendation* with {
+      briefly "recommendations"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    streamUrl: URL? with {
+      briefly "streamUrl"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    streamUrlExpiresAt: TimeStamp? with {
+      briefly "streamUrlExpiresAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state data"
     described as {
@@ -659,8 +689,65 @@ entity Stream as router is {
   state ActiveState of record Stream.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on endStream: command EndStream is {
-        morph entity StreamContext.Stream to state StreamContext.Stream.EndedState with record Stream.EndedStateData(streamId = endStream.streamId, finalPosition = endStream.finalPosition, subscriberId = ActiveStateData.subscriberId, content = ActiveStateData.content, watchTime = endStream.watchTime, startedAt = ActiveStateData.startedAt, endedAt = system.now)
-        tell event StreamEnded(streamId = endStream.streamId, finalPosition = endStream.finalPosition, reason = endStream.reason, watchTime = prompt("the watch time of this stream ended"), endedAt = system.now) to entity StreamContext.Stream
+        yield event StreamEnded(streamId = endStream.streamId, finalPosition = endStream.finalPosition, reason = endStream.reason, watchTime = endStream.watchTime, endedAt = system.now)
+      }
+      on streamEnded: event StreamEnded is {
+        morph entity StreamContext.Stream to state StreamContext.Stream.EndedState with record Stream.EndedStateData(streamId = streamEnded.streamId, finalPosition = streamEnded.finalPosition, subscriberId = ActiveStateData.subscriberId, content = ActiveStateData.content, watchTime = streamEnded.watchTime, startedAt = ActiveStateData.startedAt, endedAt = streamEnded.endedAt)
+      }
+      on changeQuality: command ChangeQuality is {
+        yield event QualityChanged(streamId = changeQuality.streamId, fromQuality = ActiveStateData.quality, toQuality = changeQuality.quality, changedAt = system.now)
+      }
+      on qualityChanged: event QualityChanged is {
+        set field Stream.ActiveState.quality to qualityChanged.toQuality
+        set field Stream.ActiveState.lastActivityAt to qualityChanged.changedAt
+      }
+      on pauseStream: command PauseStream is {
+        yield event StreamPaused(streamId = pauseStream.streamId, position = pauseStream.position, pausedAt = system.now)
+      }
+      on streamPaused: event StreamPaused is {
+        set field Stream.ActiveState.position to streamPaused.position
+        set field Stream.ActiveState.status to StreamStatus.Paused
+        set field Stream.ActiveState.lastActivityAt to streamPaused.pausedAt
+      }
+      on reportMetrics: command ReportMetrics is {
+        yield event MetricsReported(streamId = reportMetrics.streamId, metrics = reportMetrics.metrics, reportedAt = system.now)
+      }
+      on metricsReported: event MetricsReported is {
+        set field Stream.ActiveState.lastMetrics to metricsReported.metrics
+      }
+      on seekPosition: command SeekPosition is {
+        yield event PositionSeeked(streamId = seekPosition.streamId, fromPosition = ActiveStateData.position, toPosition = seekPosition.position, seekedAt = system.now)
+      }
+      on positionSeeked: event PositionSeeked is {
+        set field Stream.ActiveState.position to positionSeeked.toPosition
+        set field Stream.ActiveState.lastActivityAt to positionSeeked.seekedAt
+      }
+      on reportError: command ReportError is {
+        yield event StreamErrorOccurred(streamId = reportError.streamId, errorCode = reportError.errorCode, errorMessage = reportError.errorMessage, occurredAt = system.now)
+      }
+      on streamErrorOccurred: event StreamErrorOccurred is {
+        set field Stream.ActiveState.status to StreamStatus.Error
+        set field Stream.ActiveState.lastError to streamErrorOccurred
+      }
+      on resumeStream: command ResumeStream is {
+        yield event StreamResumed(streamId = resumeStream.streamId, resumedAt = system.now)
+      }
+      on streamResumed: event StreamResumed is {
+        set field Stream.ActiveState.status to StreamStatus.Playing
+        set field Stream.ActiveState.lastActivityAt to streamResumed.resumedAt
+      }
+      on recordRecommendations: command RecordRecommendations is {
+        yield event RecommendationsRecorded(streamId = recordRecommendations.streamId, recommendations = recordRecommendations.recommendations, recordedAt = system.now)
+      }
+      on recommendationsRecorded: event RecommendationsRecorded is {
+        set field Stream.ActiveState.recommendations to recommendationsRecorded.recommendations
+      }
+      on recordStreamUrl: command RecordStreamUrl is {
+        yield event StreamUrlRecorded(streamId = recordStreamUrl.streamId, streamUrl = recordStreamUrl.streamUrl, expiresAt = recordStreamUrl.expiresAt, recordedAt = system.now)
+      }
+      on streamUrlRecorded: event StreamUrlRecorded is {
+        set field Stream.ActiveState.streamUrl to streamUrlRecorded.streamUrl
+        set field Stream.ActiveState.streamUrlExpiresAt to streamUrlRecorded.expiresAt
       }
     } with {
       briefly "While ActiveState"
@@ -682,66 +769,12 @@ entity Stream as router is {
   }
   // Handler
   handler StreamHandler is {
-    on init(subscriberId: type SubscriberId, profileId: type ProfileId, content: type StreamingContent, device: type PlaybackDevice, quality: type StreamQuality) is {
-      morph entity StreamContext.Stream to state StreamContext.Stream.ActiveState with record Stream.ActiveStateData(streamId = self.id, subscriberId = subscriberId, profileId = profileId, content = content, device = device, quality = quality, status = prompt("the status of this active state data"), position = prompt("the position of this active state data"), startedAt = prompt("the started at of this active state data"), lastActivityAt = prompt("the last activity at of this active state data"))
-      tell event StreamStarted(streamId = self.id, subscriberId = subscriberId, content = content, device = device, quality = quality, startedAt = prompt("the started at of this stream started")) to entity StreamContext.Stream
-    }
-    on pauseStream: command PauseStream is {
-      tell event StreamPaused(streamId = pauseStream.streamId, position = pauseStream.position, pausedAt = system.now) to entity StreamContext.Stream
-    }
-    on resumeStream: command ResumeStream is {
-      tell event StreamResumed(streamId = resumeStream.streamId, resumedAt = system.now) to entity StreamContext.Stream
-    }
-    on seekPosition: command SeekPosition is {
-      tell event PositionSeeked(streamId = seekPosition.streamId, fromPosition = prompt("the from position of this position seeked"), toPosition = prompt("the to position of this position seeked"), seekedAt = system.now) to entity StreamContext.Stream
-    }
-    on changeQuality: command ChangeQuality is {
-      tell event QualityChanged(streamId = changeQuality.streamId, fromQuality = prompt("the from quality of this quality changed"), toQuality = prompt("the to quality of this quality changed"), changedAt = system.now) to entity StreamContext.Stream
-    }
-    on reportMetrics: command ReportMetrics is {
-      tell event MetricsReported(streamId = reportMetrics.streamId, metrics = reportMetrics.metrics, reportedAt = system.now) to entity StreamContext.Stream
-    }
-    on reportError: command ReportError is {
-      tell event StreamErrorOccurred(streamId = reportError.streamId, errorCode = reportError.errorCode, errorMessage = reportError.errorMessage, occurredAt = prompt("the occurred at of this stream error occurred")) to entity StreamContext.Stream
-    }
-    on recordRecommendations: command RecordRecommendations is {
-      tell event RecommendationsRecorded(streamId = recordRecommendations.streamId, recommendations = recordRecommendations.recommendations, recordedAt = system.now) to entity StreamContext.Stream
-    }
-    on recordStreamUrl: command RecordStreamUrl is {
-      tell event StreamUrlRecorded(streamId = recordStreamUrl.streamId, streamUrl = recordStreamUrl.streamUrl, expiresAt = recordStreamUrl.expiresAt, recordedAt = system.now) to entity StreamContext.Stream
+    on init(subscriberId: type SubscriberId, profileId: type ProfileId, content: type StreamingContent, device: type PlaybackDevice, quality: type StreamQuality, startedAt: TimeStamp) is {
+      morph entity StreamContext.Stream to state StreamContext.Stream.ActiveState with record Stream.ActiveStateData(streamId = self.id, subscriberId = subscriberId, profileId = profileId, content = content, device = device, quality = quality, status = StreamStatus.Initializing, position = prompt("the position of this active state data"), startedAt = startedAt, lastActivityAt = prompt("the last activity at of this active state data"), lastMetrics = empty, lastError = empty, recommendations = empty, streamUrl = empty, streamUrlExpiresAt = empty)
+      send event StreamStarted(streamId = self.id, subscriberId = subscriberId, content = content, device = device, quality = quality, startedAt = startedAt) to outlet StreamContext.Stream.StreamEvents2
     }
     on getStream: query GetStream is {
       reply result StreamResult(streamId = getStream.streamId)
-    }
-    on metricsReported: event MetricsReported is {
-      do "apply MetricsReported to the stream so it can be persisted and replayed"
-    }
-    on positionSeeked: event PositionSeeked is {
-      do "apply PositionSeeked to the stream so it can be persisted and replayed"
-    }
-    on qualityChanged: event QualityChanged is {
-      do "apply QualityChanged to the stream so it can be persisted and replayed"
-    }
-    on streamEnded: event StreamEnded is {
-      do "apply StreamEnded to the stream so it can be persisted and replayed"
-    }
-    on streamErrorOccurred: event StreamErrorOccurred is {
-      do "apply StreamErrorOccurred to the stream so it can be persisted and replayed"
-    }
-    on streamPaused: event StreamPaused is {
-      do "apply StreamPaused to the stream so it can be persisted and replayed"
-    }
-    on streamResumed: event StreamResumed is {
-      do "apply StreamResumed to the stream so it can be persisted and replayed"
-    }
-    on streamStarted: event StreamStarted is {
-      do "apply StreamStarted to the stream so it can be persisted and replayed"
-    }
-    on recommendationsRecorded: event RecommendationsRecorded is {
-      do "apply RecommendationsRecorded to the stream so it can be persisted and replayed"
-    }
-    on streamUrlRecorded: event StreamUrlRecorded is {
-      do "apply StreamUrlRecorded to the stream so it can be persisted and replayed"
     }
   } with {
     briefly "Processes stream commands"

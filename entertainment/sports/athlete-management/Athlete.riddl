@@ -1,5 +1,5 @@
 // Athlete Management - Athlete Entity
-entity Athlete as router is {
+event-sourced entity Athlete as router is {
   type AthleteCommand is one of {
     Athlete.SignContract or Athlete.RecordInjury or Athlete.ClearInjury or Athlete.RecordPerformance or Athlete.AssignTrainingProgram or Athlete.TransferAthlete or Athlete.SuspendAthlete or Athlete.RetireAthlete or Athlete.RecordMedicalHistory
   } with {
@@ -23,7 +23,7 @@ entity Athlete as router is {
   }
   inlet AthleteCommands is type AthleteCommand
   outlet AthleteEvents2 is type AthleteEvent
-  command SignContract is {
+  command SignContract yields event ContractSigned is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -42,7 +42,7 @@ entity Athlete as router is {
       |Signs a contract for the athlete.
     }
   }
-  command RecordInjury is {
+  command RecordInjury yields event InjuryRecorded is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -61,7 +61,7 @@ entity Athlete as router is {
       |Records an injury for the athlete.
     }
   }
-  command ClearInjury is {
+  command ClearInjury yields event InjuryCleared is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -86,7 +86,7 @@ entity Athlete as router is {
       |Clears an athlete from injury status.
     }
   }
-  command RecordPerformance is {
+  command RecordPerformance yields event PerformanceRecorded is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -105,7 +105,7 @@ entity Athlete as router is {
       |Records game performance statistics.
     }
   }
-  command AssignTrainingProgram is {
+  command AssignTrainingProgram yields event TrainingProgramAssigned is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -124,7 +124,7 @@ entity Athlete as router is {
       |Assigns a training program to the athlete.
     }
   }
-  command TransferAthlete is {
+  command TransferAthlete yields event AthleteTransferred is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -155,7 +155,7 @@ entity Athlete as router is {
       |Transfers athlete to another team.
     }
   }
-  command SuspendAthlete is {
+  command SuspendAthlete yields event AthleteSuspended is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -180,7 +180,7 @@ entity Athlete as router is {
       |Suspends athlete from competition.
     }
   }
-  command RetireAthlete is {
+  command RetireAthlete yields event AthleteRetired is {
     athleteId: AthleteId with {
       briefly "Athlete ID"
       described as {
@@ -199,7 +199,7 @@ entity Athlete as router is {
       |Retires athlete from active competition.
     }
   }
-  command RecordMedicalHistory is {
+  command RecordMedicalHistory yields event MedicalHistoryRecorded is {
     athleteId: AthleteId with {
       briefly "athlete addressed"
       described as {
@@ -531,6 +531,24 @@ entity Athlete as router is {
         |Registration time.
       }
     }
+    suspensionReason: String(1,500)? with {
+      briefly "suspensionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    clearedInjuries: InjuryId* with {
+      briefly "clearedInjuries"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    medicalHistory: MedicalHistoryRecorded? with {
+      briefly "medicalHistory"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active athlete state"
     described as {
@@ -597,8 +615,59 @@ entity Athlete as router is {
   state ActiveState of record Athlete.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on retireAthlete: command RetireAthlete is {
-        morph entity AthleteContext.Athlete to state AthleteContext.Athlete.RetiredState with record Athlete.RetiredStateData(athleteId = retireAthlete.athleteId, profile = ActiveStateData.profile, retiredAt = system.now, careerStats = empty)
-        tell event AthleteRetired(athleteId = retireAthlete.athleteId, retiredAt = system.now) to entity AthleteContext.Athlete
+        yield event AthleteRetired(athleteId = retireAthlete.athleteId, retiredAt = system.now)
+      }
+      on athleteRetired: event AthleteRetired is {
+        morph entity AthleteContext.Athlete to state AthleteContext.Athlete.RetiredState with record Athlete.RetiredStateData(athleteId = athleteRetired.athleteId, profile = ActiveStateData.profile, retiredAt = athleteRetired.retiredAt, careerStats = empty)
+      }
+      on signContract: command SignContract is {
+        yield event ContractSigned(athleteId = signContract.athleteId, contract = signContract.contract, signedAt = system.now)
+      }
+      on contractSigned: event ContractSigned is {
+        set field Athlete.ActiveState.currentContract to contractSigned.contract
+      }
+      on recordInjury: command RecordInjury is {
+        yield event InjuryRecorded(athleteId = recordInjury.athleteId, injury = recordInjury.injury, recordedAt = system.now)
+      }
+      on injuryRecorded: event InjuryRecorded is {
+        append injuryRecorded.injury to field Athlete.ActiveState.injuries
+      }
+      on recordPerformance: command RecordPerformance is {
+        yield event PerformanceRecorded(athleteId = recordPerformance.athleteId, stat = recordPerformance.stat, recordedAt = system.now)
+      }
+      on performanceRecorded: event PerformanceRecorded is {
+        append performanceRecorded.stat to field Athlete.ActiveState.performanceStats
+      }
+      on assignTrainingProgram: command AssignTrainingProgram is {
+        yield event TrainingProgramAssigned(athleteId = assignTrainingProgram.athleteId, program = assignTrainingProgram.program, assignedAt = system.now)
+      }
+      on trainingProgramAssigned: event TrainingProgramAssigned is {
+        append trainingProgramAssigned.program to field Athlete.ActiveState.trainingPrograms
+      }
+      on suspendAthlete: command SuspendAthlete is {
+        yield event AthleteSuspended(athleteId = suspendAthlete.athleteId, reason = suspendAthlete.reason, suspendedAt = system.now)
+      }
+      on athleteSuspended: event AthleteSuspended is {
+        set field Athlete.ActiveState.athleteStatus to AthleteStatus.Suspended
+        set field Athlete.ActiveState.suspensionReason to athleteSuspended.reason
+      }
+      on transferAthlete: command TransferAthlete is {
+        yield event AthleteTransferred(athleteId = transferAthlete.athleteId, newTeamId = transferAthlete.newTeamId, transferredAt = system.now)
+      }
+      on athleteTransferred: event AthleteTransferred is {
+        set field Athlete.ActiveState.teamId to athleteTransferred.newTeamId
+      }
+      on clearInjury: command ClearInjury is {
+        yield event InjuryCleared(athleteId = clearInjury.athleteId, injuryId = clearInjury.injuryId, clearedAt = system.now)
+      }
+      on injuryCleared: event InjuryCleared is {
+        append injuryCleared.injuryId to field Athlete.ActiveState.clearedInjuries
+      }
+      on recordMedicalHistory: command RecordMedicalHistory is {
+        yield event MedicalHistoryRecorded(athleteId = recordMedicalHistory.athleteId, reports = recordMedicalHistory.reports, clearanceStatus = recordMedicalHistory.clearanceStatus, recordedAt = system.now)
+      }
+      on medicalHistoryRecorded: event MedicalHistoryRecorded is {
+        set field Athlete.ActiveState.medicalHistory to medicalHistoryRecorded
       }
     } with {
       briefly "While ActiveState"
@@ -619,66 +688,12 @@ entity Athlete as router is {
     }
   }
   handler AthleteHandler is {
-    on init(profile: type AthleteProfile, teamId: type TeamId) is {
-      morph entity AthleteContext.Athlete to state AthleteContext.Athlete.ActiveState with record Athlete.ActiveStateData(athleteId = self.id, profile = profile, teamId = teamId, athleteStatus = prompt("the athlete status of this active state data"), currentContract = empty, injuries = empty, performanceStats = empty, trainingPrograms = empty, registeredAt = prompt("the registered at of this active state data"))
-      tell event AthleteRegistered(athleteId = self.id, profile = profile, registeredAt = prompt("the registered at of this athlete registered")) to entity AthleteContext.Athlete
-    }
-    on signContract: command SignContract is {
-      tell event ContractSigned(athleteId = signContract.athleteId, contract = signContract.contract, signedAt = system.now) to entity AthleteContext.Athlete
-    }
-    on recordInjury: command RecordInjury is {
-      tell event InjuryRecorded(athleteId = recordInjury.athleteId, injury = recordInjury.injury, recordedAt = system.now) to entity AthleteContext.Athlete
-    }
-    on clearInjury: command ClearInjury is {
-      tell event InjuryCleared(athleteId = clearInjury.athleteId, injuryId = clearInjury.injuryId, clearedAt = system.now) to entity AthleteContext.Athlete
-    }
-    on recordPerformance: command RecordPerformance is {
-      tell event PerformanceRecorded(athleteId = recordPerformance.athleteId, stat = recordPerformance.stat, recordedAt = system.now) to entity AthleteContext.Athlete
-    }
-    on assignTrainingProgram: command AssignTrainingProgram is {
-      tell event TrainingProgramAssigned(athleteId = assignTrainingProgram.athleteId, program = assignTrainingProgram.program, assignedAt = system.now) to entity AthleteContext.Athlete
-    }
-    on transferAthlete: command TransferAthlete is {
-      tell event AthleteTransferred(athleteId = transferAthlete.athleteId, newTeamId = transferAthlete.newTeamId, transferredAt = system.now) to entity AthleteContext.Athlete
-    }
-    on suspendAthlete: command SuspendAthlete is {
-      tell event AthleteSuspended(athleteId = suspendAthlete.athleteId, reason = suspendAthlete.reason, suspendedAt = system.now) to entity AthleteContext.Athlete
-    }
-    on recordMedicalHistory: command RecordMedicalHistory is {
-      tell event MedicalHistoryRecorded(athleteId = recordMedicalHistory.athleteId, reports = recordMedicalHistory.reports, clearanceStatus = recordMedicalHistory.clearanceStatus, recordedAt = system.now) to entity AthleteContext.Athlete
+    on init(profile: type AthleteProfile, teamId: type TeamId, registeredAt: TimeStamp) is {
+      morph entity AthleteContext.Athlete to state AthleteContext.Athlete.ActiveState with record Athlete.ActiveStateData(athleteId = self.id, profile = profile, teamId = teamId, athleteStatus = AthleteStatus.Active, currentContract = empty, injuries = empty, performanceStats = empty, trainingPrograms = empty, registeredAt = registeredAt, suspensionReason = empty, clearedInjuries = empty, medicalHistory = empty)
+      send event AthleteRegistered(athleteId = self.id, profile = profile, registeredAt = registeredAt) to outlet AthleteContext.Athlete.AthleteEvents2
     }
     on getAthlete: query GetAthlete is {
       reply result AthleteResult(athleteId = getAthlete.athleteId)
-    }
-    on athleteRegistered: event AthleteRegistered is {
-      do "apply AthleteRegistered to the athlete so it can be persisted and replayed"
-    }
-    on athleteRetired: event AthleteRetired is {
-      do "apply AthleteRetired to the athlete so it can be persisted and replayed"
-    }
-    on athleteSuspended: event AthleteSuspended is {
-      do "apply AthleteSuspended to the athlete so it can be persisted and replayed"
-    }
-    on athleteTransferred: event AthleteTransferred is {
-      do "apply AthleteTransferred to the athlete so it can be persisted and replayed"
-    }
-    on contractSigned: event ContractSigned is {
-      do "apply ContractSigned to the athlete so it can be persisted and replayed"
-    }
-    on injuryCleared: event InjuryCleared is {
-      do "apply InjuryCleared to the athlete so it can be persisted and replayed"
-    }
-    on injuryRecorded: event InjuryRecorded is {
-      do "apply InjuryRecorded to the athlete so it can be persisted and replayed"
-    }
-    on performanceRecorded: event PerformanceRecorded is {
-      do "apply PerformanceRecorded to the athlete so it can be persisted and replayed"
-    }
-    on trainingProgramAssigned: event TrainingProgramAssigned is {
-      do "apply TrainingProgramAssigned to the athlete so it can be persisted and replayed"
-    }
-    on medicalHistoryRecorded: event MedicalHistoryRecorded is {
-      do "apply MedicalHistoryRecorded to the athlete so it can be persisted and replayed"
     }
   } with {
     briefly "Processes athlete commands"
