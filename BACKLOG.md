@@ -155,12 +155,15 @@ context passes `system.now`; init itself re-runs on replay), morphs, and
 derived values "compute now", 2026-12-22).** Committed: pilot (3),
 `d4999fe0e` commerce (6), `24bff1482` construction (4), `6022a21bc`
 education (6), `b1dda557a` engineering (7), `a81bf2a75` entertainment (8),
-`8aa38d171` finance (7). 85 to go (`target/f42-rest2.txt`), one commit
-per sector, every model at 0 of every severity before it lands. Sectors
-left: healthcare 10, manufacturing 10, marketing 10, natural-resources 10,
-logistics 9, telecommunications 8, investment 7, technology 7,
-professional-services 6, utilities 5, hospitality 1, insurance 1,
-transportation 1.
+`8aa38d171` finance (7), `208eb71f2` healthcare (10), `809b65895`
+manufacturing part 1 (AssemblyOrder, BillOfMaterials, WorkOrder,
+CNCMachine); explicit states back-filled in `76e692dd0` and `f0341a6de`.
+71 to go (`target/f42-rest2.txt`), one commit per sector, every model at
+0 of every severity before it lands. Sectors left: manufacturing 6
+(PrecisionPart, Asset, Batch, Inspection, CutOrder, FabricLot), marketing
+10, natural-resources 10, logistics 9, telecommunications 8, investment 7,
+technology 7, professional-services 6, utilities 5, hospitality 1,
+insurance 1, transportation 1.
 
 Per batch (all scripts run with `python3 -P`):
 1. the automated half is already in the tree for all 113 (dirty on

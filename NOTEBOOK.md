@@ -12,9 +12,10 @@ Development journal for active work on the riddl-models repository.
 **In flight: #42, converting the 126 lifecycle entities** (Reid chose
 the pilot, then "convert the rest", 2026-12-19/20; and "compute derived
 values now", 2026-12-22). Done and committed: the pilot (3) and six
-sector batches, commerce through finance (41 entities in all, listed in
-BACKLOG #42). **85 entities in 85 models remain, and the tree is DIRTY
-on purpose**: those models hold the
+sector batches through healthcare, plus four of manufacturing (55
+entities in all, listed in BACKLOG #42). **71 entities in 71 models
+remain (`target/f42-rest2.txt`), and the tree is DIRTY on purpose**:
+those models hold the
 regenerable automated half (mech + f42-folds + census), uncommitted
 because each still needs hand decisions. Backup:
 `target/f42-rest.patch`. The method, the lists (`target/f42-todo-rest.txt`,
@@ -64,13 +65,21 @@ F2/F5/F6, #30, #9, #34, #23, #29, re-measure #1. Run
 
 ### task/
 
-One pending, untriaged: `task/2026-12-14-reactive-bbq-inventory-row-status.md`
-(synapify, Low): reactive-bbq's stored inventory row keeps `OutOfStock`
-after stock arrives. Not verified yet.
+Empty. The 2026-12-14 inventory-row task is fixed (`52fa30769`) and in
+`task/done/` with Results.
 
-Two riddl gaps met during #42, not yet filed as riddl tasks: a value-form
-`when` does not narrow in its else branch, and a value cannot read a field
-of a `one of xs as x where p` result (`(one of …).f` does not parse).
+Three riddl gaps met during #42, not yet filed as riddl tasks: a
+value-form `when` does not narrow in its else branch; a value cannot read
+a field of a `one of xs as x where p` result (`(one of …).f` does not
+parse); and a `when x != empty` guard does not narrow the instant of a
+`send … at x` (`stmt-send-at-not-instant`), worked around with
+`otherwise system.now` in athlete-management's `AthleteContext`.
+
+**Explicit states are the rule** (Reid, 2026-12-28): holds, suspensions,
+cancellations, declines and returns are states, not status values; a
+suspension with no way back gets a reinstate/resume command. See BACKLOG
+#42's conventions; `scripts/folds/f42-explicit-states.py` and
+`clone-message.py` do the work.
 
 ### Pointers
 
