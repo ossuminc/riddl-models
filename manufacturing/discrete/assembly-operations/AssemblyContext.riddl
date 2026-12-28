@@ -173,35 +173,35 @@ context AssemblyContext as router is {
       forward getAssemblyOrder to outlet AssemblyContext.AssemblyOrderQueriesOut
     }
     on recordWorkOrderDetails: command AssemblyOrder.RecordWorkOrderDetails is {
-      send recordWorkOrderDetails to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward recordWorkOrderDetails to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on recordInspectionPlan: command AssemblyOrder.RecordInspectionPlan is {
-      send recordInspectionPlan to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward recordInspectionPlan to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on createAssemblyOrder: command AssemblyContext.CreateAssemblyOrder is {
-      let newAssemblyOrder = create entity AssemblyContext.AssemblyOrder(workOrderId = createAssemblyOrder.workOrderId, product = createAssemblyOrder.product, workStation = createAssemblyOrder.workStation, steps = createAssemblyOrder.steps, components = createAssemblyOrder.components, dueDate = createAssemblyOrder.dueDate)
+      let newAssemblyOrder = create entity AssemblyContext.AssemblyOrder(workOrderId = createAssemblyOrder.workOrderId, product = createAssemblyOrder.product, workStation = createAssemblyOrder.workStation, steps = createAssemblyOrder.steps, components = createAssemblyOrder.components, dueDate = createAssemblyOrder.dueDate, createdAt = system.now)
       log newAssemblyOrder
     }
     on startAssembly: command AssemblyOrder.StartAssembly is {
-      send startAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward startAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on completeStep: command AssemblyOrder.CompleteStep is {
-      send completeStep to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward completeStep to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on recordDefect: command AssemblyOrder.RecordDefect is {
-      send recordDefect to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward recordDefect to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on completeAssembly: command AssemblyOrder.CompleteAssembly is {
-      send completeAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward completeAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on holdAssembly: command AssemblyOrder.HoldAssembly is {
-      send holdAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward holdAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on releaseHold: command AssemblyOrder.ReleaseHold is {
-      send releaseHold to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward releaseHold to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on failAssembly: command AssemblyOrder.FailAssembly is {
-      send failAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
+      forward failAssembly to outlet AssemblyContext.AssemblyOrderCommandStreamOut
     }
     on assemblyOrderResult: result AssemblyOrder.AssemblyOrderResult is {
       send assemblyOrderResult to outlet AssemblyContext.AssemblyOrderResultStreamOut
@@ -219,7 +219,8 @@ context AssemblyContext as router is {
   }
   connector 'AssemblyOrderCommand Stream Intake' is from outlet AssemblyContext.AssemblyOrderCommandStreamOut to inlet AssemblyContext.AssemblyOrder.AssemblyOrderCommands
   connector 'AssemblyOrderResult Stream Egress' is from outlet AssemblyContext.AssemblyOrder.AssemblyOrderReplies to inlet AssemblyContext.AssemblyOrderResultStreamIn
-  adaptor FromInventoryService from context InventoryService as flow is { 
+  adaptor FromInventoryService from context InventoryService as merge is { 
+    inlet AssemblyOrderAnswers is event AssemblyOrder.AssemblyHeld
     inlet FromInventoryServiceIn is type InventoryService.InventoryServiceEvent
     outlet FromInventoryServiceToAssemblyContext is command AssemblyOrder.HoldAssembly
     handler FromInventoryServiceHandler is {
@@ -232,6 +233,9 @@ context AssemblyContext as router is {
       }
       on componentsReserved: event InventoryService.ComponentsReserved is {
         do "the components are held; the order starts when the line does"
+      }
+      on assemblyHeld: event AssemblyOrder.AssemblyHeld is {
+        log assemblyHeld
       }
       on other is {
         error "Unexpected message for adaptor FromInventoryService"
@@ -267,6 +271,9 @@ context AssemblyContext as router is {
         let issue: type InventoryService.IssueComponents = prompt("translate the assemblyStarted event into an IssueComponents moving the parts to the line, which is where they actually leave stock")
         send issue to outlet AssemblyContext.ToInventoryService.ToInventoryServiceOut
       }
+      on assemblyHeld: event AssemblyOrder.AssemblyHeld is {
+        log assemblyHeld
+      }
       on other is {
         error "Unexpected message for adaptor ToInventoryService"
       }
@@ -282,7 +289,8 @@ context AssemblyContext as router is {
       |The model's side of the InventoryService conversation.
     }
   }
-  adaptor FromQualityService from context QualityService as flow is { 
+  adaptor FromQualityService from context QualityService as merge is { 
+    inlet AssemblyOrderAnswers is type AssemblyOrderEvent
     inlet FromQualityServiceIn is type QualityService.QualityServiceEvent
     outlet FromQualityServiceToAssemblyContext is type AssemblyContext.FromQualityServiceCommand
     handler FromQualityServiceHandler is {
@@ -293,6 +301,12 @@ context AssemblyContext as router is {
       on failureLogged: event QualityService.FailureLogged is {
         let item0: type AssemblyOrder.FailAssembly = prompt("translate the failureLogged event into a FailAssembly, a failure quality logs is the assembly failing")
         send item0 to outlet AssemblyContext.FromQualityService.FromQualityServiceToAssemblyContext
+      }
+      on defectRecorded: event AssemblyOrder.DefectRecorded is {
+        log defectRecorded
+      }
+      on assemblyFailed: event AssemblyOrder.AssemblyFailed is {
+        log assemblyFailed
       }
       on other is {
         error "Unexpected message for adaptor FromQualityService"
@@ -335,6 +349,9 @@ context AssemblyContext as router is {
         let askAnswer: type QualityService.InspectionPlan = ask query QualityService.GetInspectionPlan(productId = prompt("the product id this asks about"), revision = prompt("the revision this asks about")) of context QualityService
         do "an assembly starting needing the plan by which it will be inspected"
         send command AssemblyOrder.RecordInspectionPlan(assemblyOrderId = assemblyStarted.assemblyOrderId, checkpoints = askAnswer.checkpoints, passCriteria = askAnswer.passCriteria) to outlet AssemblyContext.ToQualityService.ToQualityServiceToAssemblyContext
+      }
+      on inspectionPlanRecorded: event AssemblyOrder.InspectionPlanRecorded is {
+        log inspectionPlanRecorded
       }
       on other is {
         error "Unexpected message for adaptor ToQualityService"
@@ -391,6 +408,9 @@ context AssemblyContext as router is {
       }
       on reportAssemblyFailure: command WorkOrderService.ReportAssemblyFailure is {
         send reportAssemblyFailure to outlet TranslatedWorkOrderCommands
+      }
+      on workOrderDetailsRecorded: event AssemblyOrder.WorkOrderDetailsRecorded is {
+        log workOrderDetailsRecorded
       }
       on other is {
         error "Unexpected message for adaptor ToWorkOrderService"
@@ -1261,7 +1281,11 @@ context AssemblyContext as router is {
       |Union of AssemblyOrder events for streaming.
     }
   }
+  connector 'FromInventoryService AssemblyOrder Answers' is from outlet AssemblyContext.AssemblyOrderEventSplit.AssemblyOrderEventSplitToFromInventoryService to inlet AssemblyContext.FromInventoryService.AssemblyOrderAnswers
+  connector 'FromQualityService AssemblyOrder Answers' is from outlet AssemblyContext.AssemblyOrderEventSplit.AssemblyOrderEventSplitToFromQualityService to inlet AssemblyContext.FromQualityService.AssemblyOrderAnswers
   streamlet AssemblyOrderEventSplit as split is {
+    outlet AssemblyOrderEventSplitToFromInventoryService is event AssemblyOrder.AssemblyHeld
+    outlet AssemblyOrderEventSplitToFromQualityService is type AssemblyOrderEvent
     outlet AssemblyOrderEventSplitToToInventoryService is type AssemblyOrderEvent
     outlet AssemblyOrderEventSplitToToQualityService is type AssemblyOrderEvent
     outlet AssemblyOrderEventSplitToToWorkOrderService is type AssemblyOrderEvent
@@ -1282,6 +1306,7 @@ context AssemblyContext as router is {
         send stepCompleted to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on defectRecorded: event AssemblyOrder.DefectRecorded is {
+        send defectRecorded to outlet AssemblyOrderEventSplitToFromQualityService
         send defectRecorded to outlet AssemblyOrderEventSplitToToQualityService
         send defectRecorded to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
@@ -1289,18 +1314,23 @@ context AssemblyContext as router is {
         send assemblyCompleted to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on assemblyHeld: event AssemblyOrder.AssemblyHeld is {
+        send assemblyHeld to outlet AssemblyOrderEventSplitToFromInventoryService
+        send assemblyHeld to outlet AssemblyOrderEventSplitToToInventoryService
         send assemblyHeld to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on holdReleased: event AssemblyOrder.HoldReleased is {
         send holdReleased to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on assemblyFailed: event AssemblyOrder.AssemblyFailed is {
+        send assemblyFailed to outlet AssemblyOrderEventSplitToFromQualityService
         send assemblyFailed to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on workOrderDetailsRecorded: event AssemblyOrder.WorkOrderDetailsRecorded is {
+        send workOrderDetailsRecorded to outlet AssemblyOrderEventSplitToToWorkOrderService
         send workOrderDetailsRecorded to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on inspectionPlanRecorded: event AssemblyOrder.InspectionPlanRecorded is {
+        send inspectionPlanRecorded to outlet AssemblyOrderEventSplitToToQualityService
         send inspectionPlanRecorded to outlet AssemblyOrderEventSplitToAssemblyLineAnalytics
       }
       on other is {

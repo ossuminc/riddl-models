@@ -1,7 +1,7 @@
 // CNC Operations - CNCMachine Entity
-entity CNCMachine as router is {
+event-sourced entity CNCMachine as router is {
   type CNCMachineCommand is one of {
-    CNCMachine.LoadProgram or CNCMachine.SetupMachine or CNCMachine.StartCycle or CNCMachine.PauseCycle or CNCMachine.CompleteCycle or CNCMachine.ReportAlarm or CNCMachine.ClearAlarm or CNCMachine.UpdateMetrics
+    CNCMachine.LoadProgram or CNCMachine.SetupMachine or CNCMachine.StartCycle or CNCMachine.PauseCycle or CNCMachine.ResumeCycle or CNCMachine.CompleteCycle or CNCMachine.ReportAlarm or CNCMachine.ClearAlarm or CNCMachine.UpdateMetrics
   } with {
     briefly "CNCMachine command alternation"
     described as {
@@ -24,7 +24,7 @@ entity CNCMachine as router is {
   inlet CNCMachineCommands is type CNCMachineCommand
   outlet CNCMachineEvents2 is type CNCMachineEvent
   // Commands
-  command LoadProgram is {
+  command LoadProgram yields event ProgramLoaded is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -55,7 +55,7 @@ entity CNCMachine as router is {
       |Loads an NC program to the machine controller.
     }
   }
-  command SetupMachine is {
+  command SetupMachine yields event MachineSetup is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -86,7 +86,7 @@ entity CNCMachine as router is {
       |Configures tooling, fixtures, and work offsets.
     }
   }
-  command StartCycle is {
+  command StartCycle yields event CycleStarted is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -123,7 +123,7 @@ entity CNCMachine as router is {
       |Begins a machining cycle on the loaded program.
     }
   }
-  command PauseCycle is {
+  command PauseCycle yields event CyclePaused is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -148,7 +148,26 @@ entity CNCMachine as router is {
       |Pauses the current machining cycle safely.
     }
   }
-  command CompleteCycle is {
+  command ResumeCycle yields event CycleResumed is {
+    machineId: MachineId with {
+      briefly "Machine ID"
+      described as {
+        |Target machine identifier.
+      }
+    }
+    resumedBy: String(1,200) with {
+      briefly "Resumed by"
+      described as {
+        |Person pausing cycle.
+      }
+    }
+  } with {
+    briefly "Resume machining cycle"
+    described as {
+      |Resumes the current machining cycle safely.
+    }
+  }
+  command CompleteCycle yields event CycleCompleted is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -173,13 +192,19 @@ entity CNCMachine as router is {
         |Person completing cycle.
       }
     }
+    actualCycleTime: Natural with {
+      briefly "Cycle time"
+      described as {
+        |The cycle time the controller measured, in seconds.
+      }
+    }
   } with {
     briefly "Complete machining cycle"
     described as {
       |Finalizes the current machining cycle.
     }
   }
-  command ReportAlarm is {
+  command ReportAlarm yields event AlarmRaised is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -198,7 +223,7 @@ entity CNCMachine as router is {
       |Reports a machine alarm condition.
     }
   }
-  command ClearAlarm is {
+  command ClearAlarm yields event AlarmCleared is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -229,7 +254,7 @@ entity CNCMachine as router is {
       |Clears an alarm condition after resolution.
     }
   }
-  command UpdateMetrics is {
+  command UpdateMetrics yields event MetricsUpdated is {
     machineId: MachineId with {
       briefly "Machine ID"
       described as {
@@ -273,6 +298,12 @@ entity CNCMachine as router is {
       described as {
         |Load time.
       }
+    }
+    setupStartedAt: TimeStamp with {
+      briefly "Setup started at"
+    }
+    setupBy: String(1,200) with {
+      briefly "Setup by"
     }
   } with {
     briefly "Program loaded"
@@ -379,6 +410,9 @@ entity CNCMachine as router is {
         |Start time.
       }
     }
+    currentCycle: MachiningCycle with {
+      briefly "Current cycle"
+    }
   } with {
     briefly "Cycle started"
     described as {
@@ -420,6 +454,37 @@ entity CNCMachine as router is {
     briefly "Cycle paused"
     described as {
       |Emitted when machining cycle is paused.
+    }
+  }
+  event CycleResumed is {
+    machineId: MachineId with {
+      briefly "Machine"
+      described as {
+        |Machine ID.
+      }
+    }
+    cycleId: UUID with {
+      briefly "Cycle"
+      described as {
+        |Cycle identifier.
+      }
+    }
+    resumedBy: String(1,200) with {
+      briefly "Resumed by"
+      described as {
+        |Person pausing.
+      }
+    }
+    resumedAt: TimeStamp with {
+      briefly "Resumed"
+      described as {
+        |Resume time.
+      }
+    }
+  } with {
+    briefly "Cycle resumed"
+    described as {
+      |Emitted when machining cycle is resumed.
     }
   }
   event CycleCompleted is {
@@ -681,6 +746,79 @@ entity CNCMachine as router is {
       |State when machine is executing a cycle.
     }
   }
+  record PausedStateData is {
+    machineId: MachineId with {
+      briefly "Machine"
+      described as {
+        |Machine identifier.
+      }
+    }
+    status: MachineStatus with {
+      briefly "Status"
+      described as {
+        |Current status.
+      }
+    }
+    currentProgram: NCProgram with {
+      briefly "Program"
+      described as {
+        |Executing program.
+      }
+    }
+    currentCycle: MachiningCycle with {
+      briefly "Cycle"
+      described as {
+        |Current cycle.
+      }
+    }
+    currentTools: ToolSetup+ with {
+      briefly "Tools"
+      described as {
+        |Active tool setup.
+      }
+    }
+    currentFixtures: FixtureSetup+ with {
+      briefly "Fixtures"
+      described as {
+        |Active fixtures.
+      }
+    }
+    runningMetrics: MachineMetrics? with {
+      briefly "Metrics"
+      described as {
+        |Current metrics.
+      }
+    }
+    isPaused: Boolean with {
+      briefly "Paused"
+      described as {
+        |Whether cycle is paused.
+      }
+    }
+    totalPartsProduced: Whole with {
+      briefly "Total parts"
+      described as {
+        |Total parts produced.
+      }
+    }
+    uptimeMinutes: Whole with {
+      briefly "Uptime"
+      described as {
+        |Total uptime in minutes.
+      }
+    }
+    pauseReason: String(1,500)? with {
+      briefly "pauseReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "PausedState data"
+    described as {
+      |The cncmachine while it is in PausedState.
+    }
+  }
   record SetupStateData is {
     machineId: MachineId with {
       briefly "Machine"
@@ -795,8 +933,7 @@ entity CNCMachine as router is {
   state IdleState of record CNCMachine.IdleStateData is {
     initial handler IdleStateHandler is {
       on loadProgram: command LoadProgram is {
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.SetupState with record CNCMachine.SetupStateData(machineId = loadProgram.machineId, status = IdleStateData.status, programToLoad = empty, pendingTools = empty, pendingFixtures = empty, setupStartedAt = system.now, setupBy = loadProgram.setupBy, totalPartsProduced = IdleStateData.totalPartsProduced, uptimeMinutes = IdleStateData.uptimeMinutes)
-        tell event ProgramLoaded(machineId = loadProgram.machineId, program = loadProgram.program, loadedBy = loadProgram.loadedBy, loadedAt = system.now) to entity CNCContext.CNCMachine
+        yield event ProgramLoaded(machineId = loadProgram.machineId, program = loadProgram.program, loadedBy = loadProgram.loadedBy, loadedAt = system.now, setupBy = loadProgram.setupBy, setupStartedAt = system.now)
       }
       on startCycle: command StartCycle is {
         when IdleStateData.loadedProgram == empty then
@@ -808,15 +945,24 @@ entity CNCMachine as router is {
             when IdleStateData.idleFixtures == empty then
               error "a cycle cannot start with no fixtures set up"
             else
-              morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.RunningState with record CNCMachine.RunningStateData(machineId = startCycle.machineId, status = IdleStateData.status, currentProgram = IdleStateData.loadedProgram, currentCycle = startCycle.currentCycle, currentTools = IdleStateData.idleTools, currentFixtures = IdleStateData.idleFixtures, runningMetrics = empty, isPaused = false, totalPartsProduced = IdleStateData.totalPartsProduced, uptimeMinutes = IdleStateData.uptimeMinutes)
-              tell event CycleStarted(machineId = startCycle.machineId, cycleType = startCycle.cycleType, workOrderId = startCycle.workOrderId, startedBy = startCycle.startedBy, cycleId = prompt("the cycle id of this cycle started"), programId = prompt("the program id of this cycle started"), startedAt = system.now) to entity CNCContext.CNCMachine
+              yield event CycleStarted(machineId = startCycle.machineId, cycleType = startCycle.cycleType, workOrderId = startCycle.workOrderId, startedBy = startCycle.startedBy, cycleId = startCycle.currentCycle.cycleId, programId = startCycle.currentCycle.programId, startedAt = system.now, currentCycle = startCycle.currentCycle)
             end
           end
         end
       }
       on reportAlarm: command ReportAlarm is {
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.AlarmState with record CNCMachine.AlarmStateData(machineId = reportAlarm.machineId, status = IdleStateData.status, activeAlarms = appending reportAlarm.alarm to empty MachineAlarmLog, interruptedCycle = empty, priorState = MachineStatus.Idle, totalPartsProduced = IdleStateData.totalPartsProduced, uptimeMinutes = IdleStateData.uptimeMinutes)
-        tell event AlarmRaised(machineId = reportAlarm.machineId, alarm = reportAlarm.alarm, raisedAt = system.now) to entity CNCContext.CNCMachine
+        yield event AlarmRaised(machineId = reportAlarm.machineId, alarm = reportAlarm.alarm, raisedAt = system.now)
+      }
+      on programLoaded: event ProgramLoaded is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.SetupState with record CNCMachine.SetupStateData(machineId = programLoaded.machineId, status = MachineStatus.Setup, programToLoad = empty, pendingTools = empty, pendingFixtures = empty, setupStartedAt = programLoaded.setupStartedAt, setupBy = programLoaded.setupBy, totalPartsProduced = IdleStateData.totalPartsProduced, uptimeMinutes = IdleStateData.uptimeMinutes)
+      }
+      on cycleStarted: event CycleStarted is {
+        when (IdleStateData.loadedProgram != empty and IdleStateData.idleTools != empty) and IdleStateData.idleFixtures != empty then
+          morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.RunningState with record CNCMachine.RunningStateData(machineId = cycleStarted.machineId, status = MachineStatus.Running, currentProgram = IdleStateData.loadedProgram, currentCycle = cycleStarted.currentCycle, currentTools = IdleStateData.idleTools, currentFixtures = IdleStateData.idleFixtures, runningMetrics = empty, isPaused = false, totalPartsProduced = IdleStateData.totalPartsProduced, uptimeMinutes = IdleStateData.uptimeMinutes)
+        end
+      }
+      on alarmRaised: event AlarmRaised is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.AlarmState with record CNCMachine.AlarmStateData(machineId = alarmRaised.machineId, status = MachineStatus.Alarm, activeAlarms = appending alarmRaised.alarm to empty MachineAlarmLog, interruptedCycle = empty, priorState = MachineStatus.Alarm, totalPartsProduced = IdleStateData.totalPartsProduced, uptimeMinutes = IdleStateData.uptimeMinutes)
       }
     } with {
       briefly "While IdleState"
@@ -833,12 +979,28 @@ entity CNCMachine as router is {
   state RunningState of record CNCMachine.RunningStateData is {
     initial handler RunningStateHandler is {
       on completeCycle: command CompleteCycle is {
-        tell event CycleCompleted(machineId = completeCycle.machineId, partsProduced = completeCycle.partsProduced, scrappedParts = completeCycle.scrappedParts, completedBy = completeCycle.completedBy, cycleId = prompt("the cycle id of this cycle completed"), actualCycleTime = prompt("the actual cycle time of this cycle completed"), completedAt = system.now) to entity CNCContext.CNCMachine
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = completeCycle.machineId, status = RunningStateData.status, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = RunningStateData.totalPartsProduced, uptimeMinutes = RunningStateData.uptimeMinutes)
+        yield event CycleCompleted(machineId = completeCycle.machineId, partsProduced = completeCycle.partsProduced, scrappedParts = completeCycle.scrappedParts, completedBy = completeCycle.completedBy, cycleId = RunningStateData.currentCycle.cycleId, actualCycleTime = completeCycle.actualCycleTime, completedAt = system.now)
       }
       on reportAlarm: command ReportAlarm is {
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.AlarmState with record CNCMachine.AlarmStateData(machineId = reportAlarm.machineId, status = RunningStateData.status, activeAlarms = appending reportAlarm.alarm to empty MachineAlarmLog, interruptedCycle = empty, priorState = MachineStatus.Running, totalPartsProduced = RunningStateData.totalPartsProduced, uptimeMinutes = RunningStateData.uptimeMinutes)
-        tell event AlarmRaised(machineId = reportAlarm.machineId, alarm = reportAlarm.alarm, raisedAt = system.now) to entity CNCContext.CNCMachine
+        yield event AlarmRaised(machineId = reportAlarm.machineId, alarm = reportAlarm.alarm, raisedAt = system.now)
+      }
+      on alarmRaised: event AlarmRaised is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.AlarmState with record CNCMachine.AlarmStateData(machineId = alarmRaised.machineId, status = MachineStatus.Alarm, activeAlarms = appending alarmRaised.alarm to empty MachineAlarmLog, interruptedCycle = empty, priorState = MachineStatus.Alarm, totalPartsProduced = RunningStateData.totalPartsProduced, uptimeMinutes = RunningStateData.uptimeMinutes)
+      }
+      on cycleCompleted: event CycleCompleted is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = cycleCompleted.machineId, status = MachineStatus.Idle, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = RunningStateData.totalPartsProduced, uptimeMinutes = RunningStateData.uptimeMinutes)
+      }
+      on updateMetrics: command UpdateMetrics is {
+        yield event MetricsUpdated(machineId = updateMetrics.machineId, metrics = updateMetrics.metrics, updatedAt = system.now)
+      }
+      on metricsUpdated: event MetricsUpdated is {
+        set field CNCMachine.RunningState.runningMetrics to metricsUpdated.metrics
+      }
+      on pauseCycle: command PauseCycle is {
+        yield event CyclePaused(machineId = pauseCycle.machineId, reason = pauseCycle.reason, pausedBy = pauseCycle.pausedBy, cycleId = RunningStateData.currentCycle.cycleId, pausedAt = system.now)
+      }
+      on cyclePaused: event CyclePaused is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.PausedState with record CNCMachine.PausedStateData(machineId = RunningStateData.machineId, status = RunningStateData.status, currentProgram = RunningStateData.currentProgram, currentCycle = RunningStateData.currentCycle, currentTools = RunningStateData.currentTools, currentFixtures = RunningStateData.currentFixtures, runningMetrics = RunningStateData.runningMetrics, isPaused = true, totalPartsProduced = RunningStateData.totalPartsProduced, uptimeMinutes = RunningStateData.uptimeMinutes, pauseReason = cyclePaused.reason)
       }
     } with {
       briefly "While RunningState"
@@ -852,15 +1014,39 @@ entity CNCMachine as router is {
       |The entity in Running state.
     }
   }
+  state PausedState of record CNCMachine.PausedStateData is {
+    initial handler PausedStateHandler is {
+      on resumeCycle: command ResumeCycle is {
+        yield event CycleResumed(machineId = resumeCycle.machineId, resumedBy = resumeCycle.resumedBy, cycleId = PausedStateData.currentCycle.cycleId, resumedAt = system.now)
+      }
+      on cycleResumed: event CycleResumed is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.RunningState with record CNCMachine.RunningStateData(machineId = PausedStateData.machineId, status = PausedStateData.status, currentProgram = PausedStateData.currentProgram, currentCycle = PausedStateData.currentCycle, currentTools = PausedStateData.currentTools, currentFixtures = PausedStateData.currentFixtures, runningMetrics = PausedStateData.runningMetrics, isPaused = false, totalPartsProduced = PausedStateData.totalPartsProduced, uptimeMinutes = PausedStateData.uptimeMinutes)
+      }
+    } with {
+      briefly "While PausedState"
+      described as {
+        |The commands and folds accepted while the cncmachine is in PausedState.
+      }
+    }
+  } with {
+    briefly "PausedState state"
+    described as {
+      |Entered from RunningState by CyclePaused; it holds everything RunningState held, so CycleResumed restores it.
+    }
+  }
   state SetupState of record CNCMachine.SetupStateData is {
     initial handler SetupStateHandler is {
       on setupMachine: command SetupMachine is {
-        tell event MachineSetup(machineId = setupMachine.machineId, tools = setupMachine.tools, fixtures = setupMachine.fixtures, setupBy = setupMachine.setupBy, setupAt = system.now) to entity CNCContext.CNCMachine
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = setupMachine.machineId, status = SetupStateData.status, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = SetupStateData.totalPartsProduced, uptimeMinutes = SetupStateData.uptimeMinutes)
+        yield event MachineSetup(machineId = setupMachine.machineId, tools = setupMachine.tools, fixtures = setupMachine.fixtures, setupBy = setupMachine.setupBy, setupAt = system.now)
       }
       on reportAlarm: command ReportAlarm is {
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.AlarmState with record CNCMachine.AlarmStateData(machineId = reportAlarm.machineId, status = SetupStateData.status, activeAlarms = appending reportAlarm.alarm to empty MachineAlarmLog, interruptedCycle = empty, priorState = MachineStatus.Setup, totalPartsProduced = SetupStateData.totalPartsProduced, uptimeMinutes = SetupStateData.uptimeMinutes)
-        tell event AlarmRaised(machineId = reportAlarm.machineId, alarm = reportAlarm.alarm, raisedAt = system.now) to entity CNCContext.CNCMachine
+        yield event AlarmRaised(machineId = reportAlarm.machineId, alarm = reportAlarm.alarm, raisedAt = system.now)
+      }
+      on alarmRaised: event AlarmRaised is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.AlarmState with record CNCMachine.AlarmStateData(machineId = alarmRaised.machineId, status = MachineStatus.Alarm, activeAlarms = appending alarmRaised.alarm to empty MachineAlarmLog, interruptedCycle = empty, priorState = MachineStatus.Alarm, totalPartsProduced = SetupStateData.totalPartsProduced, uptimeMinutes = SetupStateData.uptimeMinutes)
+      }
+      on machineSetup: event MachineSetup is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = machineSetup.machineId, status = MachineStatus.Idle, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = SetupStateData.totalPartsProduced, uptimeMinutes = SetupStateData.uptimeMinutes)
       }
     } with {
       briefly "While SetupState"
@@ -877,8 +1063,10 @@ entity CNCMachine as router is {
   state AlarmState of record CNCMachine.AlarmStateData is {
     initial handler AlarmStateHandler is {
       on clearAlarm: command ClearAlarm is {
-        tell event AlarmCleared(machineId = clearAlarm.machineId, alarmId = clearAlarm.alarmId, clearedBy = clearAlarm.clearedBy, resolution = clearAlarm.resolution, clearedAt = system.now) to entity CNCContext.CNCMachine
-        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = clearAlarm.machineId, status = AlarmStateData.status, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = AlarmStateData.totalPartsProduced, uptimeMinutes = AlarmStateData.uptimeMinutes)
+        yield event AlarmCleared(machineId = clearAlarm.machineId, alarmId = clearAlarm.alarmId, clearedBy = clearAlarm.clearedBy, resolution = clearAlarm.resolution, clearedAt = system.now)
+      }
+      on alarmCleared: event AlarmCleared is {
+        morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = alarmCleared.machineId, status = MachineStatus.Idle, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = AlarmStateData.totalPartsProduced, uptimeMinutes = AlarmStateData.uptimeMinutes)
       }
     } with {
       briefly "While AlarmState"
@@ -921,41 +1109,11 @@ entity CNCMachine as router is {
   // Handler
   handler CNCMachineHandler is {
     on init(registeredBy: String(1,200)) is {
-      morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = self.id, status = Idle, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = 0, uptimeMinutes = 0)
+      morph entity CNCContext.CNCMachine to state CNCContext.CNCMachine.IdleState with record CNCMachine.IdleStateData(machineId = self.id, status = MachineStatus.Idle, loadedProgram = empty, idleTools = empty, idleFixtures = empty, lastCycle = empty, totalPartsProduced = 0, uptimeMinutes = 0)
       send event MachineRegistered(machineId = self.id, registeredBy = registeredBy) to outlet CNCContext.CNCMachine.CNCMachineEvents2
     }
     on getCNCMachine: query GetCNCMachine is {
       reply result CNCMachineResult(machineId = getCNCMachine.machineId)
-    }
-    on pauseCycle: command PauseCycle is {
-      tell event CyclePaused(machineId = pauseCycle.machineId, reason = pauseCycle.reason, pausedBy = pauseCycle.pausedBy, cycleId = prompt("the cycle id of this cycle paused"), pausedAt = system.now) to entity CNCContext.CNCMachine
-    }
-    on updateMetrics: command UpdateMetrics is {
-      tell event MetricsUpdated(machineId = updateMetrics.machineId, metrics = updateMetrics.metrics, updatedAt = system.now) to entity CNCContext.CNCMachine
-    }
-    on alarmCleared: event AlarmCleared is {
-      do "apply AlarmCleared to the cNCMachine so it can be persisted and replayed"
-    }
-    on alarmRaised: event AlarmRaised is {
-      do "apply AlarmRaised to the cNCMachine so it can be persisted and replayed"
-    }
-    on cycleCompleted: event CycleCompleted is {
-      do "apply CycleCompleted to the cNCMachine so it can be persisted and replayed"
-    }
-    on cyclePaused: event CyclePaused is {
-      do "apply CyclePaused to the cNCMachine so it can be persisted and replayed"
-    }
-    on cycleStarted: event CycleStarted is {
-      do "apply CycleStarted to the cNCMachine so it can be persisted and replayed"
-    }
-    on machineSetup: event MachineSetup is {
-      do "apply MachineSetup to the cNCMachine so it can be persisted and replayed"
-    }
-    on metricsUpdated: event MetricsUpdated is {
-      do "apply MetricsUpdated to the cNCMachine so it can be persisted and replayed"
-    }
-    on programLoaded: event ProgramLoaded is {
-      do "apply ProgramLoaded to the cNCMachine so it can be persisted and replayed"
     }
   } with {
     briefly "Processes CNC machine commands"

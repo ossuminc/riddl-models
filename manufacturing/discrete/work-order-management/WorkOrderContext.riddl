@@ -144,41 +144,41 @@ context WorkOrderContext as router is {
       forward getWorkOrder to outlet WorkOrderContext.WorkOrderQueriesOut
     }
     on createWorkOrder: command WorkOrderContext.CreateWorkOrder is {
-      let newWorkOrder = create entity WorkOrderContext.WorkOrder(product = createWorkOrder.product, quantity = createWorkOrder.quantity, priority = createWorkOrder.priority, dueDate = createWorkOrder.dueDate)
+      let newWorkOrder = create entity WorkOrderContext.WorkOrder(product = createWorkOrder.product, quantity = createWorkOrder.quantity, priority = createWorkOrder.priority, dueDate = createWorkOrder.dueDate, createdAt = system.now)
       log newWorkOrder
     }
     on releaseWorkOrder: command WorkOrder.ReleaseWorkOrder is {
-      send releaseWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward releaseWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on issueMaterials: command WorkOrder.IssueMaterials is {
-      send issueMaterials to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward issueMaterials to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on startWorkOrder: command WorkOrder.StartWorkOrder is {
-      send startWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward startWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on startOperation: command WorkOrder.StartOperation is {
-      send startOperation to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward startOperation to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on completeOperation: command WorkOrder.CompleteOperation is {
-      send completeOperation to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward completeOperation to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on recordLabor: command WorkOrder.RecordLabor is {
-      send recordLabor to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward recordLabor to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on recordQuality: command WorkOrder.RecordQuality is {
-      send recordQuality to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward recordQuality to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on placeOnHold: command WorkOrder.PlaceOnHold is {
-      send placeOnHold to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward placeOnHold to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on releaseHold: command WorkOrder.ReleaseHold is {
-      send releaseHold to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward releaseHold to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on completeWorkOrder: command WorkOrder.CompleteWorkOrder is {
-      send completeWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward completeWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on cancelWorkOrder: command WorkOrder.CancelWorkOrder is {
-      send cancelWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
+      forward cancelWorkOrder to outlet WorkOrderContext.WorkOrderCommandStreamOut
     }
     on workOrderResult: result WorkOrder.WorkOrderResult is {
       send workOrderResult to outlet WorkOrderContext.WorkOrderResultStreamOut
@@ -206,6 +206,9 @@ context WorkOrderContext as router is {
         let askAnswer: type BillOfMaterialsService.BillOfMaterials = ask query BillOfMaterialsService.GetBOM(productId = workOrderCreated.product.productId, revision = workOrderCreated.product.revision) of context BillOfMaterialsService
         do "a new work order needing the parts list it will consume"
         send command WorkOrder.IssueMaterials(workOrderId = workOrderCreated.workOrderId, materials = askAnswer.materials) to outlet WorkOrderContext.ToBillOfMaterialsService.ToBillOfMaterialsServiceToWorkOrderContext
+      }
+      on materialsIssued: event WorkOrder.MaterialsIssued is {
+        log materialsIssued
       }
       on other is {
         error "Unexpected message for adaptor ToBillOfMaterialsService"
@@ -275,7 +278,8 @@ context WorkOrderContext as router is {
       |The model's side of the EquipmentService conversation.
     }
   }
-  adaptor FromInventoryService from context InventoryService as flow is { 
+  adaptor FromInventoryService from context InventoryService as merge is { 
+    inlet WorkOrderAnswers is type WorkOrderEvent
     inlet FromInventoryServiceIn is type InventoryService.InventoryServiceEvent
     outlet FromInventoryServiceToWorkOrderContext is type WorkOrderContext.FromInventoryServiceCommand
     handler FromInventoryServiceHandler is {
@@ -292,6 +296,12 @@ context WorkOrderContext as router is {
       }
       on materialsReserved: event InventoryService.MaterialsReserved is {
         do "the material is held; the order runs when it is released and started"
+      }
+      on workOrderOnHold: event WorkOrder.WorkOrderOnHold is {
+        log workOrderOnHold
+      }
+      on materialsIssued: event WorkOrder.MaterialsIssued is {
+        log materialsIssued
       }
       on other is {
         error "Unexpected message for adaptor FromInventoryService"
@@ -400,6 +410,9 @@ context WorkOrderContext as router is {
         let askAnswer: type RoutingService.ManufacturingRouting = ask query RoutingService.GetRouting(productId = prompt("the product id this asks about"), revision = prompt("the revision this asks about")) of context RoutingService
         do "a released work order needing the sequence of operations to run"
         send command WorkOrder.StartOperation(workOrderId = workOrderReleased.workOrderId, operationId = prompt("the first of askAnswer.operations"), operatorId = prompt("the operator at that centre")) to outlet WorkOrderContext.ToRoutingService.ToRoutingServiceToWorkOrderContext
+      }
+      on operationStarted: event WorkOrder.OperationStarted is {
+        log operationStarted
       }
       on other is {
         error "Unexpected message for adaptor ToRoutingService"
@@ -1221,7 +1234,9 @@ context WorkOrderContext as router is {
       |Union of WorkOrder events for streaming.
     }
   }
+  connector 'FromInventoryService WorkOrder Answers' is from outlet WorkOrderContext.WorkOrderEventSplit.WorkOrderEventSplitToFromInventoryService to inlet WorkOrderContext.FromInventoryService.WorkOrderAnswers
   streamlet WorkOrderEventSplit as split is {
+    outlet WorkOrderEventSplitToFromInventoryService is type WorkOrderEvent
     outlet WorkOrderEventSplitToToSchedulingService is type WorkOrderEvent
     outlet WorkOrderEventSplitToToRoutingService is type WorkOrderEvent
     outlet WorkOrderEventSplitToToQualityManagementService is type WorkOrderEvent
@@ -1244,6 +1259,8 @@ context WorkOrderContext as router is {
         send workOrderReleased to outlet WorkOrderEventSplitToToEquipmentService
       }
       on materialsIssued: event WorkOrder.MaterialsIssued is {
+        send materialsIssued to outlet WorkOrderEventSplitToFromInventoryService
+        send materialsIssued to outlet WorkOrderEventSplitToToBillOfMaterialsService
         send materialsIssued to outlet WorkOrderEventSplitToProductionAnalytics
       }
       on workOrderStarted: event WorkOrder.WorkOrderStarted is {
@@ -1251,6 +1268,7 @@ context WorkOrderContext as router is {
         send workOrderStarted to outlet WorkOrderEventSplitToToInventoryService
       }
       on operationStarted: event WorkOrder.OperationStarted is {
+        send operationStarted to outlet WorkOrderEventSplitToToRoutingService
         send operationStarted to outlet WorkOrderEventSplitToProductionAnalytics
       }
       on operationCompleted: event WorkOrder.OperationCompleted is {
@@ -1265,6 +1283,7 @@ context WorkOrderContext as router is {
         send qualityRecorded to outlet WorkOrderEventSplitToToQualityManagementService
       }
       on workOrderOnHold: event WorkOrder.WorkOrderOnHold is {
+        send workOrderOnHold to outlet WorkOrderEventSplitToFromInventoryService
         send workOrderOnHold to outlet WorkOrderEventSplitToProductionAnalytics
         send workOrderOnHold to outlet WorkOrderEventSplitToToEquipmentService
       }

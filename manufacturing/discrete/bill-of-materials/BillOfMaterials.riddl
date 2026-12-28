@@ -1,5 +1,5 @@
 // Bill of Materials Management - BillOfMaterials Entity
-entity BillOfMaterials as router is {
+event-sourced entity BillOfMaterials as router is {
   type BillOfMaterialsCommand is one of {
     BillOfMaterials.AddItem or BillOfMaterials.RemoveItem or BillOfMaterials.UpdateQuantity or BillOfMaterials.UpdateItem or BillOfMaterials.ReleaseBOM or BillOfMaterials.ReviseBOM or BillOfMaterials.ObsoleteBOM or BillOfMaterials.CalculateCost or BillOfMaterials.RecordProductInfo or BillOfMaterials.RecordBuildability
   } with {
@@ -24,7 +24,7 @@ entity BillOfMaterials as router is {
   inlet BillOfMaterialsCommands is type BillOfMaterialsCommand
   outlet BillOfMaterialsEvents2 is type BillOfMaterialsEvent
   // Commands
-  command AddItem is {
+  command AddItem yields event ItemAdded is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -43,7 +43,7 @@ entity BillOfMaterials as router is {
       |Adds a component item to the BOM.
     }
   }
-  command RemoveItem is {
+  command RemoveItem yields event ItemRemoved is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -68,7 +68,7 @@ entity BillOfMaterials as router is {
       |Removes a component item from the BOM.
     }
   }
-  command UpdateQuantity is {
+  command UpdateQuantity yields event QuantityUpdated is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -93,13 +93,19 @@ entity BillOfMaterials as router is {
         |Reason for quantity change.
       }
     }
+    previousQuantity: Decimal(15,6) with {
+      briefly "Previous quantity"
+      described as {
+        |The quantity the caller is replacing; refused unless it is the item's.
+      }
+    }
   } with {
     briefly "Update quantity"
     described as {
       |Updates the quantity for a BOM line item.
     }
   }
-  command UpdateItem is {
+  command UpdateItem yields event ItemUpdated is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -124,7 +130,7 @@ entity BillOfMaterials as router is {
       |Updates a BOM line item details.
     }
   }
-  command ReleaseBOM is {
+  command ReleaseBOM yields event BOMReleased is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -149,7 +155,7 @@ entity BillOfMaterials as router is {
       |Releases the BOM for manufacturing use.
     }
   }
-  command ReviseBOM is {
+  command ReviseBOM yields event BOMRevised is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -186,7 +192,7 @@ entity BillOfMaterials as router is {
       |Creates a new revision of the BOM.
     }
   }
-  command ObsoleteBOM is {
+  command ObsoleteBOM yields event BOMObsoleted is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -217,7 +223,7 @@ entity BillOfMaterials as router is {
       |Marks the BOM as obsolete.
     }
   }
-  command CalculateCost is {
+  command CalculateCost yields event CostCalculated is {
     bomId: BOMId with {
       briefly "BOM ID"
       described as {
@@ -236,13 +242,19 @@ entity BillOfMaterials as router is {
         |Whether to explode subassembly costs.
       }
     }
+    costRollup: CostRollup with {
+      briefly "Cost rollup"
+      described as {
+        |The rollup the costing engine computed from the items' standard costs.
+      }
+    }
   } with {
     briefly "Calculate cost"
     described as {
       |Calculates rolled up cost for the BOM.
     }
   }
-  command RecordProductInfo is {
+  command RecordProductInfo yields event ProductInfoRecorded is {
     bomId: BOMId with {
       briefly "bill of materials addressed"
       described as {
@@ -273,7 +285,7 @@ entity BillOfMaterials as router is {
       |Carries an answer obtained from an external service into the bill of materials.
     }
   }
-  command RecordBuildability is {
+  command RecordBuildability yields event BuildabilityRecorded is {
     bomId: BOMId with {
       briefly "bill of materials addressed"
       described as {
@@ -750,6 +762,24 @@ entity BillOfMaterials as router is {
         |Last modification time.
       }
     }
+    quantityUpdates: QuantityUpdated* with {
+      briefly "quantityUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    productInfo: ProductInfoRecorded? with {
+      briefly "productInfo"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    buildability: BuildabilityRecorded? with {
+      briefly "buildability"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Draft state"
     described as {
@@ -815,6 +845,24 @@ entity BillOfMaterials as router is {
       briefly "Modified"
       described as {
         |Last modification time.
+      }
+    }
+    quantityUpdates: QuantityUpdated* with {
+      briefly "quantityUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    productInfo: ProductInfoRecorded? with {
+      briefly "productInfo"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    buildability: BuildabilityRecorded? with {
+      briefly "buildability"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -891,15 +939,56 @@ entity BillOfMaterials as router is {
         when DraftStateData.draftItems == empty then
           error "a BOM with no items cannot be released"
         else
-          morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.ReleasedState with record BillOfMaterials.ReleasedStateData(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, header = DraftStateData.header, items = DraftStateData.draftItems, revisionHistory = DraftStateData.draftRevisionHistory, releasedAt = system.now, lastCostRollup = empty, createdAt = DraftStateData.createdAt, modifiedAt = DraftStateData.modifiedAt)
-          tell event BOMReleased(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, releasedAt = system.now) to entity BOMContext.BillOfMaterials
+          yield event BOMReleased(bomId = releaseBOM.bomId, effectiveDate = releaseBOM.effectiveDate, approvedBy = releaseBOM.approvedBy, releasedAt = system.now)
         end
       }
       on itemAdded: event ItemAdded is {
         append itemAdded.item to field BillOfMaterials.DraftState.draftItems
       }
       on addItem: command AddItem is {
-        tell event ItemAdded(bomId = addItem.bomId, item = addItem.item, addedAt = system.now) to entity BOMContext.BillOfMaterials
+        yield event ItemAdded(bomId = addItem.bomId, item = addItem.item, addedAt = system.now)
+      }
+      on bOMReleased: event BOMReleased is {
+        when DraftStateData.draftItems != empty then
+          morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.ReleasedState with record BillOfMaterials.ReleasedStateData(bomId = bOMReleased.bomId, effectiveDate = bOMReleased.effectiveDate, approvedBy = bOMReleased.approvedBy, header = DraftStateData.header, items = DraftStateData.draftItems, revisionHistory = DraftStateData.draftRevisionHistory, releasedAt = bOMReleased.releasedAt, lastCostRollup = empty, createdAt = DraftStateData.createdAt, modifiedAt = DraftStateData.modifiedAt, quantityUpdates = empty, productInfo = empty, buildability = empty)
+        end
+      }
+      on calculateCost: command CalculateCost is {
+        yield event CostCalculated(bomId = calculateCost.bomId, costRollup = calculateCost.costRollup, calculatedAt = system.now)
+      }
+      on costCalculated: event CostCalculated is {
+        set field BillOfMaterials.DraftState.lastCostRollup to costCalculated.costRollup
+      }
+      on removeItem: command RemoveItem is {
+        yield event ItemRemoved(bomId = removeItem.bomId, itemId = removeItem.itemId, reason = removeItem.reason, removedAt = system.now)
+      }
+      on itemRemoved: event ItemRemoved is {
+        remove from field BillOfMaterials.DraftState.draftItems where itemId == itemRemoved.itemId
+      }
+      on updateItem: command UpdateItem is {
+        yield event ItemUpdated(bomId = updateItem.bomId, itemId = updateItem.itemId, updatedItem = updateItem.updatedItem, updatedAt = system.now)
+      }
+      on itemUpdated: event ItemUpdated is {
+        remove from field BillOfMaterials.DraftState.draftItems where itemId == itemUpdated.updatedItem.itemId
+        append itemUpdated.updatedItem to field BillOfMaterials.DraftState.draftItems
+      }
+      on updateQuantity: command UpdateQuantity is {
+        yield event QuantityUpdated(bomId = updateQuantity.bomId, itemId = updateQuantity.itemId, newQuantity = updateQuantity.newQuantity, reason = updateQuantity.reason, previousQuantity = updateQuantity.previousQuantity, updatedAt = system.now)
+      }
+      on quantityUpdated: event QuantityUpdated is {
+        append quantityUpdated to field BillOfMaterials.DraftState.quantityUpdates
+      }
+      on recordProductInfo: command RecordProductInfo is {
+        yield event ProductInfoRecorded(bomId = recordProductInfo.bomId, productType = recordProductInfo.productType, unitOfMeasure = recordProductInfo.unitOfMeasure, productStatus = recordProductInfo.productStatus, recordedAt = system.now)
+      }
+      on productInfoRecorded: event ProductInfoRecorded is {
+        set field BillOfMaterials.DraftState.productInfo to productInfoRecorded
+      }
+      on recordBuildability: command RecordBuildability is {
+        yield event BuildabilityRecorded(bomId = recordBuildability.bomId, canBuild = recordBuildability.canBuild, shortComponents = recordBuildability.shortComponents, earliestBuildDate = recordBuildability.earliestBuildDate, recordedAt = system.now)
+      }
+      on buildabilityRecorded: event BuildabilityRecorded is {
+        set field BillOfMaterials.DraftState.buildability to buildabilityRecorded
       }
     } with {
       briefly "While DraftState"
@@ -916,12 +1005,53 @@ entity BillOfMaterials as router is {
   state ReleasedState of record BillOfMaterials.ReleasedStateData is {
     initial handler ReleasedStateHandler is {
       on reviseBOM: command ReviseBOM is {
-        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.DraftState with record BillOfMaterials.DraftStateData(bomId = reviseBOM.bomId, header = ReleasedStateData.header, draftItems = empty, draftRevisionHistory = ReleasedStateData.revisionHistory, lastCostRollup = empty, createdAt = ReleasedStateData.createdAt, modifiedAt = ReleasedStateData.modifiedAt)
-        tell event BOMRevised(bomId = reviseBOM.bomId, newRevision = reviseBOM.newRevision, changeNumber = reviseBOM.changeNumber, changeDescription = reviseBOM.changeDescription, revisedBy = reviseBOM.revisedBy, replacedRevision = prompt("the replaced revision of this b o m revised"), revisedAt = system.now) to entity BOMContext.BillOfMaterials
+        yield event BOMRevised(bomId = reviseBOM.bomId, newRevision = reviseBOM.newRevision, changeNumber = reviseBOM.changeNumber, changeDescription = reviseBOM.changeDescription, revisedBy = reviseBOM.revisedBy, replacedRevision = ReleasedStateData.header.revision, revisedAt = system.now)
       }
       on obsoleteBOM: command ObsoleteBOM is {
-        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.ObsoleteState with record BillOfMaterials.ObsoleteStateData(bomId = obsoleteBOM.bomId, obsoletedBy = obsoleteBOM.obsoletedBy, replacementBOMId = obsoleteBOM.replacementBOMId, header = ReleasedStateData.header, items = ReleasedStateData.items, revisionHistory = ReleasedStateData.revisionHistory, obsoleteReason = obsoleteBOM.reason, obsoletedAt = system.now, lastCostRollup = empty)
-        tell event BOMObsoleted(bomId = obsoleteBOM.bomId, reason = obsoleteBOM.reason, obsoletedBy = obsoleteBOM.obsoletedBy, replacementBOMId = obsoleteBOM.replacementBOMId, obsoletedAt = system.now) to entity BOMContext.BillOfMaterials
+        yield event BOMObsoleted(bomId = obsoleteBOM.bomId, reason = obsoleteBOM.reason, obsoletedBy = obsoleteBOM.obsoletedBy, replacementBOMId = obsoleteBOM.replacementBOMId, obsoletedAt = system.now)
+      }
+      on bOMRevised: event BOMRevised is {
+        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.DraftState with record BillOfMaterials.DraftStateData(bomId = bOMRevised.bomId, header = ReleasedStateData.header, draftItems = empty, draftRevisionHistory = ReleasedStateData.revisionHistory, lastCostRollup = empty, createdAt = ReleasedStateData.createdAt, modifiedAt = ReleasedStateData.modifiedAt, quantityUpdates = empty, productInfo = empty, buildability = empty)
+      }
+      on bOMObsoleted: event BOMObsoleted is {
+        morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.ObsoleteState with record BillOfMaterials.ObsoleteStateData(bomId = bOMObsoleted.bomId, obsoletedBy = bOMObsoleted.obsoletedBy, replacementBOMId = bOMObsoleted.replacementBOMId, header = ReleasedStateData.header, items = ReleasedStateData.items, revisionHistory = ReleasedStateData.revisionHistory, obsoleteReason = bOMObsoleted.reason, obsoletedAt = bOMObsoleted.obsoletedAt, lastCostRollup = empty)
+      }
+      on calculateCost: command CalculateCost is {
+        yield event CostCalculated(bomId = calculateCost.bomId, costRollup = calculateCost.costRollup, calculatedAt = system.now)
+      }
+      on costCalculated: event CostCalculated is {
+        set field BillOfMaterials.ReleasedState.lastCostRollup to costCalculated.costRollup
+      }
+      on removeItem: command RemoveItem is {
+        yield event ItemRemoved(bomId = removeItem.bomId, itemId = removeItem.itemId, reason = removeItem.reason, removedAt = system.now)
+      }
+      on itemRemoved: event ItemRemoved is {
+        remove from field BillOfMaterials.ReleasedState.items where itemId == itemRemoved.itemId
+      }
+      on updateItem: command UpdateItem is {
+        yield event ItemUpdated(bomId = updateItem.bomId, itemId = updateItem.itemId, updatedItem = updateItem.updatedItem, updatedAt = system.now)
+      }
+      on itemUpdated: event ItemUpdated is {
+        remove from field BillOfMaterials.ReleasedState.items where itemId == itemUpdated.updatedItem.itemId
+        append itemUpdated.updatedItem to field BillOfMaterials.ReleasedState.items
+      }
+      on updateQuantity: command UpdateQuantity is {
+        yield event QuantityUpdated(bomId = updateQuantity.bomId, itemId = updateQuantity.itemId, newQuantity = updateQuantity.newQuantity, reason = updateQuantity.reason, previousQuantity = updateQuantity.previousQuantity, updatedAt = system.now)
+      }
+      on quantityUpdated: event QuantityUpdated is {
+        append quantityUpdated to field BillOfMaterials.ReleasedState.quantityUpdates
+      }
+      on recordProductInfo: command RecordProductInfo is {
+        yield event ProductInfoRecorded(bomId = recordProductInfo.bomId, productType = recordProductInfo.productType, unitOfMeasure = recordProductInfo.unitOfMeasure, productStatus = recordProductInfo.productStatus, recordedAt = system.now)
+      }
+      on productInfoRecorded: event ProductInfoRecorded is {
+        set field BillOfMaterials.ReleasedState.productInfo to productInfoRecorded
+      }
+      on recordBuildability: command RecordBuildability is {
+        yield event BuildabilityRecorded(bomId = recordBuildability.bomId, canBuild = recordBuildability.canBuild, shortComponents = recordBuildability.shortComponents, earliestBuildDate = recordBuildability.earliestBuildDate, recordedAt = system.now)
+      }
+      on buildabilityRecorded: event BuildabilityRecorded is {
+        set field BillOfMaterials.ReleasedState.buildability to buildabilityRecorded
       }
     } with {
       briefly "While ReleasedState"
@@ -969,60 +1099,12 @@ entity BillOfMaterials as router is {
   }
   // Handler
   handler BOMHandler is {
-    on init(productId: type ProductId, partNumber: String(1,50), description: String(1,200), revision: String(1,20), bomType: String(1,50), createdBy: String(1,200)) is {
-      morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.DraftState with record BillOfMaterials.DraftStateData(bomId = self.id, header = prompt("the header of this draft state data"), draftItems = empty, draftRevisionHistory = empty, lastCostRollup = empty, createdAt = prompt("the created at of this draft state data"), modifiedAt = prompt("the modified at of this draft state data"))
-      tell event BOMCreated(bomId = self.id, productId = productId, partNumber = partNumber, description = description, revision = revision, bomType = bomType, createdBy = createdBy, createdAt = prompt("the created at of this b o m created")) to entity BOMContext.BillOfMaterials
+    on init(productId: type ProductId, partNumber: String(1,50), description: String(1,200), revision: String(1,20), bomType: String(1,50), createdBy: String(1,200), createdAt: TimeStamp) is {
+      morph entity BOMContext.BillOfMaterials to state BOMContext.BillOfMaterials.DraftState with record BillOfMaterials.DraftStateData(bomId = self.id, header = prompt("the header of this draft state data"), draftItems = empty, draftRevisionHistory = empty, lastCostRollup = empty, createdAt = createdAt, modifiedAt = prompt("the modified at of this draft state data"), quantityUpdates = empty, productInfo = empty, buildability = empty)
+      send event BOMCreated(bomId = self.id, productId = productId, partNumber = partNumber, description = description, revision = revision, bomType = bomType, createdBy = createdBy, createdAt = createdAt) to outlet BOMContext.BillOfMaterials.BillOfMaterialsEvents2
     }
     on getBillOfMaterials: query GetBillOfMaterials is {
       reply result BillOfMaterialsResult(billOfMaterialsId = getBillOfMaterials.billOfMaterialsId)
-    }
-    on removeItem: command RemoveItem is {
-      tell event ItemRemoved(bomId = removeItem.bomId, itemId = removeItem.itemId, reason = removeItem.reason, removedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
-    on updateQuantity: command UpdateQuantity is {
-      tell event QuantityUpdated(bomId = updateQuantity.bomId, itemId = updateQuantity.itemId, newQuantity = updateQuantity.newQuantity, reason = updateQuantity.reason, previousQuantity = prompt("the previous quantity of this quantity updated"), updatedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
-    on updateItem: command UpdateItem is {
-      tell event ItemUpdated(bomId = updateItem.bomId, itemId = updateItem.itemId, updatedItem = updateItem.updatedItem, updatedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
-    on calculateCost: command CalculateCost is {
-      tell event CostCalculated(bomId = calculateCost.bomId, costRollup = prompt("the cost rollup of this cost calculated"), calculatedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
-    on recordProductInfo: command RecordProductInfo is {
-      tell event ProductInfoRecorded(bomId = recordProductInfo.bomId, productType = recordProductInfo.productType, unitOfMeasure = recordProductInfo.unitOfMeasure, productStatus = recordProductInfo.productStatus, recordedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
-    on recordBuildability: command RecordBuildability is {
-      tell event BuildabilityRecorded(bomId = recordBuildability.bomId, canBuild = recordBuildability.canBuild, shortComponents = recordBuildability.shortComponents, earliestBuildDate = recordBuildability.earliestBuildDate, recordedAt = system.now) to entity BOMContext.BillOfMaterials
-    }
-    on bOMCreated: event BOMCreated is {
-      do "apply BOMCreated to the billOfMaterials so it can be persisted and replayed"
-    }
-    on bOMObsoleted: event BOMObsoleted is {
-      do "apply BOMObsoleted to the billOfMaterials so it can be persisted and replayed"
-    }
-    on bOMReleased: event BOMReleased is {
-      do "apply BOMReleased to the billOfMaterials so it can be persisted and replayed"
-    }
-    on bOMRevised: event BOMRevised is {
-      do "apply BOMRevised to the billOfMaterials so it can be persisted and replayed"
-    }
-    on costCalculated: event CostCalculated is {
-      do "apply CostCalculated to the billOfMaterials so it can be persisted and replayed"
-    }
-    on itemRemoved: event ItemRemoved is {
-      do "apply ItemRemoved to the billOfMaterials so it can be persisted and replayed"
-    }
-    on itemUpdated: event ItemUpdated is {
-      do "apply ItemUpdated to the billOfMaterials so it can be persisted and replayed"
-    }
-    on quantityUpdated: event QuantityUpdated is {
-      do "apply QuantityUpdated to the billOfMaterials so it can be persisted and replayed"
-    }
-    on productInfoRecorded: event ProductInfoRecorded is {
-      do "apply ProductInfoRecorded to the bill of materials so it can be persisted and replayed"
-    }
-    on buildabilityRecorded: event BuildabilityRecorded is {
-      do "apply BuildabilityRecorded to the bill of materials so it can be persisted and replayed"
     }
   } with {
     briefly "Processes BOM commands"

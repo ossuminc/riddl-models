@@ -184,38 +184,38 @@ context BOMContext as router is {
       forward getBillOfMaterials to outlet BOMContext.BillOfMaterialsQueriesOut
     }
     on recordProductInfo: command BillOfMaterials.RecordProductInfo is {
-      send recordProductInfo to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward recordProductInfo to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on recordBuildability: command BillOfMaterials.RecordBuildability is {
-      send recordBuildability to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward recordBuildability to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on createBOM: command BOMContext.CreateBOM is {
-      let newBillOfMaterials = create entity BOMContext.BillOfMaterials(productId = createBOM.productId, partNumber = createBOM.partNumber, description = createBOM.description, revision = createBOM.revision, bomType = createBOM.bomType, createdBy = createBOM.createdBy)
+      let newBillOfMaterials = create entity BOMContext.BillOfMaterials(productId = createBOM.productId, partNumber = createBOM.partNumber, description = createBOM.description, revision = createBOM.revision, bomType = createBOM.bomType, createdBy = createBOM.createdBy, createdAt = system.now)
       log newBillOfMaterials
     }
     on addItem: command BillOfMaterials.AddItem is {
-      send addItem to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward addItem to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on removeItem: command BillOfMaterials.RemoveItem is {
-      send removeItem to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward removeItem to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on updateQuantity: command BillOfMaterials.UpdateQuantity is {
-      send updateQuantity to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward updateQuantity to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on updateItem: command BillOfMaterials.UpdateItem is {
-      send updateItem to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward updateItem to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on releaseBOM: command BillOfMaterials.ReleaseBOM is {
-      send releaseBOM to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward releaseBOM to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on reviseBOM: command BillOfMaterials.ReviseBOM is {
-      send reviseBOM to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward reviseBOM to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on obsoleteBOM: command BillOfMaterials.ObsoleteBOM is {
-      send obsoleteBOM to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward obsoleteBOM to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on calculateCost: command BillOfMaterials.CalculateCost is {
-      send calculateCost to outlet BOMContext.BillOfMaterialsCommandStreamOut
+      forward calculateCost to outlet BOMContext.BillOfMaterialsCommandStreamOut
     }
     on billOfMaterialsResult: result BillOfMaterials.BillOfMaterialsResult is {
       send billOfMaterialsResult to outlet BOMContext.BillOfMaterialsResultStreamOut
@@ -263,7 +263,7 @@ context BOMContext as router is {
       on bOMReleased: event BillOfMaterials.BOMReleased is {
         let askAnswer: type CostingService.BOMCostRollup = ask query CostingService.GetBOMRollupCost(bomId = bOMReleased.bomId, costDate = prompt("the cost date this asks about"), explodeSubs = prompt("the explode subs this asks about")) of context CostingService
         do "a released bill needing its rolled-up cost"
-        send command BillOfMaterials.CalculateCost(bomId = bOMReleased.bomId, costDate = bOMReleased.effectiveDate, includeSubassemblies = prompt("true")) to outlet BOMContext.ToCostingService.ToCostingServiceToBOMContext
+        send command BillOfMaterials.CalculateCost(bomId = bOMReleased.bomId, costDate = bOMReleased.effectiveDate, includeSubassemblies = prompt("true"), costRollup = askAnswer.costRollup) to outlet BOMContext.ToCostingService.ToCostingServiceToBOMContext
       }
       on itemAdded: event BillOfMaterials.ItemAdded is {
         let askAnswer: type CostingService.StandardCost = ask query CostingService.GetStandardCost(componentId = itemAdded.item.componentId, costDate = prompt("the cost date this asks about")) of context CostingService
@@ -273,6 +273,9 @@ context BOMContext as router is {
       on costCalculated: event BillOfMaterials.CostCalculated is {
         let item0: type CostingService.UpdateStandardCost = prompt("translate the costCalculated event into a UpdateStandardCost, a recalculated cost being what makes the standard stale")
         send item0 to outlet BOMContext.ToCostingService.ToCostingServiceOut
+      }
+      on itemUpdated: event BillOfMaterials.ItemUpdated is {
+        log itemUpdated
       }
       on other is {
         error "Unexpected message for adaptor ToCostingService"
@@ -289,7 +292,8 @@ context BOMContext as router is {
       |The model's side of the CostingService conversation.
     }
   }
-  adaptor FromEngineeringChangeService from context EngineeringChangeService as flow is { 
+  adaptor FromEngineeringChangeService from context EngineeringChangeService as merge is { 
+    inlet BillOfMaterialsAnswers is event BillOfMaterials.BOMReleased
     inlet FromEngineeringChangeServiceIn is type EngineeringChangeService.EngineeringChangeServiceEvent
     outlet FromEngineeringChangeServiceToBOMContext is command BillOfMaterials.ReleaseBOM
     handler FromEngineeringChangeServiceHandler is {
@@ -302,6 +306,9 @@ context BOMContext as router is {
       }
       on changeRequestCreated: event EngineeringChangeService.ChangeRequestCreated is {
         do "engineering has the request; revising was recorded here"
+      }
+      on bOMReleased: event BillOfMaterials.BOMReleased is {
+        log bOMReleased
       }
       on other is {
         error "Unexpected message for adaptor FromEngineeringChangeService"
@@ -368,6 +375,12 @@ context BOMContext as router is {
         do "a released BOM needing every component checked at once"
         send command BillOfMaterials.RecordBuildability(bomId = bOMReleased.bomId, canBuild = askAnswer.canBuild, shortComponents = askAnswer.shortComponents, earliestBuildDate = askAnswer.earliestBuildDate) to outlet BOMContext.ToInventoryService.ToInventoryServiceToBOMContext
       }
+      on itemUpdated: event BillOfMaterials.ItemUpdated is {
+        log itemUpdated
+      }
+      on buildabilityRecorded: event BillOfMaterials.BuildabilityRecorded is {
+        log buildabilityRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToInventoryService"
       }
@@ -400,6 +413,9 @@ context BOMContext as router is {
         let askAnswer: type ProductDataService.ProductInfo = ask query ProductDataService.GetProductInfo(productId = bOMCreated.productId) of context ProductDataService
         do "a new BOM needing the product it builds"
         send command BillOfMaterials.RecordProductInfo(bomId = bOMCreated.bomId, productType = askAnswer.productType, unitOfMeasure = askAnswer.unitOfMeasure, productStatus = askAnswer.productStatus) to outlet BOMContext.ToProductDataService.ToProductDataServiceToBOMContext
+      }
+      on productInfoRecorded: event BillOfMaterials.ProductInfoRecorded is {
+        log productInfoRecorded
       }
       on other is {
         error "Unexpected message for adaptor ToProductDataService"
@@ -1424,7 +1440,9 @@ context BOMContext as router is {
       |Union of BillOfMaterials events for streaming.
     }
   }
+  connector 'FromEngineeringChangeService BillOfMaterials Answers' is from outlet BOMContext.BillOfMaterialsEventSplit.BillOfMaterialsEventSplitToFromEngineeringChangeService to inlet BOMContext.FromEngineeringChangeService.BillOfMaterialsAnswers
   streamlet BillOfMaterialsEventSplit as split is {
+    outlet BillOfMaterialsEventSplitToFromEngineeringChangeService is event BillOfMaterials.BOMReleased
     outlet BillOfMaterialsEventSplitToToProductDataService is type BillOfMaterialsEvent
     outlet BillOfMaterialsEventSplitToToInventoryService is type BillOfMaterialsEvent
     outlet BillOfMaterialsEventSplitToToEngineeringChangeService is type BillOfMaterialsEvent
@@ -1453,12 +1471,15 @@ context BOMContext as router is {
         send quantityUpdated to outlet BillOfMaterialsEventSplitToWhereUsedProjector
       }
       on itemUpdated: event BillOfMaterials.ItemUpdated is {
+        send itemUpdated to outlet BillOfMaterialsEventSplitToToCostingService
+        send itemUpdated to outlet BillOfMaterialsEventSplitToToInventoryService
         send itemUpdated to outlet BillOfMaterialsEventSplitToBOMAnalytics
         send itemUpdated to outlet BillOfMaterialsEventSplitToWhereUsedProjector
         send itemUpdated to outlet BillOfMaterialsEventSplitToToProductDataService
         send itemUpdated to outlet BillOfMaterialsEventSplitToToEngineeringChangeService
       }
       on bOMReleased: event BillOfMaterials.BOMReleased is {
+        send bOMReleased to outlet BillOfMaterialsEventSplitToFromEngineeringChangeService
         send bOMReleased to outlet BillOfMaterialsEventSplitToBOMAnalytics
         send bOMReleased to outlet BillOfMaterialsEventSplitToWhereUsedProjector
         send bOMReleased to outlet BillOfMaterialsEventSplitToToInventoryService
@@ -1479,11 +1500,13 @@ context BOMContext as router is {
         send costCalculated to outlet BillOfMaterialsEventSplitToToCostingService
       }
       on productInfoRecorded: event BillOfMaterials.ProductInfoRecorded is {
+        send productInfoRecorded to outlet BillOfMaterialsEventSplitToToProductDataService
         send productInfoRecorded to outlet BillOfMaterialsEventSplitToBOMAnalytics
         send productInfoRecorded to outlet BillOfMaterialsEventSplitToWhereUsedProjector
         send productInfoRecorded to outlet BillOfMaterialsEventSplitToToCostingService
       }
       on buildabilityRecorded: event BillOfMaterials.BuildabilityRecorded is {
+        send buildabilityRecorded to outlet BillOfMaterialsEventSplitToToInventoryService
         send buildabilityRecorded to outlet BillOfMaterialsEventSplitToBOMAnalytics
         send buildabilityRecorded to outlet BillOfMaterialsEventSplitToWhereUsedProjector
         send buildabilityRecorded to outlet BillOfMaterialsEventSplitToToCostingService

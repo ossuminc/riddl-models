@@ -157,32 +157,35 @@ context CNCContext as router is {
       forward getCNCMachine to outlet CNCContext.CNCMachineQueriesOut
     }
     on loadProgram: command CNCMachine.LoadProgram is {
-      send loadProgram to outlet CNCContext.CNCMachineCommandStreamOut
+      forward loadProgram to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on registerMachine: command CNCContext.RegisterMachine is {
       let newCNCMachine = create entity CNCContext.CNCMachine(registeredBy = registerMachine.registeredBy)
       log newCNCMachine
     }
     on setupMachine: command CNCMachine.SetupMachine is {
-      send setupMachine to outlet CNCContext.CNCMachineCommandStreamOut
+      forward setupMachine to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on startCycle: command CNCMachine.StartCycle is {
-      send startCycle to outlet CNCContext.CNCMachineCommandStreamOut
+      forward startCycle to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on pauseCycle: command CNCMachine.PauseCycle is {
-      send pauseCycle to outlet CNCContext.CNCMachineCommandStreamOut
+      forward pauseCycle to outlet CNCContext.CNCMachineCommandStreamOut
+    }
+    on resumeCycle: command CNCMachine.ResumeCycle is {
+      forward resumeCycle to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on completeCycle: command CNCMachine.CompleteCycle is {
-      send completeCycle to outlet CNCContext.CNCMachineCommandStreamOut
+      forward completeCycle to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on reportAlarm: command CNCMachine.ReportAlarm is {
-      send reportAlarm to outlet CNCContext.CNCMachineCommandStreamOut
+      forward reportAlarm to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on clearAlarm: command CNCMachine.ClearAlarm is {
-      send clearAlarm to outlet CNCContext.CNCMachineCommandStreamOut
+      forward clearAlarm to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on updateMetrics: command CNCMachine.UpdateMetrics is {
-      send updateMetrics to outlet CNCContext.CNCMachineCommandStreamOut
+      forward updateMetrics to outlet CNCContext.CNCMachineCommandStreamOut
     }
     on cNCMachineResult: result CNCMachine.CNCMachineResult is {
       send cNCMachineResult to outlet CNCContext.CNCMachineResultStreamOut
@@ -246,6 +249,12 @@ context CNCContext as router is {
         let item0: type MaintenanceService.ReportMachineIssue = prompt("translate the alarmRaised event into a ReportMachineIssue, an alarm being a fault rather than wear")
         send item0 to outlet CNCContext.ToMaintenanceService.ToMaintenanceServiceOut
       }
+      on cyclePaused: event CNCMachine.CyclePaused is {
+        log cyclePaused
+      }
+      on cycleResumed: event CNCMachine.CycleResumed is {
+        log cycleResumed
+      }
       on other is {
         error "Unexpected message for adaptor ToMaintenanceService"
       }
@@ -261,7 +270,8 @@ context CNCContext as router is {
       |The model's side of the MaintenanceService conversation.
     }
   }
-  adaptor FromQualityService from context QualityService as flow is { 
+  adaptor FromQualityService from context QualityService as merge is { 
+    inlet CNCMachineAnswers is event CNCMachine.CyclePaused
     inlet FromQualityServiceIn is type QualityService.QualityServiceEvent
     outlet FromQualityServiceToCNCContext is command CNCMachine.PauseCycle
     handler FromQualityServiceHandler is {
@@ -280,6 +290,9 @@ context CNCContext as router is {
       on sPCViolation: event QualityService.SPCViolation is {
         let item0: type CNCMachine.PauseCycle = prompt("translate the sPCViolation event into a PauseCycle, a process out of control is stopped before it cuts more scrap")
         send item0 to outlet CNCContext.FromQualityService.FromQualityServiceToCNCContext
+      }
+      on cyclePaused: event CNCMachine.CyclePaused is {
+        log cyclePaused
       }
       on other is {
         error "Unexpected message for adaptor FromQualityService"
@@ -313,6 +326,9 @@ context CNCContext as router is {
         let item0: type QualityService.RecordMeasurement = prompt("translate the cycleCompleted event into a RecordMeasurement, each part being what is measured")
         send item0 to outlet CNCContext.ToQualityService.ToQualityServiceOut
       }
+      on metricsUpdated: event CNCMachine.MetricsUpdated is {
+        log metricsUpdated
+      }
       on other is {
         error "Unexpected message for adaptor ToQualityService"
       }
@@ -328,7 +344,8 @@ context CNCContext as router is {
       |The model's side of the QualityService conversation.
     }
   }
-  adaptor FromToolManagementService from context ToolManagementService as flow is { 
+  adaptor FromToolManagementService from context ToolManagementService as merge is { 
+    inlet CNCMachineAnswers is event CNCMachine.AlarmRaised
     inlet FromToolManagementServiceIn is type ToolManagementService.ToolManagementServiceEvent
     outlet FromToolManagementServiceToCNCContext is command CNCMachine.ReportAlarm
     handler FromToolManagementServiceHandler is {
@@ -341,6 +358,9 @@ context CNCContext as router is {
       }
       on toolLifeWarning: event ToolManagementService.ToolLifeWarning is {
         do "the tool is nearing its life; changing it is the operator's call"
+      }
+      on alarmRaised: event CNCMachine.AlarmRaised is {
+        log alarmRaised
       }
       on other is {
         error "Unexpected message for adaptor FromToolManagementService"
@@ -381,6 +401,9 @@ context CNCContext as router is {
         let item0: type ToolManagementService.UpdateToolLife = prompt("translate the cycleCompleted event into a UpdateToolLife, each cycle consuming tool life")
         send item0 to outlet CNCContext.ToToolManagementService.ToToolManagementServiceOut
       }
+      on alarmRaised: event CNCMachine.AlarmRaised is {
+        log alarmRaised
+      }
       on other is {
         error "Unexpected message for adaptor ToToolManagementService"
       }
@@ -400,7 +423,7 @@ context CNCContext as router is {
   include "CNCMachine.riddl"
   // Repository for CNC data persistence
   type CNCRepositoryCommand is one of {
-    CNCContext.CNCRepository.PersistAlarmCleared or CNCContext.CNCRepository.PersistAlarmRaised or CNCContext.CNCRepository.PersistCycleCompleted or CNCContext.CNCRepository.PersistCyclePaused or CNCContext.CNCRepository.PersistCycleStarted or CNCContext.CNCRepository.PersistMachineRegistered or CNCContext.CNCRepository.PersistMachineSetup or CNCContext.CNCRepository.PersistMetricsUpdated or CNCContext.CNCRepository.PersistProgramLoaded
+    CNCContext.CNCRepository.PersistAlarmCleared or CNCContext.CNCRepository.PersistAlarmRaised or CNCContext.CNCRepository.PersistCycleCompleted or CNCContext.CNCRepository.PersistCyclePaused or CNCContext.CNCRepository.PersistCycleResumed or CNCContext.CNCRepository.PersistCycleStarted or CNCContext.CNCRepository.PersistMachineRegistered or CNCContext.CNCRepository.PersistMachineSetup or CNCContext.CNCRepository.PersistMetricsUpdated or CNCContext.CNCRepository.PersistProgramLoaded
   } with {
     briefly "Anything that writes CNCRepository"
     described as {
@@ -629,6 +652,39 @@ context CNCContext as router is {
       briefly "Persist CyclePaused"
       described as {
         |Instructs this repository to apply CyclePaused to the stored row. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
+    command PersistCycleResumed is {
+      machineId: MachineId with {
+        briefly "Row addressed"
+        described as {
+          |Which stored row CycleResumed applies to.
+        }
+      }
+      cycleId: UUID? with {
+        briefly "Cycle id"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+      resumedBy: String(1,200)? with {
+        briefly "Resumed by"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+      resumedAt: TimeStamp? with {
+        briefly "Resumed at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist CycleResumed"
+      described as {
+        |Instructs this repository to apply CycleResumed to the stored row. A
         |persistence command, not a domain command: it declares no `yields`
         |because storing a row records no new entity state.
       }
@@ -1004,6 +1060,9 @@ context CNCContext as router is {
       on persistCyclePaused: command PersistCyclePaused is {
         do "apply CyclePaused to the stored row"
       }
+      on persistCycleResumed: command PersistCycleResumed is {
+        do "apply CycleResumed to the stored row"
+      }
       on persistCycleStarted: command PersistCycleStarted is {
         do "apply CycleStarted to the stored row"
       }
@@ -1158,6 +1217,10 @@ context CNCContext as router is {
         tell command CNCContext.CNCRepository.PersistCyclePaused(machineId = cyclePaused.machineId, cycleId = cyclePaused.cycleId, reason = cyclePaused.reason, pausedBy = cyclePaused.pausedBy, pausedAt = cyclePaused.pausedAt) to repository CNCContext.CNCRepository
         do "Track idle time"
       }
+      on cycleResumed: event CNCMachine.CycleResumed is {
+        tell command CNCContext.CNCRepository.PersistCycleResumed(machineId = cycleResumed.machineId, cycleId = cycleResumed.cycleId, resumedBy = cycleResumed.resumedBy, resumedAt = cycleResumed.resumedAt) to repository CNCContext.CNCRepository
+        do "Track idle time"
+      }
       on alarmRaised: event CNCMachine.AlarmRaised is {
         tell command CNCContext.CNCRepository.PersistAlarmRaised(machineId = alarmRaised.machineId, alarm = alarmRaised.alarm, raisedAt = alarmRaised.raisedAt) to repository CNCContext.CNCRepository
         do "Start downtime tracking"
@@ -1296,6 +1359,10 @@ context CNCContext as router is {
       on cyclePaused: event CNCMachine.CyclePaused is {
         tell command CNCContext.CNCRepository.PersistCyclePaused(machineId = cyclePaused.machineId, cycleId = cyclePaused.cycleId, reason = cyclePaused.reason, pausedBy = cyclePaused.pausedBy, pausedAt = cyclePaused.pausedAt) to repository CNCContext.CNCRepository
         do "apply CyclePaused to the CycleTimeAnalytics projection"
+      }
+      on cycleResumed: event CNCMachine.CycleResumed is {
+        tell command CNCContext.CNCRepository.PersistCycleResumed(machineId = cycleResumed.machineId, cycleId = cycleResumed.cycleId, resumedBy = cycleResumed.resumedBy, resumedAt = cycleResumed.resumedAt) to repository CNCContext.CNCRepository
+        do "apply CycleResumed to the CycleTimeAnalytics projection"
       }
       on cycleStarted: event CNCMachine.CycleStarted is {
         tell command CNCContext.CNCRepository.PersistCycleStarted(machineId = cycleStarted.machineId, cycleId = cycleStarted.cycleId, cycleType = cycleStarted.cycleType, programId = cycleStarted.programId, workOrderId = cycleStarted.workOrderId, startedBy = cycleStarted.startedBy, startedAt = cycleStarted.startedAt) to repository CNCContext.CNCRepository
@@ -1454,6 +1521,10 @@ context CNCContext as router is {
         tell command CNCContext.CNCRepository.PersistCyclePaused(machineId = cyclePaused.machineId, cycleId = cyclePaused.cycleId, reason = cyclePaused.reason, pausedBy = cyclePaused.pausedBy, pausedAt = cyclePaused.pausedAt) to repository CNCContext.CNCRepository
         do "apply CyclePaused to the OEEAnalytics projection"
       }
+      on cycleResumed: event CNCMachine.CycleResumed is {
+        tell command CNCContext.CNCRepository.PersistCycleResumed(machineId = cycleResumed.machineId, cycleId = cycleResumed.cycleId, resumedBy = cycleResumed.resumedBy, resumedAt = cycleResumed.resumedAt) to repository CNCContext.CNCRepository
+        do "apply CycleResumed to the OEEAnalytics projection"
+      }
       on metricsUpdated: event CNCMachine.MetricsUpdated is {
         tell command CNCContext.CNCRepository.PersistMetricsUpdated(machineId = metricsUpdated.machineId, metrics = metricsUpdated.metrics, updatedAt = metricsUpdated.updatedAt) to repository CNCContext.CNCRepository
         do "apply MetricsUpdated to the OEEAnalytics projection"
@@ -1594,6 +1665,10 @@ context CNCContext as router is {
         tell command CNCContext.CNCRepository.PersistCyclePaused(machineId = cyclePaused.machineId, cycleId = cyclePaused.cycleId, reason = cyclePaused.reason, pausedBy = cyclePaused.pausedBy, pausedAt = cyclePaused.pausedAt) to repository CNCContext.CNCRepository
         do "apply CyclePaused to the AlarmAnalytics projection"
       }
+      on cycleResumed: event CNCMachine.CycleResumed is {
+        tell command CNCContext.CNCRepository.PersistCycleResumed(machineId = cycleResumed.machineId, cycleId = cycleResumed.cycleId, resumedBy = cycleResumed.resumedBy, resumedAt = cycleResumed.resumedAt) to repository CNCContext.CNCRepository
+        do "apply CycleResumed to the AlarmAnalytics projection"
+      }
       on cycleStarted: event CNCMachine.CycleStarted is {
         tell command CNCContext.CNCRepository.PersistCycleStarted(machineId = cycleStarted.machineId, cycleId = cycleStarted.cycleId, cycleType = cycleStarted.cycleType, programId = cycleStarted.programId, workOrderId = cycleStarted.workOrderId, startedBy = cycleStarted.startedBy, startedAt = cycleStarted.startedAt) to repository CNCContext.CNCRepository
         do "apply CycleStarted to the AlarmAnalytics projection"
@@ -1635,7 +1710,7 @@ context CNCContext as router is {
   }
   // ---- Event publication for CNCMachine ----
   type CNCMachineEvent is one of {
-    CNCContext.CNCMachine.ProgramLoaded or CNCContext.CNCMachine.MachineRegistered or CNCContext.CNCMachine.MachineSetup or CNCContext.CNCMachine.CycleStarted or CNCContext.CNCMachine.CyclePaused or CNCContext.CNCMachine.CycleCompleted or CNCContext.CNCMachine.AlarmRaised or CNCContext.CNCMachine.AlarmCleared or CNCContext.CNCMachine.MetricsUpdated
+    CNCContext.CNCMachine.ProgramLoaded or CNCContext.CNCMachine.MachineRegistered or CNCContext.CNCMachine.MachineSetup or CNCContext.CNCMachine.CycleStarted or CNCContext.CNCMachine.CyclePaused or CNCContext.CNCMachine.CycleResumed or CNCContext.CNCMachine.CycleCompleted or CNCContext.CNCMachine.AlarmRaised or CNCContext.CNCMachine.AlarmCleared or CNCContext.CNCMachine.MetricsUpdated
   } with {
     briefly "CNCMachine event alternation"
     described as {
@@ -1643,7 +1718,11 @@ context CNCContext as router is {
       |persistence.
     }
   }
+  connector 'FromQualityService CNCMachine Answers' is from outlet CNCContext.CNCMachineEventSplit.CNCMachineEventSplitToFromQualityService to inlet CNCContext.FromQualityService.CNCMachineAnswers
+  connector 'FromToolManagementService CNCMachine Answers' is from outlet CNCContext.CNCMachineEventSplit.CNCMachineEventSplitToFromToolManagementService to inlet CNCContext.FromToolManagementService.CNCMachineAnswers
   streamlet CNCMachineEventSplit as split is {
+    outlet CNCMachineEventSplitToFromQualityService is event CNCMachine.CyclePaused
+    outlet CNCMachineEventSplitToFromToolManagementService is event CNCMachine.AlarmRaised
     outlet CNCMachineEventSplitToToToolManagementService is type CNCMachineEvent
     outlet CNCMachineEventSplitToToQualityService is type CNCMachineEvent
     outlet CNCMachineEventSplitToToMaintenanceService is type CNCMachineEvent
@@ -1681,10 +1760,19 @@ context CNCContext as router is {
         send cycleStarted to outlet CNCMachineEventSplitToAlarmAnalytics
       }
       on cyclePaused: event CNCMachine.CyclePaused is {
+        send cyclePaused to outlet CNCMachineEventSplitToFromQualityService
+        send cyclePaused to outlet CNCMachineEventSplitToToMaintenanceService
         send cyclePaused to outlet CNCMachineEventSplitToMachineUtilization
         send cyclePaused to outlet CNCMachineEventSplitToCycleTimeAnalytics
         send cyclePaused to outlet CNCMachineEventSplitToOEEAnalytics
         send cyclePaused to outlet CNCMachineEventSplitToAlarmAnalytics
+      }
+      on cycleResumed: event CNCMachine.CycleResumed is {
+        send cycleResumed to outlet CNCMachineEventSplitToToMaintenanceService
+        send cycleResumed to outlet CNCMachineEventSplitToMachineUtilization
+        send cycleResumed to outlet CNCMachineEventSplitToCycleTimeAnalytics
+        send cycleResumed to outlet CNCMachineEventSplitToOEEAnalytics
+        send cycleResumed to outlet CNCMachineEventSplitToAlarmAnalytics
       }
       on cycleCompleted: event CNCMachine.CycleCompleted is {
         send cycleCompleted to outlet CNCMachineEventSplitToMachineUtilization
@@ -1696,6 +1784,8 @@ context CNCContext as router is {
         send cycleCompleted to outlet CNCMachineEventSplitToToMaintenanceService
       }
       on alarmRaised: event CNCMachine.AlarmRaised is {
+        send alarmRaised to outlet CNCMachineEventSplitToFromToolManagementService
+        send alarmRaised to outlet CNCMachineEventSplitToToToolManagementService
         send alarmRaised to outlet CNCMachineEventSplitToMachineUtilization
         send alarmRaised to outlet CNCMachineEventSplitToCycleTimeAnalytics
         send alarmRaised to outlet CNCMachineEventSplitToOEEAnalytics
@@ -1709,6 +1799,7 @@ context CNCContext as router is {
         send alarmCleared to outlet CNCMachineEventSplitToAlarmAnalytics
       }
       on metricsUpdated: event CNCMachine.MetricsUpdated is {
+        send metricsUpdated to outlet CNCMachineEventSplitToToQualityService
         send metricsUpdated to outlet CNCMachineEventSplitToMachineUtilization
         send metricsUpdated to outlet CNCMachineEventSplitToCycleTimeAnalytics
         send metricsUpdated to outlet CNCMachineEventSplitToOEEAnalytics
