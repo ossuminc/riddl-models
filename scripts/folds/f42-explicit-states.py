@@ -11,7 +11,8 @@ scripts/folds/f42-explicit-states.tsv per state:
 kind  pause  NewState's record carries every field of Source's. Event's fold
              in Source morphs into it (its `set` statements become the
              morph's arguments: the status enumerator, the reason). The
-             command yielding Resume and Resume's fold move into NewState;
+             command yielding Resume and Resume's fold move into NewState (copied, with `+Resume`,
+             when the command stays valid in Source);
              the fold morphs back to Source, carrying every field.
       end    NewState's record holds Source's identity field, the reason
              fields, and Event's last TimeStamp field. Event's fold morphs
@@ -31,6 +32,8 @@ DRY = "--dry" in sys.argv
 rows = [l.rstrip("\n").split("\t") for l in (ROOT / "scripts/folds/f42-explicit-states.tsv").read_text().splitlines()
         if l.strip() and not l.startswith("#")]
 rows = [r for r in rows if r[0] == M]
+# endings first: a pause then copies a cancellation that already morphs to its state
+rows.sort(key=lambda r: r[2] != "end")
 if not rows:
     sys.exit(f"no rows for {M}")
 
@@ -127,6 +130,9 @@ for _, E, kind, src, ev, new, resume, also in rows:
                 for n, _, _ in keep]
         new_fold = f"      on {b}: event {ev} is {{\n        {morph(new, nrec, args)}\n      }}\n"
         # resume: its command and fold move into the paused state, morphing back
+        # (`+Event`: copied instead, when the command is also valid in Source)
+        keep_resume = resume.startswith("+")
+        resume = resume.lstrip("+")
         rcmd = clause(sbody, r"on \w+: command \w+ is \{\n(?:(?!^      \}).*\n)*?\s*yield event " + resume + r"\(")
         rfold = clause(sbody, r"on (\w+): event " + resume + r" is \{")
         rb = re.search(r"on (\w+): event", rfold).group(1)
@@ -140,7 +146,9 @@ for _, E, kind, src, ev, new, resume, also in rows:
             afold = clause(sbody, r"on (\w+): event " + a_ev + r" is \{")
             for c in (acmd, afold):
                 moved += c.replace(srec + ".", nrec + ".").replace(f"field {E}.{src}.", f"field {E}.{new}.")
-        sbody = sbody.replace(fold, new_fold, 1).replace(rcmd, "", 1).replace(rfold, "", 1)
+        sbody = sbody.replace(fold, new_fold, 1)
+        if not keep_resume:
+            sbody = sbody.replace(rcmd, "", 1).replace(rfold, "", 1)
         new_rec_fields = "".join(txt for _, _, txt in sflds)
         state_txt = (f"  state {new} of record {pre}.{nrec} is {{\n    handler {new}Handler is {{\n" + moved +
                      f"    }} with {{\n      briefly \"While {new}\"\n      described as {{\n"

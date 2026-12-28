@@ -1,5 +1,5 @@
 // Media Buying - MediaOrder Entity
-entity MediaOrder as router is {
+event-sourced entity MediaOrder as router is {
   type MediaOrderCommand is one of {
     MediaOrder.SubmitForApproval or MediaOrder.NegotiateRate or MediaOrder.ApproveOrder or MediaOrder.BookInventory or MediaOrder.RecordSpend or MediaOrder.RecordPerformance or MediaOrder.CompleteOrder or MediaOrder.CancelOrder
   } with {
@@ -57,7 +57,7 @@ entity MediaOrder as router is {
       |Result carrying the requested MediaOrder data.
     }
   }
-  command SubmitForApproval is {
+  command SubmitForApproval yields event OrderSubmitted is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -76,7 +76,7 @@ entity MediaOrder as router is {
       |Submits media order for approval.
     }
   }
-  command NegotiateRate is {
+  command NegotiateRate yields event RateNegotiated is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -107,7 +107,7 @@ entity MediaOrder as router is {
       |Negotiates rate for a placement.
     }
   }
-  command ApproveOrder is {
+  command ApproveOrder yields event OrderApproved is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -132,7 +132,7 @@ entity MediaOrder as router is {
       |Approves the media order.
     }
   }
-  command BookInventory is {
+  command BookInventory yields event InventoryBooked is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -151,7 +151,7 @@ entity MediaOrder as router is {
       |Books ad inventory with vendor.
     }
   }
-  command RecordSpend is {
+  command RecordSpend yields event SpendRecorded is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -170,7 +170,7 @@ entity MediaOrder as router is {
       |Records actual media spend.
     }
   }
-  command RecordPerformance is {
+  command RecordPerformance yields event PerformanceRecorded is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -189,7 +189,7 @@ entity MediaOrder as router is {
       |Records campaign performance metrics.
     }
   }
-  command CompleteOrder is {
+  command CompleteOrder yields event OrderCompleted is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -208,7 +208,7 @@ entity MediaOrder as router is {
       |Marks media order as completed.
     }
   }
-  command CancelOrder is {
+  command CancelOrder yields event OrderCancelled is {
     orderId: MediaOrderId with {
       briefly "Order ID"
       described as {
@@ -347,6 +347,12 @@ entity MediaOrder as router is {
         |Booking time.
       }
     }
+    insertionOrder: InsertionOrder with {
+      briefly "insertionOrder"
+      described as {
+        |What the command supplied for insertionOrder.
+      }
+    }
   } with {
     briefly "Inventory booked"
     described as {
@@ -372,6 +378,12 @@ entity MediaOrder as router is {
         |Record time.
       }
     }
+    spendRecord: SpendRecord with {
+      briefly "spendRecord"
+      described as {
+        |What the command supplied for spendRecord.
+      }
+    }
   } with {
     briefly "Spend recorded"
     described as {
@@ -395,6 +407,12 @@ entity MediaOrder as router is {
       briefly "Recorded"
       described as {
         |Record time.
+      }
+    }
+    metrics: PerformanceMetric+ with {
+      briefly "metrics"
+      described as {
+        |What the command supplied for metrics.
       }
     }
   } with {
@@ -497,10 +515,47 @@ entity MediaOrder as router is {
         |Creation time.
       }
     }
+    negotiatedRates: RateNegotiated* with {
+      briefly "negotiatedRates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    approvedBudget: Decimal(12,2)? with {
+      briefly "approvedBudget"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active order state"
     described as {
       |State for an active media order.
+    }
+  }
+  record CancelledStateData is {
+    orderId: MediaOrderId with {
+      briefly "Order"
+      described as {
+        |Order ID.
+      }
+    }
+    cancellationReason: String(3,500) with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When OrderCancelled happened.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The mediaorder while it is in CancelledState.
     }
   }
   record CompletedStateData is {
@@ -535,8 +590,56 @@ entity MediaOrder as router is {
         reply mediaOrderResult
       }
       on completeOrder: command CompleteOrder is {
-        morph entity MediaBuyingContext.MediaOrder to state MediaBuyingContext.MediaOrder.CompletedState with record MediaOrder.CompletedStateData(orderId = completeOrder.orderId, completedAt = completeOrder.completedAt, totalSpend = sum of ActiveStateData.spendRecords as r by r.actualSpend)
-        tell event OrderCompleted(orderId = completeOrder.orderId, completedAt = completeOrder.completedAt) to entity MediaBuyingContext.MediaOrder
+        yield event OrderCompleted(orderId = completeOrder.orderId, completedAt = completeOrder.completedAt)
+      }
+      on orderCompleted: event OrderCompleted is {
+        morph entity MediaBuyingContext.MediaOrder to state MediaBuyingContext.MediaOrder.CompletedState with record MediaOrder.CompletedStateData(orderId = orderCompleted.orderId, completedAt = orderCompleted.completedAt, totalSpend = sum of ActiveStateData.spendRecords as r by r.actualSpend)
+      }
+      on bookInventory: command BookInventory is {
+        yield event InventoryBooked(orderId = bookInventory.orderId, insertionOrderId = bookInventory.insertionOrder.insertionOrderId, bookedAt = system.now, insertionOrder = bookInventory.insertionOrder)
+      }
+      on inventoryBooked: event InventoryBooked is {
+        set field MediaOrder.ActiveState.currentInsertionOrder to inventoryBooked.insertionOrder
+        set field MediaOrder.ActiveState.status to OrderStatus.Booked
+      }
+      on approveOrder: command ApproveOrder is {
+        yield event OrderApproved(orderId = approveOrder.orderId, approvedBudget = approveOrder.approvedBudget, approvedAt = system.now)
+      }
+      on orderApproved: event OrderApproved is {
+        set field MediaOrder.ActiveState.status to OrderStatus.Approved
+        set field MediaOrder.ActiveState.approvedBudget to orderApproved.approvedBudget
+      }
+      on cancelOrder: command CancelOrder is {
+        yield event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now)
+      }
+      on orderCancelled: event OrderCancelled is {
+        morph entity MediaBuyingContext.MediaOrder to state MediaBuyingContext.MediaOrder.CancelledState with record MediaOrder.CancelledStateData(orderId = ActiveStateData.orderId, cancellationReason = orderCancelled.reason, cancelledAt = orderCancelled.cancelledAt)
+      }
+      on submitForApproval: command SubmitForApproval is {
+        yield event OrderSubmitted(orderId = submitForApproval.orderId, submittedAt = system.now)
+      }
+      on orderSubmitted: event OrderSubmitted is {
+        set field MediaOrder.ActiveState.status to OrderStatus.Submitted
+      }
+      on recordPerformance: command RecordPerformance is {
+        yield event PerformanceRecorded(orderId = recordPerformance.orderId, metricCount = count of recordPerformance.metrics, recordedAt = system.now, metrics = recordPerformance.metrics)
+      }
+      on performanceRecorded: event PerformanceRecorded is {
+        set field MediaOrder.ActiveState.performanceMetrics to performanceRecorded.metrics
+      }
+      on negotiateRate: command NegotiateRate is {
+        yield event RateNegotiated(orderId = negotiateRate.orderId, placementId = negotiateRate.placementId, newRate = negotiateRate.proposedRate, negotiatedAt = system.now)
+      }
+      on rateNegotiated: event RateNegotiated is {
+        append rateNegotiated to field MediaOrder.ActiveState.negotiatedRates
+        set field MediaOrder.ActiveState.status to OrderStatus.Negotiating
+      }
+      on recordSpend: command RecordSpend is {
+        yield event SpendRecorded(orderId = recordSpend.orderId, actualSpend = recordSpend.spendRecord.actualSpend, recordedAt = system.now, spendRecord = recordSpend.spendRecord)
+      }
+      on spendRecorded: event SpendRecorded is {
+        append spendRecorded.spendRecord to field MediaOrder.ActiveState.spendRecords
+        set field MediaOrder.ActiveState.status to OrderStatus.Running
       }
     } with {
       briefly "ActiveState initialization"
@@ -551,6 +654,12 @@ entity MediaOrder as router is {
       |The active state of the MediaOrder entity, carrying ActiveStateData.
     }
   }
+  state CancelledState of record MediaOrder.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ActiveState by OrderCancelled. Nothing is accepted here.
+    }
+  }
   state CompletedState of record MediaOrder.CompletedStateData with {
     briefly "Completed state"
     described as {
@@ -558,57 +667,9 @@ entity MediaOrder as router is {
     }
   }
   handler MediaOrderHandler is {
-    on init(orderInfo: type MediaOrderInfo) is {
-      morph entity MediaBuyingContext.MediaOrder to state MediaBuyingContext.MediaOrder.ActiveState with record MediaOrder.ActiveStateData(orderId = self.id, orderInfo = orderInfo, status = prompt("the status of this active state data"), currentPlacements = empty, currentInsertionOrder = empty, spendRecords = empty, performanceMetrics = empty, createdAt = prompt("the created at of this active state data"))
-      tell event MediaOrderCreated(orderId = self.id, orderInfo = orderInfo, createdAt = prompt("the created at of this media order created")) to entity MediaBuyingContext.MediaOrder
-    }
-    on submitForApproval: command SubmitForApproval is {
-      tell event OrderSubmitted(orderId = submitForApproval.orderId, submittedAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on negotiateRate: command NegotiateRate is {
-      tell event RateNegotiated(orderId = negotiateRate.orderId, placementId = negotiateRate.placementId, newRate = prompt("the new rate of this rate negotiated"), negotiatedAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on approveOrder: command ApproveOrder is {
-      tell event OrderApproved(orderId = approveOrder.orderId, approvedBudget = approveOrder.approvedBudget, approvedAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on bookInventory: command BookInventory is {
-      tell event InventoryBooked(orderId = bookInventory.orderId, insertionOrderId = prompt("the insertion order id of this inventory booked"), bookedAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on recordSpend: command RecordSpend is {
-      tell event SpendRecorded(orderId = recordSpend.orderId, actualSpend = prompt("the actual spend of this spend recorded"), recordedAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on recordPerformance: command RecordPerformance is {
-      tell event PerformanceRecorded(orderId = recordPerformance.orderId, metricCount = prompt("the metric count of this performance recorded"), recordedAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on cancelOrder: command CancelOrder is {
-      tell event OrderCancelled(orderId = cancelOrder.orderId, reason = cancelOrder.reason, cancelledAt = system.now) to entity MediaBuyingContext.MediaOrder
-    }
-    on inventoryBooked: event InventoryBooked is {
-      do "apply InventoryBooked to the mediaOrder so it can be persisted and replayed"
-    }
-    on mediaOrderCreated: event MediaOrderCreated is {
-      do "apply MediaOrderCreated to the mediaOrder so it can be persisted and replayed"
-    }
-    on orderApproved: event OrderApproved is {
-      do "apply OrderApproved to the mediaOrder so it can be persisted and replayed"
-    }
-    on orderCancelled: event OrderCancelled is {
-      do "apply OrderCancelled to the mediaOrder so it can be persisted and replayed"
-    }
-    on orderCompleted: event OrderCompleted is {
-      do "apply OrderCompleted to the mediaOrder so it can be persisted and replayed"
-    }
-    on orderSubmitted: event OrderSubmitted is {
-      do "apply OrderSubmitted to the mediaOrder so it can be persisted and replayed"
-    }
-    on performanceRecorded: event PerformanceRecorded is {
-      do "apply PerformanceRecorded to the mediaOrder so it can be persisted and replayed"
-    }
-    on rateNegotiated: event RateNegotiated is {
-      do "apply RateNegotiated to the mediaOrder so it can be persisted and replayed"
-    }
-    on spendRecorded: event SpendRecorded is {
-      do "apply SpendRecorded to the mediaOrder so it can be persisted and replayed"
+    on init(orderInfo: type MediaOrderInfo, createdAt: TimeStamp) is {
+      morph entity MediaBuyingContext.MediaOrder to state MediaBuyingContext.MediaOrder.ActiveState with record MediaOrder.ActiveStateData(orderId = self.id, orderInfo = orderInfo, status = OrderStatus.Drafted, currentPlacements = empty, currentInsertionOrder = empty, spendRecords = empty, performanceMetrics = empty, createdAt = createdAt, negotiatedRates = empty, approvedBudget = empty)
+      send event MediaOrderCreated(orderId = self.id, orderInfo = orderInfo, createdAt = createdAt) to outlet MediaBuyingContext.MediaOrder.MediaOrderEvents2
     }
   } with {
     briefly "Processes media order commands"

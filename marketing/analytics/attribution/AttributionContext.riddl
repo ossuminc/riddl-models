@@ -97,20 +97,20 @@ context AttributionContext as router is {
       forward getConversionPath to outlet AttributionContext.ConversionPathQueriesOut
     }
     on createConversionPath: command AttributionContext.CreateConversionPath is {
-      let newConversionPath = create entity AttributionContext.ConversionPath(conversionInfo = createConversionPath.conversionInfo)
+      let newConversionPath = create entity AttributionContext.ConversionPath(conversionInfo = createConversionPath.conversionInfo, createdAt = system.now)
       log newConversionPath
     }
     on recordTouchpoint: command ConversionPath.RecordTouchpoint is {
-      send recordTouchpoint to outlet AttributionContext.ConversionPathCommandStreamOut
+      forward recordTouchpoint to outlet AttributionContext.ConversionPathCommandStreamOut
     }
     on recordConversion: command ConversionPath.RecordConversion is {
-      send recordConversion to outlet AttributionContext.ConversionPathCommandStreamOut
+      forward recordConversion to outlet AttributionContext.ConversionPathCommandStreamOut
     }
     on applyAttributionModel: command ConversionPath.ApplyAttributionModel is {
-      send applyAttributionModel to outlet AttributionContext.ConversionPathCommandStreamOut
+      forward applyAttributionModel to outlet AttributionContext.ConversionPathCommandStreamOut
     }
     on cancelPath: command ConversionPath.CancelPath is {
-      send cancelPath to outlet AttributionContext.ConversionPathCommandStreamOut
+      forward cancelPath to outlet AttributionContext.ConversionPathCommandStreamOut
     }
     on conversionPathResult: result ConversionPath.ConversionPathResult is {
       send conversionPathResult to outlet AttributionContext.ConversionPathResultStreamOut
@@ -166,6 +166,9 @@ context AttributionContext as router is {
         let item0: type CRMSystem.UpdateCustomerAttribution = prompt("translate the attributionModelApplied event into a UpdateCustomerAttribution, attribution not being known until the model has run")
         send item0 to outlet AttributionContext.ToCRMSystem.ToCRMSystemOut
       }
+      on touchpointRecorded: event ConversionPath.TouchpointRecorded is {
+        log touchpointRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToCRMSystem"
       }
@@ -192,7 +195,8 @@ context AttributionContext as router is {
   connector 'FromWebAnalytics Intake' is from outlet AttributionContext.FromWebAnalytics.FromWebAnalyticsToAttributionContext to inlet AttributionContext.AttributionContextFromWebAnalytics with {
     briefly "What FromWebAnalytics makes of that news, on its way in"
   }
-  adaptor FromWebAnalytics from context WebAnalytics as flow is { 
+  adaptor FromWebAnalytics from context WebAnalytics as merge is { 
+    inlet ConversionPathAnswers is event ConversionPath.ConversionRecorded
     inlet FromWebAnalyticsIn is type WebAnalytics.WebAnalyticsEvent
     outlet FromWebAnalyticsToAttributionContext is type AttributionContext.FromWebAnalyticsCommand
     handler FromWebAnalyticsHandler is {
@@ -204,6 +208,9 @@ context AttributionContext as router is {
       }
       on conversionTracked: event WebAnalytics.ConversionTracked is {
         send command ConversionPath.RecordConversion(conversionPathId = conversionTracked.conversionPathId, convertedAt = conversionTracked.convertedAt, actualValue = conversionTracked.actualValue) to outlet AttributionContext.FromWebAnalytics.FromWebAnalyticsToAttributionContext
+      }
+      on conversionRecorded: event ConversionPath.ConversionRecorded is {
+        log conversionRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromWebAnalytics"
@@ -697,7 +704,9 @@ context AttributionContext as router is {
       |persistence.
     }
   }
+  connector 'FromWebAnalytics ConversionPath Answers' is from outlet AttributionContext.ConversionPathEventSplit.ConversionPathEventSplitToFromWebAnalytics to inlet AttributionContext.FromWebAnalytics.ConversionPathAnswers
   streamlet ConversionPathEventSplit as split is {
+    outlet ConversionPathEventSplitToFromWebAnalytics is event ConversionPath.ConversionRecorded
     outlet ConversionPathEventSplitToToWebAnalytics is type ConversionPathEvent
     outlet ConversionPathEventSplitToToCRMSystem is type ConversionPathEvent
     inlet ConversionPathEventSplitIn is type ConversionPathEvent
@@ -708,10 +717,12 @@ context AttributionContext as router is {
         send conversionPathCreated to outlet ConversionPathEventSplitToToWebAnalytics
       }
       on touchpointRecorded: event ConversionPath.TouchpointRecorded is {
+        send touchpointRecorded to outlet ConversionPathEventSplitToToCRMSystem
         send touchpointRecorded to outlet ConversionPathEventSplitToAttributionMetrics
         send touchpointRecorded to outlet ConversionPathEventSplitToToWebAnalytics
       }
       on conversionRecorded: event ConversionPath.ConversionRecorded is {
+        send conversionRecorded to outlet ConversionPathEventSplitToFromWebAnalytics
         send conversionRecorded to outlet ConversionPathEventSplitToAttributionMetrics
         send conversionRecorded to outlet ConversionPathEventSplitToToCRMSystem
       }

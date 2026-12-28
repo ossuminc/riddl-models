@@ -1,5 +1,5 @@
 // Social Media Management - Social Post Entity
-entity SocialPost as router is {
+event-sourced entity SocialPost as router is {
   type SocialPostCommand is one of {
     SocialPost.UpdateContent or SocialPost.AddPlatformVariant or SocialPost.SchedulePost or SocialPost.PublishNow or SocialPost.RecordPublishResult or SocialPost.UpdateEngagement or SocialPost.AddComment or SocialPost.ReplyToComment or SocialPost.DeletePost
   } with {
@@ -57,7 +57,7 @@ entity SocialPost as router is {
       |Result carrying the requested SocialPost data.
     }
   }
-  command UpdateContent is {
+  command UpdateContent yields event ContentUpdated is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -76,7 +76,7 @@ entity SocialPost as router is {
       |Updates post content.
     }
   }
-  command AddPlatformVariant is {
+  command AddPlatformVariant yields event PlatformVariantAdded is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -95,7 +95,7 @@ entity SocialPost as router is {
       |Adds platform-specific version.
     }
   }
-  command SchedulePost is {
+  command SchedulePost yields event PostScheduled is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -114,7 +114,7 @@ entity SocialPost as router is {
       |Schedules post for publishing.
     }
   }
-  command PublishNow is {
+  command PublishNow yields event PostPublishing is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -127,7 +127,7 @@ entity SocialPost as router is {
       |Publishes post immediately.
     }
   }
-  command RecordPublishResult is {
+  command RecordPublishResult yields event PublishResultRecorded is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -146,7 +146,7 @@ entity SocialPost as router is {
       |Records platform publish outcome.
     }
   }
-  command UpdateEngagement is {
+  command UpdateEngagement yields event EngagementUpdated is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -171,7 +171,7 @@ entity SocialPost as router is {
       |Updates engagement metrics.
     }
   }
-  command AddComment is {
+  command AddComment yields event CommentAdded is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -196,7 +196,7 @@ entity SocialPost as router is {
       |Records new comment.
     }
   }
-  command ReplyToComment is {
+  command ReplyToComment yields event CommentReplied is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -221,7 +221,7 @@ entity SocialPost as router is {
       |Replies to a comment.
     }
   }
-  command DeletePost is {
+  command DeletePost yields event PostDeleted is {
     postId: PostId with {
       briefly "Post ID"
       described as {
@@ -285,6 +285,12 @@ entity SocialPost as router is {
         |Update time.
       }
     }
+    content: PostContent with {
+      briefly "content"
+      described as {
+        |What the command supplied for content.
+      }
+    }
   } with {
     briefly "Content updated"
     described as {
@@ -316,6 +322,12 @@ entity SocialPost as router is {
         |Add time.
       }
     }
+    variant: PlatformVariant with {
+      briefly "variant"
+      described as {
+        |What the command supplied for variant.
+      }
+    }
   } with {
     briefly "Variant added"
     described as {
@@ -345,6 +357,12 @@ entity SocialPost as router is {
       briefly "Scheduled"
       described as {
         |Schedule time.
+      }
+    }
+    schedule: ScheduleSettings with {
+      briefly "schedule"
+      described as {
+        |What the command supplied for schedule.
       }
     }
   } with {
@@ -565,6 +583,12 @@ entity SocialPost as router is {
         |Creation time.
       }
     }
+    replies: CommentReplied* with {
+      briefly "replies"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active post state"
     described as {
@@ -603,8 +627,59 @@ entity SocialPost as router is {
         reply socialPostResult
       }
       on deletePost: command DeletePost is {
-        morph entity SocialContext.SocialPost to state SocialContext.SocialPost.DeletedState with record SocialPost.DeletedStateData(postId = deletePost.postId, reason = deletePost.reason, deletedAt = system.now)
-        tell event PostDeleted(postId = deletePost.postId, reason = deletePost.reason, deletedAt = system.now) to entity SocialContext.SocialPost
+        yield event PostDeleted(postId = deletePost.postId, reason = deletePost.reason, deletedAt = system.now)
+      }
+      on postDeleted: event PostDeleted is {
+        morph entity SocialContext.SocialPost to state SocialContext.SocialPost.DeletedState with record SocialPost.DeletedStateData(postId = postDeleted.postId, reason = postDeleted.reason, deletedAt = postDeleted.deletedAt)
+      }
+      on addComment: command AddComment is {
+        yield event CommentAdded(postId = addComment.postId, platform = addComment.platform, comment = addComment.comment)
+      }
+      on commentAdded: event CommentAdded is {
+        append commentAdded.comment to field SocialPost.ActiveState.postComments
+      }
+      on updateEngagement: command UpdateEngagement is {
+        yield event EngagementUpdated(postId = updateEngagement.postId, platform = updateEngagement.platform, metrics = updateEngagement.metrics, updatedAt = system.now)
+      }
+      on engagementUpdated: event EngagementUpdated is {
+        append engagementUpdated.metrics to field SocialPost.ActiveState.engagementByPlatform
+      }
+      on recordPublishResult: command RecordPublishResult is {
+        yield event PublishResultRecorded(postId = recordPublishResult.postId, result = recordPublishResult.result)
+      }
+      on publishResultRecorded: event PublishResultRecorded is {
+        append publishResultRecorded.result to field SocialPost.ActiveState.publishResults
+      }
+      on replyToComment: command ReplyToComment is {
+        yield event CommentReplied(postId = replyToComment.postId, commentId = replyToComment.commentId, repliedAt = system.now)
+      }
+      on commentReplied: event CommentReplied is {
+        append commentReplied to field SocialPost.ActiveState.replies
+      }
+      on updateContent: command UpdateContent is {
+        yield event ContentUpdated(postId = updateContent.postId, updatedAt = system.now, content = updateContent.content)
+      }
+      on contentUpdated: event ContentUpdated is {
+        set field SocialPost.ActiveState.content to contentUpdated.content
+      }
+      on addPlatformVariant: command AddPlatformVariant is {
+        yield event PlatformVariantAdded(postId = addPlatformVariant.postId, platform = addPlatformVariant.variant.platform, isValid = addPlatformVariant.variant.isValid, addedAt = system.now, variant = addPlatformVariant.variant)
+      }
+      on platformVariantAdded: event PlatformVariantAdded is {
+        append platformVariantAdded.variant to field SocialPost.ActiveState.platformVariants
+      }
+      on publishNow: command PublishNow is {
+        yield event PostPublishing(postId = publishNow.postId, startedAt = system.now)
+      }
+      on postPublishing: event PostPublishing is {
+        set field SocialPost.ActiveState.status to PostStatus.Publishing
+      }
+      on schedulePost: command SchedulePost is {
+        yield event PostScheduled(postId = schedulePost.postId, scheduledTime = schedulePost.schedule.scheduledTime, platformCount = count of ActiveStateData.targetAccounts, scheduledAt = system.now, schedule = schedulePost.schedule)
+      }
+      on postScheduled: event PostScheduled is {
+        set field SocialPost.ActiveState.currentSchedule to postScheduled.schedule
+        set field SocialPost.ActiveState.status to PostStatus.Scheduled
       }
     } with {
       briefly "ActiveState initialization"
@@ -626,63 +701,9 @@ entity SocialPost as router is {
     }
   }
   handler SocialPostHandler is {
-    on init(content: type PostContent, contentType: type ContentType, targetAccounts: type AccountId+) is {
-      morph entity SocialContext.SocialPost to state SocialContext.SocialPost.ActiveState with record SocialPost.ActiveStateData(postId = self.id, content = content, contentType = contentType, targetAccounts = targetAccounts, status = prompt("the status of this active state data"), platformVariants = empty, currentSchedule = empty, publishResults = empty, engagementByPlatform = empty, postComments = empty, createdAt = prompt("the created at of this active state data"))
-      tell event PostCreated(postId = self.id, contentType = contentType, targetAccountCount = prompt("the target account count of this post created"), createdAt = prompt("the created at of this post created")) to entity SocialContext.SocialPost
-    }
-    on updateContent: command UpdateContent is {
-      tell event ContentUpdated(postId = updateContent.postId, updatedAt = system.now) to entity SocialContext.SocialPost
-    }
-    on addPlatformVariant: command AddPlatformVariant is {
-      tell event PlatformVariantAdded(postId = addPlatformVariant.postId, platform = prompt("the platform of this platform variant added"), isValid = prompt("the is valid of this platform variant added"), addedAt = system.now) to entity SocialContext.SocialPost
-    }
-    on schedulePost: command SchedulePost is {
-      tell event PostScheduled(postId = schedulePost.postId, scheduledTime = prompt("the scheduled time of this post scheduled"), platformCount = prompt("the platform count of this post scheduled"), scheduledAt = prompt("the scheduled at of this post scheduled")) to entity SocialContext.SocialPost
-    }
-    on publishNow: command PublishNow is {
-      tell event PostPublishing(postId = publishNow.postId, startedAt = system.now) to entity SocialContext.SocialPost
-    }
-    on recordPublishResult: command RecordPublishResult is {
-      tell event PublishResultRecorded(postId = recordPublishResult.postId, result = recordPublishResult.result) to entity SocialContext.SocialPost
-    }
-    on updateEngagement: command UpdateEngagement is {
-      tell event EngagementUpdated(postId = updateEngagement.postId, platform = updateEngagement.platform, metrics = updateEngagement.metrics, updatedAt = system.now) to entity SocialContext.SocialPost
-    }
-    on addComment: command AddComment is {
-      tell event CommentAdded(postId = addComment.postId, platform = addComment.platform, comment = addComment.comment) to entity SocialContext.SocialPost
-    }
-    on replyToComment: command ReplyToComment is {
-      tell event CommentReplied(postId = replyToComment.postId, commentId = replyToComment.commentId, repliedAt = system.now) to entity SocialContext.SocialPost
-    }
-    on commentAdded: event CommentAdded is {
-      do "apply CommentAdded to the socialPost so it can be persisted and replayed"
-    }
-    on commentReplied: event CommentReplied is {
-      do "apply CommentReplied to the socialPost so it can be persisted and replayed"
-    }
-    on contentUpdated: event ContentUpdated is {
-      do "apply ContentUpdated to the socialPost so it can be persisted and replayed"
-    }
-    on engagementUpdated: event EngagementUpdated is {
-      do "apply EngagementUpdated to the socialPost so it can be persisted and replayed"
-    }
-    on platformVariantAdded: event PlatformVariantAdded is {
-      do "apply PlatformVariantAdded to the socialPost so it can be persisted and replayed"
-    }
-    on postCreated: event PostCreated is {
-      do "apply PostCreated to the socialPost so it can be persisted and replayed"
-    }
-    on postDeleted: event PostDeleted is {
-      do "apply PostDeleted to the socialPost so it can be persisted and replayed"
-    }
-    on postPublishing: event PostPublishing is {
-      do "apply PostPublishing to the socialPost so it can be persisted and replayed"
-    }
-    on postScheduled: event PostScheduled is {
-      do "apply PostScheduled to the socialPost so it can be persisted and replayed"
-    }
-    on publishResultRecorded: event PublishResultRecorded is {
-      do "apply PublishResultRecorded to the socialPost so it can be persisted and replayed"
+    on init(content: type PostContent, contentType: type ContentType, targetAccounts: type AccountId+, createdAt: TimeStamp) is {
+      morph entity SocialContext.SocialPost to state SocialContext.SocialPost.ActiveState with record SocialPost.ActiveStateData(postId = self.id, content = content, contentType = contentType, targetAccounts = targetAccounts, status = PostStatus.Draft, platformVariants = empty, currentSchedule = empty, publishResults = empty, engagementByPlatform = empty, postComments = empty, createdAt = createdAt, replies = empty)
+      send event PostCreated(postId = self.id, contentType = contentType, targetAccountCount = prompt("the target account count of this post created"), createdAt = createdAt) to outlet SocialContext.SocialPost.SocialPostEvents2
     }
   } with {
     briefly "Processes post commands"

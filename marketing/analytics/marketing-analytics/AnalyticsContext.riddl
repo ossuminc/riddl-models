@@ -105,7 +105,7 @@ context AnalyticsContext as router is {
     briefly "Answers translated by ToCRMSystem, on their way in"
   }
   type ToWebAnalyticsCommand is one of {
-    AnalyticsReport.AddChannelMetrics or AnalyticsReport.CompleteReport
+    AnalyticsReport.AddChannelMetrics or AnalyticsReport.CompleteReport or AnalyticsReport.FailReport
   } with {
     briefly "What ToWebAnalytics turns its answers into"
   }
@@ -130,26 +130,29 @@ context AnalyticsContext as router is {
       forward getAnalyticsReport to outlet AnalyticsContext.AnalyticsReportQueriesOut
     }
     on createReport: command AnalyticsContext.CreateReport is {
-      let newAnalyticsReport = create entity AnalyticsContext.AnalyticsReport(reportName = createReport.reportName, parameters = createReport.parameters, requestedBy = createReport.requestedBy)
+      let newAnalyticsReport = create entity AnalyticsContext.AnalyticsReport(reportName = createReport.reportName, parameters = createReport.parameters, requestedBy = createReport.requestedBy, createdAt = system.now)
       log newAnalyticsReport
     }
     on generateReport: command AnalyticsReport.GenerateReport is {
-      send generateReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+      forward generateReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
     }
     on addChannelMetrics: command AnalyticsReport.AddChannelMetrics is {
-      send addChannelMetrics to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+      forward addChannelMetrics to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
     }
     on addCampaignPerformance: command AnalyticsReport.AddCampaignPerformance is {
-      send addCampaignPerformance to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+      forward addCampaignPerformance to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
     }
     on addAttributionResults: command AnalyticsReport.AddAttributionResults is {
-      send addAttributionResults to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+      forward addAttributionResults to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
     }
     on completeReport: command AnalyticsReport.CompleteReport is {
-      send completeReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+      forward completeReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+    }
+    on failReport: command AnalyticsReport.FailReport is {
+      forward failReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
     }
     on archiveReport: command AnalyticsReport.ArchiveReport is {
-      send archiveReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
+      forward archiveReport to outlet AnalyticsContext.AnalyticsReportCommandStreamOut
     }
     on analyticsReportResult: result AnalyticsReport.AnalyticsReportResult is {
       send analyticsReportResult to outlet AnalyticsContext.AnalyticsReportResultStreamOut
@@ -215,6 +218,9 @@ context AnalyticsContext as router is {
         let askAnswer: type CRMSystem.CustomerSegments = ask query CRMSystem.GetCustomerSegments(campaignId = prompt("the campaign id this asks about")) of context CRMSystem
         do "a new report needing the segments it will break results down by"
         send command AnalyticsReport.GenerateReport(reportId = reportCreated.reportId) to outlet AnalyticsContext.ToCRMSystem.ToCRMSystemToAnalyticsContext
+      }
+      on reportGenerationStarted: event AnalyticsReport.ReportGenerationStarted is {
+        log reportGenerationStarted
       }
       on other is {
         error "Unexpected message for adaptor ToCRMSystem"
@@ -291,7 +297,17 @@ context AnalyticsContext as router is {
       on reportGenerationStarted: event AnalyticsReport.ReportGenerationStarted is {
         let askAnswer: type WebAnalytics.TrafficData = ask query WebAnalytics.GetTrafficData(startDate = prompt("the start date this asks about"), endDate = prompt("the end date this asks about")) of context WebAnalytics
         do "a report starting needing the traffic it is built on"
-        send command AnalyticsReport.AddChannelMetrics(reportId = reportGenerationStarted.reportId, metrics = prompt("askAnswer.channelBreakdown as channel metrics")) to outlet AnalyticsContext.ToWebAnalytics.ToWebAnalyticsToAnalyticsContext
+        when prompt("askAnswer shows no traffic for the report's period") then
+          send command AnalyticsReport.FailReport(reportId = reportGenerationStarted.reportId, failedAt = reportGenerationStarted.startedAt, reason = "no web traffic was recorded for the report's period") to outlet AnalyticsContext.ToWebAnalytics.ToWebAnalyticsToAnalyticsContext
+        else
+          send command AnalyticsReport.AddChannelMetrics(reportId = reportGenerationStarted.reportId, metrics = prompt("askAnswer.channelBreakdown as channel metrics")) to outlet AnalyticsContext.ToWebAnalytics.ToWebAnalyticsToAnalyticsContext
+        end
+      }
+      on reportFailed: event AnalyticsReport.ReportFailed is {
+        log reportFailed
+      }
+      on channelMetricsAdded: event AnalyticsReport.ChannelMetricsAdded is {
+        log channelMetricsAdded
       }
       on other is {
         error "Unexpected message for adaptor ToWebAnalytics"
@@ -841,10 +857,12 @@ context AnalyticsContext as router is {
         send reportCreated to outlet AnalyticsReportEventSplitToToCRMSystem
       }
       on reportGenerationStarted: event AnalyticsReport.ReportGenerationStarted is {
+        send reportGenerationStarted to outlet AnalyticsReportEventSplitToToCRMSystem
         send reportGenerationStarted to outlet AnalyticsReportEventSplitToPerformanceDashboard
         send reportGenerationStarted to outlet AnalyticsReportEventSplitToToWebAnalytics
       }
       on channelMetricsAdded: event AnalyticsReport.ChannelMetricsAdded is {
+        send channelMetricsAdded to outlet AnalyticsReportEventSplitToToWebAnalytics
         send channelMetricsAdded to outlet AnalyticsReportEventSplitToPerformanceDashboard
         send channelMetricsAdded to outlet AnalyticsReportEventSplitToToAdPlatform
       }
@@ -862,6 +880,7 @@ context AnalyticsContext as router is {
         send reportCompleted to outlet AnalyticsReportEventSplitToToDataWarehouse
       }
       on reportFailed: event AnalyticsReport.ReportFailed is {
+        send reportFailed to outlet AnalyticsReportEventSplitToToWebAnalytics
         send reportFailed to outlet AnalyticsReportEventSplitToPerformanceDashboard
       }
       on reportArchived: event AnalyticsReport.ReportArchived is {

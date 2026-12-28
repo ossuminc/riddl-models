@@ -126,41 +126,41 @@ context AutomationContext as router is {
       forward getAutomationWorkflow to outlet AutomationContext.AutomationWorkflowQueriesOut
     }
     on recordLeadProfile: command AutomationWorkflow.RecordLeadProfile is {
-      send recordLeadProfile to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward recordLeadProfile to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on createWorkflow: command AutomationContext.CreateWorkflow is {
-      let newAutomationWorkflow = create entity AutomationContext.AutomationWorkflow(campaignId = createWorkflow.campaignId, workflowName = createWorkflow.workflowName, trigger = createWorkflow.trigger, steps = createWorkflow.steps)
+      let newAutomationWorkflow = create entity AutomationContext.AutomationWorkflow(campaignId = createWorkflow.campaignId, workflowName = createWorkflow.workflowName, trigger = createWorkflow.trigger, steps = createWorkflow.steps, createdAt = system.now)
       log newAutomationWorkflow
     }
     on activateWorkflow: command AutomationWorkflow.ActivateWorkflow is {
-      send activateWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward activateWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on pauseWorkflow: command AutomationWorkflow.PauseWorkflow is {
-      send pauseWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward pauseWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on resumeWorkflow: command AutomationWorkflow.ResumeWorkflow is {
-      send resumeWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward resumeWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on enrollLead: command AutomationWorkflow.EnrollLead is {
-      send enrollLead to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward enrollLead to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on advanceLeadStep: command AutomationWorkflow.AdvanceLeadStep is {
-      send advanceLeadStep to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward advanceLeadStep to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on removeLead: command AutomationWorkflow.RemoveLead is {
-      send removeLead to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward removeLead to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on configureABTest: command AutomationWorkflow.ConfigureABTest is {
-      send configureABTest to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward configureABTest to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on recordABTestResult: command AutomationWorkflow.RecordABTestResult is {
-      send recordABTestResult to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward recordABTestResult to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on completeWorkflow: command AutomationWorkflow.CompleteWorkflow is {
-      send completeWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward completeWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on archiveWorkflow: command AutomationWorkflow.ArchiveWorkflow is {
-      send archiveWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
+      forward archiveWorkflow to outlet AutomationContext.AutomationWorkflowCommandStrOut
     }
     on automationWorkflowResult: result AutomationWorkflow.AutomationWorkflowResult is {
       send automationWorkflowResult to outlet AutomationContext.AutomationWorkflowResultStreOut
@@ -221,6 +221,9 @@ context AutomationContext as router is {
         let item0: type CRMSystem.UpdateLeadScore = prompt("translate the leadStepAdvanced event into a UpdateLeadScore, advancing a step being what changes the score the CRM holds")
         send item0 to outlet AutomationContext.ToCRMSystem.ToCRMSystemOut
       }
+      on leadProfileRecorded: event AutomationWorkflow.LeadProfileRecorded is {
+        log leadProfileRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToCRMSystem"
       }
@@ -236,7 +239,8 @@ context AutomationContext as router is {
       |The model's side of the CRMSystem conversation.
     }
   }
-  adaptor FromEmailDelivery from context EmailDelivery as flow is { 
+  adaptor FromEmailDelivery from context EmailDelivery as merge is { 
+    inlet AutomationWorkflowAnswers is event AutomationWorkflow.LeadStepAdvanced
     inlet FromEmailDeliveryIn is type EmailDelivery.EmailDeliveryEvent
     outlet FromEmailDeliveryToAutomationContext is command AutomationWorkflow.AdvanceLeadStep
     handler FromEmailDeliveryHandler is {
@@ -249,6 +253,9 @@ context AutomationContext as router is {
       on linkClicked: event EmailDelivery.LinkClicked is {
         let item0: type AutomationWorkflow.AdvanceLeadStep = prompt("translate the linkClicked event into a AdvanceLeadStep, a click is the trigger the current step waits on, so the lead moves to the next")
         send item0 to outlet AutomationContext.FromEmailDelivery.FromEmailDeliveryToAutomationContext
+      }
+      on leadStepAdvanced: event AutomationWorkflow.LeadStepAdvanced is {
+        log leadStepAdvanced
       }
       on other is {
         error "Unexpected message for adaptor FromEmailDelivery"
@@ -281,6 +288,9 @@ context AutomationContext as router is {
       on leadStepAdvanced: event LeadStepAdvanced is {
         let notice: type EmailDelivery.SendEmail = prompt("translate the leadStepAdvanced event into a SendEmail handing the delivery service the message this workflow step sends, addressed to the lead who reached it")
         send notice to outlet AutomationContext.ToEmailDelivery.ToEmailDeliveryOut
+      }
+      on leadRemoved: event AutomationWorkflow.LeadRemoved is {
+        log leadRemoved
       }
       on other is {
         error "Unexpected message for adaptor ToEmailDelivery"
@@ -976,7 +986,9 @@ context AutomationContext as router is {
       |persistence.
     }
   }
+  connector 'FromEmailDelivery AutomationWorkflow Answers' is from outlet AutomationContext.AutomationWorkflowEventSplit.AutomationWorkflowEventSplitToFromEmailDelivery to inlet AutomationContext.FromEmailDelivery.AutomationWorkflowAnswers
   streamlet AutomationWorkflowEventSplit as split is {
+    outlet AutomationWorkflowEventSplitToFromEmailDelivery is event AutomationWorkflow.LeadStepAdvanced
     outlet AutomationWorkflowEventSplitToToEmailDelivery is type AutomationWorkflowEvent
     outlet AutomationWorkflowEventSplitToToCRMSystem is type AutomationWorkflowEvent
     inlet AutomationWorkflowEventSplitIn is type AutomationWorkflowEvent
@@ -1000,11 +1012,13 @@ context AutomationContext as router is {
         send leadEnrolled to outlet AutomationWorkflowEventSplitToToCRMSystem
       }
       on leadStepAdvanced: event AutomationWorkflow.LeadStepAdvanced is {
+        send leadStepAdvanced to outlet AutomationWorkflowEventSplitToFromEmailDelivery
         send leadStepAdvanced to outlet AutomationWorkflowEventSplitToAutomationMetrics
         send leadStepAdvanced to outlet AutomationWorkflowEventSplitToToEmailDelivery
         send leadStepAdvanced to outlet AutomationWorkflowEventSplitToToCRMSystem
       }
       on leadRemoved: event AutomationWorkflow.LeadRemoved is {
+        send leadRemoved to outlet AutomationWorkflowEventSplitToToEmailDelivery
         send leadRemoved to outlet AutomationWorkflowEventSplitToAutomationMetrics
       }
       on aBTestConfigured: event AutomationWorkflow.ABTestConfigured is {
@@ -1021,6 +1035,7 @@ context AutomationContext as router is {
         send workflowArchived to outlet AutomationWorkflowEventSplitToAutomationMetrics
       }
       on leadProfileRecorded: event AutomationWorkflow.LeadProfileRecorded is {
+        send leadProfileRecorded to outlet AutomationWorkflowEventSplitToToCRMSystem
         send leadProfileRecorded to outlet AutomationWorkflowEventSplitToAutomationMetrics
       }
       on other is {

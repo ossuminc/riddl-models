@@ -1,5 +1,5 @@
 // Ad Serving - Ad Entity
-entity Advertisement as router is {
+event-sourced entity Advertisement as router is {
   type AdCommand is one of {
     Advertisement.UpdateTargeting or Advertisement.UpdateBid or Advertisement.ActivateAd or Advertisement.PauseAd or Advertisement.RecordImpression or Advertisement.RecordClick or Advertisement.CompleteAd or Advertisement.ArchiveAd
   } with {
@@ -57,7 +57,7 @@ entity Advertisement as router is {
       |Result carrying the requested Ad data.
     }
   }
-  command UpdateTargeting is {
+  command UpdateTargeting yields event TargetingUpdated is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -76,7 +76,7 @@ entity Advertisement as router is {
       |Updates targeting criteria.
     }
   }
-  command UpdateBid is {
+  command UpdateBid yields event BidUpdated is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -95,7 +95,7 @@ entity Advertisement as router is {
       |Updates bid configuration.
     }
   }
-  command ActivateAd is {
+  command ActivateAd yields event AdActivated is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -114,7 +114,7 @@ entity Advertisement as router is {
       |Activates ad for delivery.
     }
   }
-  command PauseAd is {
+  command PauseAd yields event AdPaused is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -133,7 +133,7 @@ entity Advertisement as router is {
       |Pauses ad delivery.
     }
   }
-  command RecordImpression is {
+  command RecordImpression yields event ImpressionRecorded is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -152,7 +152,7 @@ entity Advertisement as router is {
       |Records an ad impression.
     }
   }
-  command RecordClick is {
+  command RecordClick yields event ClickRecorded is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -171,7 +171,7 @@ entity Advertisement as router is {
       |Records an ad click.
     }
   }
-  command CompleteAd is {
+  command CompleteAd yields event AdCompleted is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -196,7 +196,7 @@ entity Advertisement as router is {
       |Marks ad as completed.
     }
   }
-  command ArchiveAd is {
+  command ArchiveAd yields event AdArchived is {
     adId: AdId with {
       briefly "Ad ID"
       described as {
@@ -417,6 +417,9 @@ entity Advertisement as router is {
         |Archive time.
       }
     }
+    finalStats: DeliveryStats with {
+      briefly "Final stats"
+    }
   } with {
     briefly "Ad archived"
     described as {
@@ -485,10 +488,107 @@ entity Advertisement as router is {
         |Creation time.
       }
     }
+    impressions: ImpressionRecord* with {
+      briefly "impressions"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    clicks: ClickRecord* with {
+      briefly "clicks"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active ad state"
     described as {
       |State for active ad.
+    }
+  }
+  record PausedStateData is {
+    adId: AdId with {
+      briefly "Ad"
+      described as {
+        |Ad ID.
+      }
+    }
+    campaignId: CampaignId with {
+      briefly "Campaign"
+      described as {
+        |Campaign ID.
+      }
+    }
+    adName: String(1,200) with {
+      briefly "Name"
+      described as {
+        |Ad name.
+      }
+    }
+    status: AdStatus with {
+      briefly "Status"
+      described as {
+        |Ad status.
+      }
+    }
+    creative: AdCreative with {
+      briefly "Creative"
+      described as {
+        |Creative.
+      }
+    }
+    targeting: TargetingCriteria with {
+      briefly "Targeting"
+      described as {
+        |Targeting.
+      }
+    }
+    schedule: FlightSchedule with {
+      briefly "Schedule"
+      described as {
+        |Schedule.
+      }
+    }
+    bidInfo: BidInfo with {
+      briefly "Bid"
+      described as {
+        |Bid info.
+      }
+    }
+    currentStats: DeliveryStats? with {
+      briefly "Stats"
+      described as {
+        |Current stats.
+      }
+    }
+    createdAt: TimeStamp with {
+      briefly "Created"
+      described as {
+        |Creation time.
+      }
+    }
+    pauseReason: String(1,200)? with {
+      briefly "pauseReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    impressions: ImpressionRecord* with {
+      briefly "impressions"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    clicks: ClickRecord* with {
+      briefly "clicks"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "PausedState data"
+    described as {
+      |The advertisement while it is in PausedState.
     }
   }
   record ArchivedStateData is {
@@ -529,8 +629,52 @@ entity Advertisement as router is {
         reply adResult
       }
       on archiveAd: command ArchiveAd is {
-        morph entity AdContext.Advertisement to state AdContext.Advertisement.ArchivedState with record Advertisement.ArchivedStateData(adId = archiveAd.adId, adName = ActiveStateData.adName, finalStats = archiveAd.finalStats, archivedAt = system.now)
-        tell event AdArchived(adId = archiveAd.adId, archivedAt = system.now) to entity AdContext.Advertisement
+        yield event AdArchived(adId = archiveAd.adId, archivedAt = system.now, finalStats = archiveAd.finalStats)
+      }
+      on adArchived: event AdArchived is {
+        morph entity AdContext.Advertisement to state AdContext.Advertisement.ArchivedState with record Advertisement.ArchivedStateData(adId = adArchived.adId, adName = ActiveStateData.adName, finalStats = adArchived.finalStats, archivedAt = adArchived.archivedAt)
+      }
+      on completeAd: command CompleteAd is {
+        yield event AdCompleted(adId = completeAd.adId, finalStats = completeAd.finalStats, completedAt = completeAd.completedAt)
+      }
+      on adCompleted: event AdCompleted is {
+        set field Advertisement.ActiveState.currentStats to adCompleted.finalStats
+      }
+      on updateBid: command UpdateBid is {
+        yield event BidUpdated(adId = updateBid.adId, bidInfo = updateBid.bidInfo, updatedAt = system.now)
+      }
+      on bidUpdated: event BidUpdated is {
+        set field Advertisement.ActiveState.bidInfo to bidUpdated.bidInfo
+      }
+      on updateTargeting: command UpdateTargeting is {
+        yield event TargetingUpdated(adId = updateTargeting.adId, targeting = updateTargeting.targeting, updatedAt = system.now)
+      }
+      on targetingUpdated: event TargetingUpdated is {
+        set field Advertisement.ActiveState.targeting to targetingUpdated.targeting
+      }
+      on activateAd: command ActivateAd is {
+        yield event AdActivated(adId = activateAd.adId, activatedAt = activateAd.activatedAt)
+      }
+      on adActivated: event AdActivated is {
+        set field Advertisement.ActiveState.status to AdStatus.Active
+      }
+      on pauseAd: command PauseAd is {
+        yield event AdPaused(adId = pauseAd.adId, reason = pauseAd.reason, pausedAt = system.now)
+      }
+      on adPaused: event AdPaused is {
+        morph entity AdContext.Advertisement to state AdContext.Advertisement.PausedState with record Advertisement.PausedStateData(adId = ActiveStateData.adId, campaignId = ActiveStateData.campaignId, adName = ActiveStateData.adName, status = ActiveStateData.status, creative = ActiveStateData.creative, targeting = ActiveStateData.targeting, schedule = ActiveStateData.schedule, bidInfo = ActiveStateData.bidInfo, currentStats = ActiveStateData.currentStats, createdAt = ActiveStateData.createdAt, pauseReason = adPaused.reason, impressions = ActiveStateData.impressions, clicks = ActiveStateData.clicks)
+      }
+      on recordClick: command RecordClick is {
+        yield event ClickRecorded(adId = recordClick.adId, click = recordClick.click)
+      }
+      on clickRecorded: event ClickRecorded is {
+        append clickRecorded.click to field Advertisement.ActiveState.clicks
+      }
+      on recordImpression: command RecordImpression is {
+        yield event ImpressionRecorded(adId = recordImpression.adId, impression = recordImpression.impression)
+      }
+      on impressionRecorded: event ImpressionRecorded is {
+        append impressionRecorded.impression to field Advertisement.ActiveState.impressions
       }
     } with {
       briefly "ActiveState initialization"
@@ -545,6 +689,26 @@ entity Advertisement as router is {
       |The active state of the Ad entity, carrying ActiveStateData.
     }
   }
+  state PausedState of record Advertisement.PausedStateData is {
+    initial handler PausedStateHandler is {
+      on activateAd: command ActivateAd is {
+        yield event AdActivated(adId = activateAd.adId, activatedAt = activateAd.activatedAt)
+      }
+      on adActivated: event AdActivated is {
+        morph entity AdContext.Advertisement to state AdContext.Advertisement.ActiveState with record Advertisement.ActiveStateData(adId = PausedStateData.adId, campaignId = PausedStateData.campaignId, adName = PausedStateData.adName, status = AdStatus.Active, creative = PausedStateData.creative, targeting = PausedStateData.targeting, schedule = PausedStateData.schedule, bidInfo = PausedStateData.bidInfo, currentStats = PausedStateData.currentStats, createdAt = PausedStateData.createdAt, impressions = PausedStateData.impressions, clicks = PausedStateData.clicks)
+      }
+    } with {
+      briefly "While PausedState"
+      described as {
+        |The commands and folds accepted while the advertisement is in PausedState.
+      }
+    }
+  } with {
+    briefly "PausedState state"
+    described as {
+      |Entered from ActiveState by AdPaused; it holds everything ActiveState held, so AdActivated restores it.
+    }
+  }
   state ArchivedState of record Advertisement.ArchivedStateData with {
     briefly "Archived state"
     described as {
@@ -552,57 +716,9 @@ entity Advertisement as router is {
     }
   }
   handler AdHandler is {
-    on init(campaignId: type CampaignId, adName: String(1,200), creative: type AdCreative, targeting: type TargetingCriteria, schedule: type FlightSchedule, bidInfo: type BidInfo) is {
-      morph entity AdContext.Advertisement to state AdContext.Advertisement.ActiveState with record Advertisement.ActiveStateData(adId = self.id, campaignId = campaignId, adName = adName, creative = creative, targeting = targeting, schedule = schedule, bidInfo = bidInfo, status = prompt("the status of this active state data"), currentStats = empty, createdAt = prompt("the created at of this active state data"))
-      tell event AdCreated(adId = self.id, campaignId = campaignId, adName = adName, createdAt = prompt("the created at of this ad created")) to entity AdContext.Advertisement
-    }
-    on updateTargeting: command UpdateTargeting is {
-      tell event TargetingUpdated(adId = updateTargeting.adId, targeting = updateTargeting.targeting, updatedAt = system.now) to entity AdContext.Advertisement
-    }
-    on updateBid: command UpdateBid is {
-      tell event BidUpdated(adId = updateBid.adId, bidInfo = updateBid.bidInfo, updatedAt = system.now) to entity AdContext.Advertisement
-    }
-    on activateAd: command ActivateAd is {
-      tell event AdActivated(adId = activateAd.adId, activatedAt = activateAd.activatedAt) to entity AdContext.Advertisement
-    }
-    on pauseAd: command PauseAd is {
-      tell event AdPaused(adId = pauseAd.adId, reason = pauseAd.reason, pausedAt = system.now) to entity AdContext.Advertisement
-    }
-    on recordImpression: command RecordImpression is {
-      tell event ImpressionRecorded(adId = recordImpression.adId, impression = recordImpression.impression) to entity AdContext.Advertisement
-    }
-    on recordClick: command RecordClick is {
-      tell event ClickRecorded(adId = recordClick.adId, click = recordClick.click) to entity AdContext.Advertisement
-    }
-    on completeAd: command CompleteAd is {
-      tell event AdCompleted(adId = completeAd.adId, finalStats = completeAd.finalStats, completedAt = completeAd.completedAt) to entity AdContext.Advertisement
-    }
-    on adActivated: event AdActivated is {
-      do "apply AdActivated to the advertisement so it can be persisted and replayed"
-    }
-    on adArchived: event AdArchived is {
-      do "apply AdArchived to the advertisement so it can be persisted and replayed"
-    }
-    on adCompleted: event AdCompleted is {
-      do "apply AdCompleted to the advertisement so it can be persisted and replayed"
-    }
-    on adCreated: event AdCreated is {
-      do "apply AdCreated to the advertisement so it can be persisted and replayed"
-    }
-    on adPaused: event AdPaused is {
-      do "apply AdPaused to the advertisement so it can be persisted and replayed"
-    }
-    on bidUpdated: event BidUpdated is {
-      do "apply BidUpdated to the advertisement so it can be persisted and replayed"
-    }
-    on clickRecorded: event ClickRecorded is {
-      do "apply ClickRecorded to the advertisement so it can be persisted and replayed"
-    }
-    on impressionRecorded: event ImpressionRecorded is {
-      do "apply ImpressionRecorded to the advertisement so it can be persisted and replayed"
-    }
-    on targetingUpdated: event TargetingUpdated is {
-      do "apply TargetingUpdated to the advertisement so it can be persisted and replayed"
+    on init(campaignId: type CampaignId, adName: String(1,200), creative: type AdCreative, targeting: type TargetingCriteria, schedule: type FlightSchedule, bidInfo: type BidInfo, createdAt: TimeStamp) is {
+      morph entity AdContext.Advertisement to state AdContext.Advertisement.ActiveState with record Advertisement.ActiveStateData(adId = self.id, campaignId = campaignId, adName = adName, creative = creative, targeting = targeting, schedule = schedule, bidInfo = bidInfo, status = AdStatus.Active, currentStats = empty, createdAt = createdAt, impressions = empty, clicks = empty)
+      send event AdCreated(adId = self.id, campaignId = campaignId, adName = adName, createdAt = createdAt) to outlet AdContext.Advertisement.AdEvents2
     }
   } with {
     briefly "Processes ad commands"
