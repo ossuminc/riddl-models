@@ -109,32 +109,35 @@ context LogTrackingContext as router is {
       forward getTimberLog to outlet LogTrackingContext.TimberLogQueriesOut
     }
     on recordTransportStatus: command TimberLog.RecordTransportStatus is {
-      send recordTransportStatus to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward recordTransportStatus to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on registerLog: command LogTrackingContext.RegisterLog is {
-      let newTimberLog = create entity LogTrackingContext.TimberLog(fellingInfo = registerLog.fellingInfo)
+      let newTimberLog = create entity LogTrackingContext.TimberLog(fellingInfo = registerLog.fellingInfo, registeredAt = system.now)
       log newTimberLog
     }
     on scaleLog: command TimberLog.ScaleLog is {
-      send scaleLog to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward scaleLog to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on loadForTransport: command TimberLog.LoadForTransport is {
-      send loadForTransport to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward loadForTransport to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on markInTransit: command TimberLog.MarkInTransit is {
-      send markInTransit to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward markInTransit to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on recordDelivery: command TimberLog.RecordDelivery is {
-      send recordDelivery to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward recordDelivery to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on rejectLog: command TimberLog.RejectLog is {
-      send rejectLog to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward rejectLog to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on quarantineLog: command TimberLog.QuarantineLog is {
-      send quarantineLog to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward quarantineLog to outlet LogTrackingContext.TimberLogCommandStreamOut
+    }
+    on releaseQuarantine: command TimberLog.ReleaseQuarantine is {
+      forward releaseQuarantine to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on attachComplianceDocument: command TimberLog.AttachComplianceDocument is {
-      send attachComplianceDocument to outlet LogTrackingContext.TimberLogCommandStreamOut
+      forward attachComplianceDocument to outlet LogTrackingContext.TimberLogCommandStreamOut
     }
     on timberLogResult: result TimberLog.TimberLogResult is {
       send timberLogResult to outlet LogTrackingContext.TimberLogResultStreamOut
@@ -190,6 +193,12 @@ context LogTrackingContext as router is {
         let item0: type RegulatorySystem.SubmitHarvestReport = prompt("translate the logScaled event into a SubmitHarvestReport, scaling being what fixes the volume a harvest report reports")
         send item0 to outlet LogTrackingContext.ToRegulatorySystem.ToRegulatorySystemOut
       }
+      on logQuarantined: event TimberLog.LogQuarantined is {
+        log logQuarantined
+      }
+      on quarantineReleased: event TimberLog.QuarantineReleased is {
+        log quarantineReleased
+      }
       on other is {
         error "Unexpected message for adaptor ToRegulatorySystem"
       }
@@ -205,13 +214,17 @@ context LogTrackingContext as router is {
       |The model's side of the RegulatorySystem conversation.
     }
   }
-  adaptor FromSawmillSystem from context SawmillSystem as flow is { 
+  adaptor FromSawmillSystem from context SawmillSystem as merge is { 
+    inlet TimberLogAnswers is event TimberLog.LogDelivered
     inlet FromSawmillSystemIn is event SawmillSystem.LoadReceived
     outlet FromSawmillSystemToLogTrackingContext is command TimberLog.RecordDelivery
     handler FromSawmillSystemHandler is {
       on loadReceived: event SawmillSystem.LoadReceived is {
         let item0: type TimberLog.RecordDelivery = prompt("translate the loadReceived event into a RecordDelivery, the mill taking the load in is the delivery the log records")
         send item0 to outlet LogTrackingContext.FromSawmillSystem.FromSawmillSystemToLogTrackingContext
+      }
+      on logDelivered: event TimberLog.LogDelivered is {
+        log logDelivered
       }
       on other is {
         error "Unexpected message for adaptor FromSawmillSystem"
@@ -296,6 +309,9 @@ context LogTrackingContext as router is {
         let item0: type TransportSystem.DispatchTruck = prompt("translate the logScaled event into a DispatchTruck, scaling fixing the volume a truck is sent for")
         send item0 to outlet LogTrackingContext.ToTransportSystem.ToTransportSystemOut
       }
+      on transportStatusRecorded: event TimberLog.TransportStatusRecorded is {
+        log transportStatusRecorded
+      }
       on other is {
         error "Unexpected message for adaptor ToTransportSystem"
       }
@@ -314,7 +330,7 @@ context LogTrackingContext as router is {
   include "types.riddl"
   include "TimberLog.riddl"
   type LogTrackingRepositoryCommand is one of {
-    LogTrackingContext.LogTrackingRepository.PersistComplianceDocumentAttached or LogTrackingContext.LogTrackingRepository.PersistLogDelivered or LogTrackingContext.LogTrackingRepository.PersistLogInTransit or LogTrackingContext.LogTrackingRepository.PersistLogLoaded or LogTrackingContext.LogTrackingRepository.PersistLogQuarantined or LogTrackingContext.LogTrackingRepository.PersistLogRegistered or LogTrackingContext.LogTrackingRepository.PersistLogRejected or LogTrackingContext.LogTrackingRepository.PersistLogScaled
+    LogTrackingContext.LogTrackingRepository.PersistComplianceDocumentAttached or LogTrackingContext.LogTrackingRepository.PersistLogDelivered or LogTrackingContext.LogTrackingRepository.PersistLogInTransit or LogTrackingContext.LogTrackingRepository.PersistLogLoaded or LogTrackingContext.LogTrackingRepository.PersistLogQuarantined or LogTrackingContext.LogTrackingRepository.PersistQuarantineReleased or LogTrackingContext.LogTrackingRepository.PersistLogRegistered or LogTrackingContext.LogTrackingRepository.PersistLogRejected or LogTrackingContext.LogTrackingRepository.PersistLogScaled
   } with {
     briefly "Anything that writes LogTrackingRepository"
     described as {
@@ -428,6 +444,27 @@ context LogTrackingContext as router is {
       briefly "Persist LogQuarantined"
       described as {
         |Instructs this repository to apply LogQuarantined to the stored row. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
+    command PersistQuarantineReleased is {
+      logId: TimberLogId with {
+        briefly "Row addressed"
+        described as {
+          |Which stored row QuarantineReleased applies to.
+        }
+      }
+      releasedAt: TimeStamp? with {
+        briefly "Released at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist QuarantineReleased"
+      described as {
+        |Instructs this repository to apply QuarantineReleased to the stored row. A
         |persistence command, not a domain command: it declares no `yields`
         |because storing a row records no new entity state.
       }
@@ -675,6 +712,9 @@ context LogTrackingContext as router is {
       on persistLogQuarantined: command PersistLogQuarantined is {
         do "apply LogQuarantined to the stored row"
       }
+      on persistQuarantineReleased: command PersistQuarantineReleased is {
+        do "apply QuarantineReleased to the stored row"
+      }
       on persistLogDelivered: command PersistLogDelivered is {
         do "apply LogDelivered to the stored row"
       }
@@ -787,6 +827,10 @@ context LogTrackingContext as router is {
         tell command LogTrackingContext.LogTrackingRepository.PersistLogQuarantined(logId = logQuarantined.logId, reason = logQuarantined.reason, quarantinedAt = logQuarantined.quarantinedAt) to repository LogTrackingContext.LogTrackingRepository
         do "apply LogQuarantined to the LogTrackingMetrics projection"
       }
+      on quarantineReleased: event TimberLog.QuarantineReleased is {
+        tell command LogTrackingContext.LogTrackingRepository.PersistQuarantineReleased(logId = quarantineReleased.logId, releasedAt = quarantineReleased.releasedAt) to repository LogTrackingContext.LogTrackingRepository
+        do "apply QuarantineReleased to the LogTrackingMetrics projection"
+      }
       on logRegistered: event TimberLog.LogRegistered is {
         tell command LogTrackingContext.LogTrackingRepository.PersistLogRegistered(logId = logRegistered.logId, fellingInfo = logRegistered.fellingInfo, registeredAt = logRegistered.registeredAt) to repository LogTrackingContext.LogTrackingRepository
         do "Increment logs registered"
@@ -820,7 +864,7 @@ context LogTrackingContext as router is {
   }
   // ---- Event publication for TimberLog ----
   type TimberLogEvent is one of {
-    LogTrackingContext.TimberLog.LogRegistered or LogTrackingContext.TimberLog.LogScaled or LogTrackingContext.TimberLog.LogLoaded or LogTrackingContext.TimberLog.LogInTransit or LogTrackingContext.TimberLog.LogDelivered or LogTrackingContext.TimberLog.LogRejected or LogTrackingContext.TimberLog.LogQuarantined or LogTrackingContext.TimberLog.ComplianceDocumentAttached or LogTrackingContext.TimberLog.TransportStatusRecorded
+    LogTrackingContext.TimberLog.LogRegistered or LogTrackingContext.TimberLog.LogScaled or LogTrackingContext.TimberLog.LogLoaded or LogTrackingContext.TimberLog.LogInTransit or LogTrackingContext.TimberLog.LogDelivered or LogTrackingContext.TimberLog.LogRejected or LogTrackingContext.TimberLog.LogQuarantined or LogTrackingContext.TimberLog.QuarantineReleased or LogTrackingContext.TimberLog.ComplianceDocumentAttached or LogTrackingContext.TimberLog.TransportStatusRecorded
   } with {
     briefly "TimberLog event alternation"
     described as {
@@ -828,7 +872,9 @@ context LogTrackingContext as router is {
       |persistence.
     }
   }
+  connector 'FromSawmillSystem TimberLog Answers' is from outlet LogTrackingContext.TimberLogEventSplit.TimberLogEventSplitToFromSawmillSystem to inlet LogTrackingContext.FromSawmillSystem.TimberLogAnswers
   streamlet TimberLogEventSplit as split is {
+    outlet TimberLogEventSplitToFromSawmillSystem is event TimberLog.LogDelivered
     outlet TimberLogEventSplitToToTransportSystem is type TimberLogEvent
     outlet TimberLogEventSplitToToSawmillSystem is type TimberLogEvent
     outlet TimberLogEventSplitToToRegulatorySystem is type TimberLogEvent
@@ -854,18 +900,25 @@ context LogTrackingContext as router is {
         send logInTransit to outlet TimberLogEventSplitToToTransportSystem
       }
       on logDelivered: event TimberLog.LogDelivered is {
+        send logDelivered to outlet TimberLogEventSplitToFromSawmillSystem
         send logDelivered to outlet TimberLogEventSplitToLogTrackingMetrics
       }
       on logRejected: event TimberLog.LogRejected is {
         send logRejected to outlet TimberLogEventSplitToLogTrackingMetrics
       }
       on logQuarantined: event TimberLog.LogQuarantined is {
+        send logQuarantined to outlet TimberLogEventSplitToToRegulatorySystem
         send logQuarantined to outlet TimberLogEventSplitToLogTrackingMetrics
+      }
+      on quarantineReleased: event TimberLog.QuarantineReleased is {
+        send quarantineReleased to outlet TimberLogEventSplitToToRegulatorySystem
+        send quarantineReleased to outlet TimberLogEventSplitToLogTrackingMetrics
       }
       on complianceDocumentAttached: event TimberLog.ComplianceDocumentAttached is {
         send complianceDocumentAttached to outlet TimberLogEventSplitToLogTrackingMetrics
       }
       on transportStatusRecorded: event TimberLog.TransportStatusRecorded is {
+        send transportStatusRecorded to outlet TimberLogEventSplitToToTransportSystem
         send transportStatusRecorded to outlet TimberLogEventSplitToLogTrackingMetrics
       }
       on other is {

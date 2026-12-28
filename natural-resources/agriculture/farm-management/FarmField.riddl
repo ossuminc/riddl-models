@@ -1,5 +1,5 @@
 // Farm Management - FarmField Entity
-entity FarmField as router is {
+event-sourced entity FarmField as router is {
   type FarmFieldCommand is one of {
     FarmField.SchedulePlanting or FarmField.RecordPlanting or FarmField.RecordSoilReading or FarmField.ScheduleIrrigation or FarmField.CompleteIrrigation or FarmField.AssignEquipment or FarmField.ReleaseEquipment or FarmField.PlanHarvest or FarmField.RecordHarvest or FarmField.SetFieldFallow or FarmField.RecordHarvestValue
   } with {
@@ -58,7 +58,7 @@ entity FarmField as router is {
     }
   }
   // Commands
-  command SchedulePlanting is {
+  command SchedulePlanting yields event PlantingScheduled is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -77,7 +77,7 @@ entity FarmField as router is {
       |Schedules crop planting for the field.
     }
   }
-  command RecordPlanting is {
+  command RecordPlanting yields event PlantingRecorded is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -102,7 +102,7 @@ entity FarmField as router is {
       |Records that planting has been completed.
     }
   }
-  command RecordSoilReading is {
+  command RecordSoilReading yields event SoilReadingRecorded is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -121,7 +121,7 @@ entity FarmField as router is {
       |Records a soil sensor measurement.
     }
   }
-  command ScheduleIrrigation is {
+  command ScheduleIrrigation yields event IrrigationScheduled is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -140,7 +140,7 @@ entity FarmField as router is {
       |Schedules an irrigation event.
     }
   }
-  command CompleteIrrigation is {
+  command CompleteIrrigation yields event IrrigationCompleted is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -165,7 +165,7 @@ entity FarmField as router is {
       |Records completion of an irrigation event.
     }
   }
-  command AssignEquipment is {
+  command AssignEquipment yields event EquipmentAssigned is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -184,7 +184,7 @@ entity FarmField as router is {
       |Assigns farm equipment to the field.
     }
   }
-  command ReleaseEquipment is {
+  command ReleaseEquipment yields event EquipmentReleased is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -209,7 +209,7 @@ entity FarmField as router is {
       |Releases equipment from field assignment.
     }
   }
-  command PlanHarvest is {
+  command PlanHarvest yields event HarvestPlanned is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -234,7 +234,7 @@ entity FarmField as router is {
       |Plans harvest for the field.
     }
   }
-  command RecordHarvest is {
+  command RecordHarvest yields event HarvestRecorded is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -253,7 +253,7 @@ entity FarmField as router is {
       |Records completed harvest results.
     }
   }
-  command SetFieldFallow is {
+  command SetFieldFallow yields event FieldSetFallow is {
     fieldId: FarmFieldId with {
       briefly "Field ID"
       described as {
@@ -272,7 +272,7 @@ entity FarmField as router is {
       |Sets the field to fallow state.
     }
   }
-  command RecordHarvestValue is {
+  command RecordHarvestValue yields event HarvestValueRecorded is {
     fieldId: FarmFieldId with {
       briefly "farm field addressed"
       described as {
@@ -524,6 +524,9 @@ entity FarmField as router is {
         |Harvest data.
       }
     }
+    harvestedAt: TimeStamp with {
+      briefly "Harvested at"
+    }
   } with {
     briefly "Harvest recorded"
     described as {
@@ -548,6 +551,9 @@ entity FarmField as router is {
       described as {
         |Fallow start time.
       }
+    }
+    fallowSince: TimeStamp with {
+      briefly "Fallow since"
     }
   } with {
     briefly "Field set fallow"
@@ -642,6 +648,30 @@ entity FarmField as router is {
         |Creation time.
       }
     }
+    plantedAt: TimeStamp? with {
+      briefly "plantedAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    irrigationsCompleted: IrrigationCompleted* with {
+      briefly "irrigationsCompleted"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    plannedHarvest: HarvestPlanned? with {
+      briefly "plannedHarvest"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    harvestValue: HarvestValueRecorded? with {
+      briefly "harvestValue"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active field state"
     described as {
@@ -717,8 +747,66 @@ entity FarmField as router is {
         reply farmFieldResult
       }
       on recordHarvest: command RecordHarvest is {
-        morph entity FarmContext.FarmField to state FarmContext.FarmField.HarvestedField with record FarmField.HarvestedFieldData(fieldId = recordHarvest.fieldId, harvestRecord = recordHarvest.harvestRecord, fieldInfo = ActiveFieldData.fieldInfo, harvestedAt = system.now)
-        tell event HarvestRecorded(fieldId = recordHarvest.fieldId, harvestRecord = recordHarvest.harvestRecord) to entity FarmContext.FarmField
+        yield event HarvestRecorded(fieldId = recordHarvest.fieldId, harvestRecord = recordHarvest.harvestRecord, harvestedAt = system.now)
+      }
+      on harvestRecorded: event HarvestRecorded is {
+        morph entity FarmContext.FarmField to state FarmContext.FarmField.HarvestedField with record FarmField.HarvestedFieldData(fieldId = harvestRecorded.fieldId, harvestRecord = harvestRecorded.harvestRecord, fieldInfo = ActiveFieldData.fieldInfo, harvestedAt = harvestRecorded.harvestedAt)
+      }
+      on assignEquipment: command AssignEquipment is {
+        yield event EquipmentAssigned(fieldId = assignEquipment.fieldId, assignment = assignEquipment.assignment)
+      }
+      on equipmentAssigned: event EquipmentAssigned is {
+        append equipmentAssigned.assignment to field FarmField.ActiveField.equipmentAssignments
+      }
+      on releaseEquipment: command ReleaseEquipment is {
+        yield event EquipmentReleased(fieldId = releaseEquipment.fieldId, equipmentId = releaseEquipment.equipmentId, releasedAt = releaseEquipment.releasedAt)
+      }
+      on equipmentReleased: event EquipmentReleased is {
+        remove from field FarmField.ActiveField.equipmentAssignments where equipmentId == equipmentReleased.equipmentId
+      }
+      on scheduleIrrigation: command ScheduleIrrigation is {
+        yield event IrrigationScheduled(fieldId = scheduleIrrigation.fieldId, schedule = scheduleIrrigation.schedule)
+      }
+      on irrigationScheduled: event IrrigationScheduled is {
+        append irrigationScheduled.schedule to field FarmField.ActiveField.irrigationSchedules
+      }
+      on schedulePlanting: command SchedulePlanting is {
+        yield event PlantingScheduled(fieldId = schedulePlanting.fieldId, plantingPlan = schedulePlanting.plantingPlan, scheduledAt = system.now)
+      }
+      on plantingScheduled: event PlantingScheduled is {
+        set field FarmField.ActiveField.currentPlan to plantingScheduled.plantingPlan
+      }
+      on recordSoilReading: command RecordSoilReading is {
+        yield event SoilReadingRecorded(fieldId = recordSoilReading.fieldId, reading = recordSoilReading.reading)
+      }
+      on soilReadingRecorded: event SoilReadingRecorded is {
+        append soilReadingRecorded.reading to field FarmField.ActiveField.soilReadings
+      }
+      on planHarvest: command PlanHarvest is {
+        yield event HarvestPlanned(fieldId = planHarvest.fieldId, plannedDate = planHarvest.plannedDate, estimatedYieldKg = planHarvest.estimatedYieldKg)
+      }
+      on harvestPlanned: event HarvestPlanned is {
+        set field FarmField.ActiveField.plannedHarvest to harvestPlanned
+        set field FarmField.ActiveField.status to FieldStatus.ReadyToHarvest
+      }
+      on completeIrrigation: command CompleteIrrigation is {
+        yield event IrrigationCompleted(fieldId = completeIrrigation.fieldId, completedAt = completeIrrigation.completedAt, actualVolumeLiters = completeIrrigation.actualVolumeLiters)
+      }
+      on irrigationCompleted: event IrrigationCompleted is {
+        append irrigationCompleted to field FarmField.ActiveField.irrigationsCompleted
+      }
+      on recordPlanting: command RecordPlanting is {
+        yield event PlantingRecorded(fieldId = recordPlanting.fieldId, plantedAt = recordPlanting.plantedAt, plantedBy = recordPlanting.plantedBy)
+      }
+      on plantingRecorded: event PlantingRecorded is {
+        set field FarmField.ActiveField.plantedAt to plantingRecorded.plantedAt
+        set field FarmField.ActiveField.status to FieldStatus.Planted
+      }
+      on recordHarvestValue: command RecordHarvestValue is {
+        yield event HarvestValueRecorded(fieldId = recordHarvestValue.fieldId, pricePerKg = recordHarvestValue.pricePerKg, currency = recordHarvestValue.currency, asOfDate = recordHarvestValue.asOfDate, recordedAt = system.now)
+      }
+      on harvestValueRecorded: event HarvestValueRecorded is {
+        set field FarmField.ActiveField.harvestValue to harvestValueRecorded
       }
     } with {
       briefly "ActiveField initialization"
@@ -736,8 +824,10 @@ entity FarmField as router is {
   state HarvestedField of record FarmField.HarvestedFieldData is {
     initial handler HarvestedFieldHandler is {
       on setFieldFallow: command SetFieldFallow is {
-        morph entity FarmContext.FarmField to state FarmContext.FarmField.FallowField with record FarmField.FallowFieldData(fieldId = setFieldFallow.fieldId, reason = setFieldFallow.reason, fieldInfo = HarvestedFieldData.fieldInfo, fallowSince = system.now)
-        tell event FieldSetFallow(fieldId = setFieldFallow.fieldId, reason = setFieldFallow.reason, fallowAt = system.now) to entity FarmContext.FarmField
+        yield event FieldSetFallow(fieldId = setFieldFallow.fieldId, reason = setFieldFallow.reason, fallowAt = system.now, fallowSince = system.now)
+      }
+      on fieldSetFallow: event FieldSetFallow is {
+        morph entity FarmContext.FarmField to state FarmContext.FarmField.FallowField with record FarmField.FallowFieldData(fieldId = fieldSetFallow.fieldId, reason = fieldSetFallow.reason, fieldInfo = HarvestedFieldData.fieldInfo, fallowSince = fieldSetFallow.fallowSince)
       }
     } with {
       briefly "While HarvestedField"
@@ -758,72 +848,9 @@ entity FarmField as router is {
     }
   }
   handler FarmFieldHandler is {
-    on init(fieldInfo: type FieldInfo) is {
-      morph entity FarmContext.FarmField to state FarmContext.FarmField.ActiveField with record FarmField.ActiveFieldData(fieldId = self.id, fieldInfo = fieldInfo, status = prompt("the status of this active field data"), currentPlan = empty, soilReadings = empty, irrigationSchedules = empty, equipmentAssignments = empty, createdAt = prompt("the created at of this active field data"))
-      tell event FieldCreated(fieldId = self.id, fieldInfo = fieldInfo, createdAt = prompt("the created at of this field created")) to entity FarmContext.FarmField
-    }
-    on schedulePlanting: command SchedulePlanting is {
-      tell event PlantingScheduled(fieldId = schedulePlanting.fieldId, plantingPlan = schedulePlanting.plantingPlan, scheduledAt = prompt("the scheduled at of this planting scheduled")) to entity FarmContext.FarmField
-    }
-    on recordPlanting: command RecordPlanting is {
-      tell event PlantingRecorded(fieldId = recordPlanting.fieldId, plantedAt = recordPlanting.plantedAt, plantedBy = recordPlanting.plantedBy) to entity FarmContext.FarmField
-    }
-    on recordSoilReading: command RecordSoilReading is {
-      tell event SoilReadingRecorded(fieldId = recordSoilReading.fieldId, reading = recordSoilReading.reading) to entity FarmContext.FarmField
-    }
-    on scheduleIrrigation: command ScheduleIrrigation is {
-      tell event IrrigationScheduled(fieldId = scheduleIrrigation.fieldId, schedule = scheduleIrrigation.schedule) to entity FarmContext.FarmField
-    }
-    on completeIrrigation: command CompleteIrrigation is {
-      tell event IrrigationCompleted(fieldId = completeIrrigation.fieldId, completedAt = completeIrrigation.completedAt, actualVolumeLiters = completeIrrigation.actualVolumeLiters) to entity FarmContext.FarmField
-    }
-    on assignEquipment: command AssignEquipment is {
-      tell event EquipmentAssigned(fieldId = assignEquipment.fieldId, assignment = assignEquipment.assignment) to entity FarmContext.FarmField
-    }
-    on releaseEquipment: command ReleaseEquipment is {
-      tell event EquipmentReleased(fieldId = releaseEquipment.fieldId, equipmentId = releaseEquipment.equipmentId, releasedAt = releaseEquipment.releasedAt) to entity FarmContext.FarmField
-    }
-    on planHarvest: command PlanHarvest is {
-      tell event HarvestPlanned(fieldId = planHarvest.fieldId, plannedDate = planHarvest.plannedDate, estimatedYieldKg = planHarvest.estimatedYieldKg) to entity FarmContext.FarmField
-    }
-    on recordHarvestValue: command RecordHarvestValue is {
-      tell event HarvestValueRecorded(fieldId = recordHarvestValue.fieldId, pricePerKg = recordHarvestValue.pricePerKg, currency = recordHarvestValue.currency, asOfDate = recordHarvestValue.asOfDate, recordedAt = system.now) to entity FarmContext.FarmField
-    }
-    on equipmentAssigned: event EquipmentAssigned is {
-      do "apply EquipmentAssigned to the farmField so it can be persisted and replayed"
-    }
-    on equipmentReleased: event EquipmentReleased is {
-      do "apply EquipmentReleased to the farmField so it can be persisted and replayed"
-    }
-    on fieldCreated: event FieldCreated is {
-      do "apply FieldCreated to the farmField so it can be persisted and replayed"
-    }
-    on fieldSetFallow: event FieldSetFallow is {
-      do "apply FieldSetFallow to the farmField so it can be persisted and replayed"
-    }
-    on harvestPlanned: event HarvestPlanned is {
-      do "apply HarvestPlanned to the farmField so it can be persisted and replayed"
-    }
-    on harvestRecorded: event HarvestRecorded is {
-      do "apply HarvestRecorded to the farmField so it can be persisted and replayed"
-    }
-    on irrigationCompleted: event IrrigationCompleted is {
-      do "apply IrrigationCompleted to the farmField so it can be persisted and replayed"
-    }
-    on irrigationScheduled: event IrrigationScheduled is {
-      do "apply IrrigationScheduled to the farmField so it can be persisted and replayed"
-    }
-    on plantingRecorded: event PlantingRecorded is {
-      do "apply PlantingRecorded to the farmField so it can be persisted and replayed"
-    }
-    on plantingScheduled: event PlantingScheduled is {
-      do "apply PlantingScheduled to the farmField so it can be persisted and replayed"
-    }
-    on soilReadingRecorded: event SoilReadingRecorded is {
-      do "apply SoilReadingRecorded to the farmField so it can be persisted and replayed"
-    }
-    on harvestValueRecorded: event HarvestValueRecorded is {
-      do "apply HarvestValueRecorded to the farm field so it can be persisted and replayed"
+    on init(fieldInfo: type FieldInfo, createdAt: TimeStamp) is {
+      morph entity FarmContext.FarmField to state FarmContext.FarmField.ActiveField with record FarmField.ActiveFieldData(fieldId = self.id, fieldInfo = fieldInfo, status = prompt("the status of this active field data"), currentPlan = empty, soilReadings = empty, irrigationSchedules = empty, equipmentAssignments = empty, createdAt = createdAt, plantedAt = empty, irrigationsCompleted = empty, plannedHarvest = empty, harvestValue = empty)
+      send event FieldCreated(fieldId = self.id, fieldInfo = fieldInfo, createdAt = createdAt) to outlet FarmContext.FarmField.FarmFieldEvents2
     }
   } with {
     briefly "Processes farm field commands"

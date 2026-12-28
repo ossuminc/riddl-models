@@ -109,35 +109,35 @@ context HarvestPlanningContext as router is {
       forward getHarvestBlock to outlet HarvestPlanningContext.HarvestBlockQueriesOut
     }
     on createHarvestBlock: command HarvestPlanningContext.CreateHarvestBlock is {
-      let newHarvestBlock = create entity HarvestPlanningContext.HarvestBlock(standAssessment = createHarvestBlock.standAssessment, proposedMethod = createHarvestBlock.proposedMethod)
+      let newHarvestBlock = create entity HarvestPlanningContext.HarvestBlock(standAssessment = createHarvestBlock.standAssessment, proposedMethod = createHarvestBlock.proposedMethod, createdAt = system.now)
       log newHarvestBlock
     }
     on delineateBlock: command HarvestBlock.DelineateBlock is {
-      send delineateBlock to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward delineateBlock to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on submitEnvironmentalReview: command HarvestBlock.SubmitEnvironmentalReview is {
-      send submitEnvironmentalReview to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward submitEnvironmentalReview to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on recordReviewOutcome: command HarvestBlock.RecordReviewOutcome is {
-      send recordReviewOutcome to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward recordReviewOutcome to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on scheduleHarvest: command HarvestBlock.ScheduleHarvest is {
-      send scheduleHarvest to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward scheduleHarvest to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on assignContractor: command HarvestBlock.AssignContractor is {
-      send assignContractor to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward assignContractor to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on beginHarvest: command HarvestBlock.BeginHarvest is {
-      send beginHarvest to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward beginHarvest to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on completeHarvest: command HarvestBlock.CompleteHarvest is {
-      send completeHarvest to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward completeHarvest to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on planReforestation: command HarvestBlock.PlanReforestation is {
-      send planReforestation to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward planReforestation to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on rejectBlock: command HarvestBlock.RejectBlock is {
-      send rejectBlock to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
+      forward rejectBlock to outlet HarvestPlanningContext.HarvestBlockCommandStreamOut
     }
     on harvestBlockResult: result HarvestBlock.HarvestBlockResult is {
       send harvestBlockResult to outlet HarvestPlanningContext.HarvestBlockResultStreamOut
@@ -208,12 +208,16 @@ context HarvestPlanningContext as router is {
       |The model's side of the ContractorRegistry conversation.
     }
   }
-  adaptor FromEnvironmentalAgency from context EnvironmentalAgency as flow is { 
+  adaptor FromEnvironmentalAgency from context EnvironmentalAgency as merge is { 
+    inlet HarvestBlockAnswers is event HarvestBlock.ReviewOutcomeRecorded
     inlet FromEnvironmentalAgencyIn is event EnvironmentalAgency.EnvironmentalReviewCompleted
     outlet FromEnvironmentalAgencyToHarvestPlanningContext is command HarvestBlock.RecordReviewOutcome
     handler FromEnvironmentalAgencyHandler is {
       on environmentalReviewCompleted: event EnvironmentalAgency.EnvironmentalReviewCompleted is {
         send command HarvestBlock.RecordReviewOutcome(blockId = environmentalReviewCompleted.blockId, review = environmentalReviewCompleted.review) to outlet HarvestPlanningContext.FromEnvironmentalAgency.FromEnvironmentalAgencyToHarvestPlanningContext
+      }
+      on reviewOutcomeRecorded: event HarvestBlock.ReviewOutcomeRecorded is {
+        log reviewOutcomeRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromEnvironmentalAgency"
@@ -246,6 +250,9 @@ context HarvestPlanningContext as router is {
       on environmentalReviewSubmitted: event HarvestBlock.EnvironmentalReviewSubmitted is {
         let item0: type EnvironmentalAgency.RequestEnvironmentalReview = prompt("translate the environmentalReviewSubmitted event into a RequestEnvironmentalReview, the submission being the request itself")
         send item0 to outlet HarvestPlanningContext.ToEnvironmentalAgency.ToEnvironmentalAgencyOut
+      }
+      on blockRejected: event HarvestBlock.BlockRejected is {
+        log blockRejected
       }
       on other is {
         error "Unexpected message for adaptor ToEnvironmentalAgency"
@@ -868,7 +875,9 @@ context HarvestPlanningContext as router is {
       |persistence.
     }
   }
+  connector 'FromEnvironmentalAgency HarvestBlock Answers' is from outlet HarvestPlanningContext.HarvestBlockEventSplit.HarvestBlockEventSplitToFromEnvironmentalAgency to inlet HarvestPlanningContext.FromEnvironmentalAgency.HarvestBlockAnswers
   streamlet HarvestBlockEventSplit as split is {
+    outlet HarvestBlockEventSplitToFromEnvironmentalAgency is event HarvestBlock.ReviewOutcomeRecorded
     outlet HarvestBlockEventSplitToToEnvironmentalAgency is type HarvestBlockEvent
     outlet HarvestBlockEventSplitToToContractorRegistry is type HarvestBlockEvent
     inlet HarvestBlockEventSplitIn is type HarvestBlockEvent
@@ -886,6 +895,7 @@ context HarvestPlanningContext as router is {
         send environmentalReviewSubmitted to outlet HarvestBlockEventSplitToToEnvironmentalAgency
       }
       on reviewOutcomeRecorded: event HarvestBlock.ReviewOutcomeRecorded is {
+        send reviewOutcomeRecorded to outlet HarvestBlockEventSplitToFromEnvironmentalAgency
         send reviewOutcomeRecorded to outlet HarvestBlockEventSplitToHarvestMetrics
       }
       on harvestScheduled: event HarvestBlock.HarvestScheduled is {
@@ -906,6 +916,7 @@ context HarvestPlanningContext as router is {
         send reforestationPlanned to outlet HarvestBlockEventSplitToHarvestMetrics
       }
       on blockRejected: event HarvestBlock.BlockRejected is {
+        send blockRejected to outlet HarvestBlockEventSplitToToEnvironmentalAgency
         send blockRejected to outlet HarvestBlockEventSplitToHarvestMetrics
       }
       on other is {

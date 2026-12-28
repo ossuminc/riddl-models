@@ -109,32 +109,32 @@ context MineralTrackingContext as router is {
       forward getMineralBatch to outlet MineralTrackingContext.MineralBatchQueriesOut
     }
     on recordExtraction: command MineralTrackingContext.RecordExtraction is {
-      let newMineralBatch = create entity MineralTrackingContext.MineralBatch(extractionInfo = recordExtraction.extractionInfo)
+      let newMineralBatch = create entity MineralTrackingContext.MineralBatch(extractionInfo = recordExtraction.extractionInfo, recordedAt = system.now)
       log newMineralBatch
     }
     on recordAssayResult: command MineralBatch.RecordAssayResult is {
-      send recordAssayResult to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward recordAssayResult to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on moveToStockpile: command MineralBatch.MoveToStockpile is {
-      send moveToStockpile to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward moveToStockpile to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on startProcessing: command MineralBatch.StartProcessing is {
-      send startProcessing to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward startProcessing to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on recordProcessingResult: command MineralBatch.RecordProcessingResult is {
-      send recordProcessingResult to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward recordProcessingResult to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on reconcileGrade: command MineralBatch.ReconcileGrade is {
-      send reconcileGrade to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward reconcileGrade to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on shipToSmelter: command MineralBatch.ShipToSmelter is {
-      send shipToSmelter to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward shipToSmelter to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on confirmDelivery: command MineralBatch.ConfirmDelivery is {
-      send confirmDelivery to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward confirmDelivery to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on rejectBatch: command MineralBatch.RejectBatch is {
-      send rejectBatch to outlet MineralTrackingContext.MineralBatchCommandStreamOut
+      forward rejectBatch to outlet MineralTrackingContext.MineralBatchCommandStreamOut
     }
     on mineralBatchResult: result MineralBatch.MineralBatchResult is {
       send mineralBatchResult to outlet MineralTrackingContext.MineralBatchResultStreamOut
@@ -152,13 +152,17 @@ context MineralTrackingContext as router is {
   }
   connector 'MineralBatchCommand Stream Intake' is from outlet MineralTrackingContext.MineralBatchCommandStreamOut to inlet MineralTrackingContext.MineralBatch.MineralBatchCommands
   connector 'MineralBatchResult Stream Egress' is from outlet MineralTrackingContext.MineralBatch.MineralBatchReplies to inlet MineralTrackingContext.MineralBatchResultStreamIn
-  adaptor FromAssayLaboratory from context AssayLaboratory as flow is { 
+  adaptor FromAssayLaboratory from context AssayLaboratory as merge is { 
+    inlet MineralBatchAnswers is event MineralBatch.AssayResultRecorded
     inlet FromAssayLaboratoryIn is event AssayLaboratory.AssayCompleted
     outlet FromAssayLaboratoryToMineralTrackingContext is command MineralBatch.RecordAssayResult
     handler FromAssayLaboratoryHandler is {
       on assayCompleted: event AssayLaboratory.AssayCompleted is {
         let item0: type MineralBatch.RecordAssayResult = prompt("translate the assayCompleted event into a RecordAssayResult, the laboratory's assay is what the batch records as its grade")
         send item0 to outlet MineralTrackingContext.FromAssayLaboratory.FromAssayLaboratoryToMineralTrackingContext
+      }
+      on assayResultRecorded: event MineralBatch.AssayResultRecorded is {
+        log assayResultRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromAssayLaboratory"
@@ -207,13 +211,17 @@ context MineralTrackingContext as router is {
       |The model's side of the AssayLaboratory conversation.
     }
   }
-  adaptor FromSmelterSystem from context SmelterSystem as flow is { 
+  adaptor FromSmelterSystem from context SmelterSystem as merge is { 
+    inlet MineralBatchAnswers is event MineralBatch.DeliveryConfirmed
     inlet FromSmelterSystemIn is event SmelterSystem.DeliveryReceived
     outlet FromSmelterSystemToMineralTrackingContext is command MineralBatch.ConfirmDelivery
     handler FromSmelterSystemHandler is {
       on deliveryReceived: event SmelterSystem.DeliveryReceived is {
         let item0: type MineralBatch.ConfirmDelivery = prompt("translate the deliveryReceived event into a ConfirmDelivery, the smelter's received tonnage is what confirms the delivery")
         send item0 to outlet MineralTrackingContext.FromSmelterSystem.FromSmelterSystemToMineralTrackingContext
+      }
+      on deliveryConfirmed: event MineralBatch.DeliveryConfirmed is {
+        log deliveryConfirmed
       }
       on other is {
         error "Unexpected message for adaptor FromSmelterSystem"
@@ -246,6 +254,9 @@ context MineralTrackingContext as router is {
       on gradeReconciled: event MineralBatch.GradeReconciled is {
         let item0: type SmelterSystem.ScheduleDelivery = prompt("translate the gradeReconciled event into a ScheduleDelivery, a reconciled grade being what a smelter accepts against")
         send item0 to outlet MineralTrackingContext.ToSmelterSystem.ToSmelterSystemOut
+      }
+      on deliveryConfirmed: event MineralBatch.DeliveryConfirmed is {
+        log deliveryConfirmed
       }
       on other is {
         error "Unexpected message for adaptor ToSmelterSystem"
@@ -834,7 +845,11 @@ context MineralTrackingContext as router is {
       |persistence.
     }
   }
+  connector 'FromAssayLaboratory MineralBatch Answers' is from outlet MineralTrackingContext.MineralBatchEventSplit.MineralBatchEventSplitToFromAssayLaboratory to inlet MineralTrackingContext.FromAssayLaboratory.MineralBatchAnswers
+  connector 'FromSmelterSystem MineralBatch Answers' is from outlet MineralTrackingContext.MineralBatchEventSplit.MineralBatchEventSplitToFromSmelterSystem to inlet MineralTrackingContext.FromSmelterSystem.MineralBatchAnswers
   streamlet MineralBatchEventSplit as split is {
+    outlet MineralBatchEventSplitToFromAssayLaboratory is event MineralBatch.AssayResultRecorded
+    outlet MineralBatchEventSplitToFromSmelterSystem is event MineralBatch.DeliveryConfirmed
     outlet MineralBatchEventSplitToToSmelterSystem is type MineralBatchEvent
     outlet MineralBatchEventSplitToToAssayLaboratory is type MineralBatchEvent
     inlet MineralBatchEventSplitIn is type MineralBatchEvent
@@ -845,6 +860,7 @@ context MineralTrackingContext as router is {
         send extractionRecorded to outlet MineralBatchEventSplitToToAssayLaboratory
       }
       on assayResultRecorded: event MineralBatch.AssayResultRecorded is {
+        send assayResultRecorded to outlet MineralBatchEventSplitToFromAssayLaboratory
         send assayResultRecorded to outlet MineralBatchEventSplitToMineralTrackingMetrics
       }
       on movedToStockpile: event MineralBatch.MovedToStockpile is {
@@ -866,6 +882,8 @@ context MineralTrackingContext as router is {
         send shippedToSmelter to outlet MineralBatchEventSplitToToSmelterSystem
       }
       on deliveryConfirmed: event MineralBatch.DeliveryConfirmed is {
+        send deliveryConfirmed to outlet MineralBatchEventSplitToFromSmelterSystem
+        send deliveryConfirmed to outlet MineralBatchEventSplitToToSmelterSystem
         send deliveryConfirmed to outlet MineralBatchEventSplitToMineralTrackingMetrics
       }
       on batchRejected: event MineralBatch.BatchRejected is {

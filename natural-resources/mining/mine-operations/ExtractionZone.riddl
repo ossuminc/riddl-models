@@ -1,5 +1,5 @@
 // Mine Operations - ExtractionZone Entity
-entity ExtractionZone as router is {
+event-sourced entity ExtractionZone as router is {
   type ExtractionZoneCommand is one of {
     ExtractionZone.SurveyZone or ExtractionZone.StartDrilling or ExtractionZone.RecordBlasting or ExtractionZone.RecordProduction or ExtractionZone.RecordSafetyIncident or ExtractionZone.RecordEnvironmental or ExtractionZone.ExhaustZone or ExtractionZone.InitiateReclamation or ExtractionZone.RecordPermitRequirements
   } with {
@@ -57,7 +57,7 @@ entity ExtractionZone as router is {
       |Result carrying the requested ExtractionZone data.
     }
   }
-  command SurveyZone is {
+  command SurveyZone yields event ZoneSurveyed is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -76,7 +76,7 @@ entity ExtractionZone as router is {
       |Records geological survey data.
     }
   }
-  command StartDrilling is {
+  command StartDrilling yields event DrillingStarted is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -95,7 +95,7 @@ entity ExtractionZone as router is {
       |Initiates drilling operations.
     }
   }
-  command RecordBlasting is {
+  command RecordBlasting yields event BlastingRecorded is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -120,7 +120,7 @@ entity ExtractionZone as router is {
       |Records blasting activity.
     }
   }
-  command RecordProduction is {
+  command RecordProduction yields event ProductionRecorded is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -139,7 +139,7 @@ entity ExtractionZone as router is {
       |Records daily production.
     }
   }
-  command RecordSafetyIncident is {
+  command RecordSafetyIncident yields event SafetyIncidentRecorded is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -158,7 +158,7 @@ entity ExtractionZone as router is {
       |Records safety incident.
     }
   }
-  command RecordEnvironmental is {
+  command RecordEnvironmental yields event EnvironmentalRecorded is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -177,7 +177,7 @@ entity ExtractionZone as router is {
       |Records environmental monitoring.
     }
   }
-  command ExhaustZone is {
+  command ExhaustZone yields event ZoneExhausted is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -202,7 +202,7 @@ entity ExtractionZone as router is {
       |Marks zone as exhausted.
     }
   }
-  command InitiateReclamation is {
+  command InitiateReclamation yields event ReclamationInitiated is {
     zoneId: ExtractionZoneId with {
       briefly "Zone ID"
       described as {
@@ -221,7 +221,7 @@ entity ExtractionZone as router is {
       |Starts land reclamation.
     }
   }
-  command RecordPermitRequirements is {
+  command RecordPermitRequirements yields event PermitRequirementsRecorded is {
     zoneId: ExtractionZoneId with {
       briefly "extraction zone addressed"
       described as {
@@ -295,6 +295,12 @@ entity ExtractionZone as router is {
       briefly "Surveyed"
       described as {
         |Survey time.
+      }
+    }
+    oreBlocks: OreBlock+ with {
+      briefly "oreBlocks"
+      described as {
+        |What the command supplied for oreBlocks.
       }
     }
   } with {
@@ -435,6 +441,9 @@ entity ExtractionZone as router is {
         |Exhaustion time.
       }
     }
+    closedAt: TimeStamp with {
+      briefly "Closed at"
+    }
   } with {
     briefly "Zone exhausted"
     described as {
@@ -553,6 +562,18 @@ entity ExtractionZone as router is {
         |Creation time.
       }
     }
+    blasts: BlastingRecorded* with {
+      briefly "blasts"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    permitRequirements: PermitRequirementsRecorded? with {
+      briefly "permitRequirements"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active zone state"
     described as {
@@ -603,8 +624,60 @@ entity ExtractionZone as router is {
         reply extractionZoneResult
       }
       on exhaustZone: command ExhaustZone is {
-        morph entity MineContext.ExtractionZone to state MineContext.ExtractionZone.ClosedState with record ExtractionZone.ClosedStateData(zoneId = exhaustZone.zoneId, totalExtracted = exhaustZone.totalExtracted, zone = ActiveStateData.zone, closedAt = system.now, status = ActiveStateData.status)
-        tell event ZoneExhausted(zoneId = exhaustZone.zoneId, totalExtracted = exhaustZone.totalExtracted, exhaustedAt = system.now) to entity MineContext.ExtractionZone
+        yield event ZoneExhausted(zoneId = exhaustZone.zoneId, totalExtracted = exhaustZone.totalExtracted, exhaustedAt = system.now, closedAt = system.now)
+      }
+      on zoneExhausted: event ZoneExhausted is {
+        morph entity MineContext.ExtractionZone to state MineContext.ExtractionZone.ClosedState with record ExtractionZone.ClosedStateData(zoneId = zoneExhausted.zoneId, totalExtracted = zoneExhausted.totalExtracted, zone = ActiveStateData.zone, closedAt = zoneExhausted.closedAt, status = ActiveStateData.status)
+      }
+      on recordEnvironmental: command RecordEnvironmental is {
+        yield event EnvironmentalRecorded(zoneId = recordEnvironmental.zoneId, reading = recordEnvironmental.reading)
+      }
+      on environmentalRecorded: event EnvironmentalRecorded is {
+        append environmentalRecorded.reading to field ExtractionZone.ActiveState.environmentalReadings
+      }
+      on recordProduction: command RecordProduction is {
+        yield event ProductionRecorded(zoneId = recordProduction.zoneId, production = recordProduction.production, recordedAt = system.now)
+      }
+      on productionRecorded: event ProductionRecorded is {
+        append productionRecorded.production to field ExtractionZone.ActiveState.productionHistory
+      }
+      on recordSafetyIncident: command RecordSafetyIncident is {
+        yield event SafetyIncidentRecorded(zoneId = recordSafetyIncident.zoneId, incident = recordSafetyIncident.incident, recordedAt = system.now)
+      }
+      on safetyIncidentRecorded: event SafetyIncidentRecorded is {
+        append safetyIncidentRecorded.incident to field ExtractionZone.ActiveState.safetyIncidents
+      }
+      on recordBlasting: command RecordBlasting is {
+        yield event BlastingRecorded(zoneId = recordBlasting.zoneId, tonnage = recordBlasting.tonnageBlasted, recordedAt = system.now)
+      }
+      on blastingRecorded: event BlastingRecorded is {
+        append blastingRecorded to field ExtractionZone.ActiveState.blasts
+        set field ExtractionZone.ActiveState.status to ZoneStatus.Blasting
+      }
+      on startDrilling: command StartDrilling is {
+        yield event DrillingStarted(zoneId = startDrilling.zoneId, startedAt = system.now)
+      }
+      on drillingStarted: event DrillingStarted is {
+        set field ExtractionZone.ActiveState.status to ZoneStatus.Drilling
+      }
+      on initiateReclamation: command InitiateReclamation is {
+        yield event ReclamationInitiated(zoneId = initiateReclamation.zoneId, initiatedAt = system.now)
+      }
+      on reclamationInitiated: event ReclamationInitiated is {
+        set field ExtractionZone.ActiveState.status to ZoneStatus.Reclaimed
+      }
+      on surveyZone: command SurveyZone is {
+        yield event ZoneSurveyed(zoneId = surveyZone.zoneId, blockCount = count of surveyZone.oreBlocks, surveyedAt = system.now, oreBlocks = surveyZone.oreBlocks)
+      }
+      on zoneSurveyed: event ZoneSurveyed is {
+        set field ExtractionZone.ActiveState.updatedOreBlocks to zoneSurveyed.oreBlocks
+        set field ExtractionZone.ActiveState.status to ZoneStatus.Surveyed
+      }
+      on recordPermitRequirements: command RecordPermitRequirements is {
+        yield event PermitRequirementsRecorded(zoneId = recordPermitRequirements.zoneId, permitId = recordPermitRequirements.permitId, requirements = recordPermitRequirements.requirements, expirationDate = recordPermitRequirements.expirationDate, recordedAt = system.now)
+      }
+      on permitRequirementsRecorded: event PermitRequirementsRecorded is {
+        set field ExtractionZone.ActiveState.permitRequirements to permitRequirementsRecorded
       }
     } with {
       briefly "ActiveState initialization"
@@ -626,63 +699,9 @@ entity ExtractionZone as router is {
     }
   }
   handler ExtractionZoneHandler is {
-    on init(zone: type ZoneInfo) is {
-      morph entity MineContext.ExtractionZone to state MineContext.ExtractionZone.ActiveState with record ExtractionZone.ActiveStateData(zoneId = self.id, zone = zone, updatedOreBlocks = empty, productionHistory = empty, safetyIncidents = empty, environmentalReadings = empty, status = prompt("the status of this active state data"), totalExtracted = prompt("the total extracted of this active state data"), createdAt = prompt("the created at of this active state data"))
-      tell event ZoneCreated(zoneId = self.id, zone = zone, createdAt = prompt("the created at of this zone created")) to entity MineContext.ExtractionZone
-    }
-    on surveyZone: command SurveyZone is {
-      tell event ZoneSurveyed(zoneId = surveyZone.zoneId, blockCount = prompt("the block count of this zone surveyed"), surveyedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on startDrilling: command StartDrilling is {
-      tell event DrillingStarted(zoneId = startDrilling.zoneId, startedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on recordBlasting: command RecordBlasting is {
-      tell event BlastingRecorded(zoneId = recordBlasting.zoneId, tonnage = prompt("the tonnage of this blasting recorded"), recordedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on recordProduction: command RecordProduction is {
-      tell event ProductionRecorded(zoneId = recordProduction.zoneId, production = recordProduction.production, recordedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on recordSafetyIncident: command RecordSafetyIncident is {
-      tell event SafetyIncidentRecorded(zoneId = recordSafetyIncident.zoneId, incident = recordSafetyIncident.incident, recordedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on recordEnvironmental: command RecordEnvironmental is {
-      tell event EnvironmentalRecorded(zoneId = recordEnvironmental.zoneId, reading = recordEnvironmental.reading) to entity MineContext.ExtractionZone
-    }
-    on initiateReclamation: command InitiateReclamation is {
-      tell event ReclamationInitiated(zoneId = initiateReclamation.zoneId, initiatedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on recordPermitRequirements: command RecordPermitRequirements is {
-      tell event PermitRequirementsRecorded(zoneId = recordPermitRequirements.zoneId, permitId = recordPermitRequirements.permitId, requirements = recordPermitRequirements.requirements, expirationDate = recordPermitRequirements.expirationDate, recordedAt = system.now) to entity MineContext.ExtractionZone
-    }
-    on blastingRecorded: event BlastingRecorded is {
-      do "apply BlastingRecorded to the extractionZone so it can be persisted and replayed"
-    }
-    on drillingStarted: event DrillingStarted is {
-      do "apply DrillingStarted to the extractionZone so it can be persisted and replayed"
-    }
-    on environmentalRecorded: event EnvironmentalRecorded is {
-      do "apply EnvironmentalRecorded to the extractionZone so it can be persisted and replayed"
-    }
-    on productionRecorded: event ProductionRecorded is {
-      do "apply ProductionRecorded to the extractionZone so it can be persisted and replayed"
-    }
-    on reclamationInitiated: event ReclamationInitiated is {
-      do "apply ReclamationInitiated to the extractionZone so it can be persisted and replayed"
-    }
-    on safetyIncidentRecorded: event SafetyIncidentRecorded is {
-      do "apply SafetyIncidentRecorded to the extractionZone so it can be persisted and replayed"
-    }
-    on zoneCreated: event ZoneCreated is {
-      do "apply ZoneCreated to the extractionZone so it can be persisted and replayed"
-    }
-    on zoneExhausted: event ZoneExhausted is {
-      do "apply ZoneExhausted to the extractionZone so it can be persisted and replayed"
-    }
-    on zoneSurveyed: event ZoneSurveyed is {
-      do "apply ZoneSurveyed to the extractionZone so it can be persisted and replayed"
-    }
-    on permitRequirementsRecorded: event PermitRequirementsRecorded is {
-      do "apply PermitRequirementsRecorded to the extraction zone so it can be persisted and replayed"
+    on init(zone: type ZoneInfo, createdAt: TimeStamp) is {
+      morph entity MineContext.ExtractionZone to state MineContext.ExtractionZone.ActiveState with record ExtractionZone.ActiveStateData(zoneId = self.id, zone = zone, updatedOreBlocks = empty, productionHistory = empty, safetyIncidents = empty, environmentalReadings = empty, status = prompt("the status of this active state data"), totalExtracted = prompt("the total extracted of this active state data"), createdAt = createdAt, blasts = empty, permitRequirements = empty)
+      send event ZoneCreated(zoneId = self.id, zone = zone, createdAt = createdAt) to outlet MineContext.ExtractionZone.ExtractionZoneEvents2
     }
   } with {
     briefly "Processes extraction zone commands"

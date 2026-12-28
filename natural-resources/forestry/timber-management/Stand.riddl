@@ -1,5 +1,5 @@
 // Timber Management - Stand Entity
-entity Stand as router is {
+event-sourced entity Stand as router is {
   type StandCommand is one of {
     Stand.RecordCruise or Stand.PlanHarvest or Stand.RecordTimberSale or Stand.BeginHarvest or Stand.RecordLoad or Stand.CompleteHarvest or Stand.PlanRegeneration or Stand.RecordPlanting or Stand.UpdateGrowth
   } with {
@@ -57,7 +57,7 @@ entity Stand as router is {
       |Result carrying the requested Stand data.
     }
   }
-  command RecordCruise is {
+  command RecordCruise yields event CruiseRecorded is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -76,7 +76,7 @@ entity Stand as router is {
       |Records timber cruise results.
     }
   }
-  command PlanHarvest is {
+  command PlanHarvest yields event HarvestPlanned is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -101,7 +101,7 @@ entity Stand as router is {
       |Plans harvest operation.
     }
   }
-  command RecordTimberSale is {
+  command RecordTimberSale yields event TimberSaleRecorded is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -120,7 +120,7 @@ entity Stand as router is {
       |Records timber sale.
     }
   }
-  command BeginHarvest is {
+  command BeginHarvest yields event HarvestStarted is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -145,7 +145,7 @@ entity Stand as router is {
       |Starts harvest operations.
     }
   }
-  command RecordLoad is {
+  command RecordLoad yields event LoadRecorded is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -164,7 +164,7 @@ entity Stand as router is {
       |Records harvested load.
     }
   }
-  command CompleteHarvest is {
+  command CompleteHarvest yields event HarvestCompleted is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -189,7 +189,7 @@ entity Stand as router is {
       |Completes harvest operation.
     }
   }
-  command PlanRegeneration is {
+  command PlanRegeneration yields event RegenerationPlanned is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -208,7 +208,7 @@ entity Stand as router is {
       |Plans stand regeneration.
     }
   }
-  command RecordPlanting is {
+  command RecordPlanting yields event PlantingRecorded is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -239,7 +239,7 @@ entity Stand as router is {
       |Records regeneration planting.
     }
   }
-  command UpdateGrowth is {
+  command UpdateGrowth yields event GrowthUpdated is {
     standId: StandId with {
       briefly "Stand ID"
       described as {
@@ -490,6 +490,9 @@ entity Stand as router is {
         |Record time.
       }
     }
+    plantingDate: Date with {
+      briefly "Planting date"
+    }
   } with {
     briefly "Planting recorded"
     described as {
@@ -571,6 +574,30 @@ entity Stand as router is {
         |Registration time.
       }
     }
+    plannedHarvest: HarvestPlanned? with {
+      briefly "plannedHarvest"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    harvestContractor: String(1,200)? with {
+      briefly "harvestContractor"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    harvestedVolume: Decimal(12,2)? with {
+      briefly "harvestedVolume"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    growthUpdates: GrowthUpdated* with {
+      briefly "growthUpdates"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active stand state"
     described as {
@@ -618,15 +645,64 @@ entity Stand as router is {
         when ActiveStateData.updatedRegenerationPlan == empty then
           error "planting cannot be recorded before regeneration is planned"
         else
-          morph entity TimberContext.Stand to state TimberContext.Stand.RegeneratingState with record Stand.RegeneratingStateData(standId = recordPlanting.standId, treesPlanted = recordPlanting.treesPlanted, plantingDate = recordPlanting.plantingDate, regenerationPlan = ActiveStateData.updatedRegenerationPlan)
-          tell event PlantingRecorded(standId = recordPlanting.standId, treesPlanted = recordPlanting.treesPlanted, acres = recordPlanting.acres, recordedAt = system.now) to entity TimberContext.Stand
+          yield event PlantingRecorded(standId = recordPlanting.standId, treesPlanted = recordPlanting.treesPlanted, acres = recordPlanting.acres, recordedAt = system.now, plantingDate = recordPlanting.plantingDate)
         end
       }
       on regenerationPlanned: event RegenerationPlanned is {
         set field Stand.ActiveState.updatedRegenerationPlan to regenerationPlanned.plan
       }
       on planRegeneration: command PlanRegeneration is {
-        tell event RegenerationPlanned(standId = planRegeneration.standId, plan = planRegeneration.plan, plannedAt = prompt("the planned at of this regeneration planned")) to entity TimberContext.Stand
+        yield event RegenerationPlanned(standId = planRegeneration.standId, plan = planRegeneration.plan, plannedAt = system.now)
+      }
+      on plantingRecorded: event PlantingRecorded is {
+        when ActiveStateData.updatedRegenerationPlan != empty then
+          morph entity TimberContext.Stand to state TimberContext.Stand.RegeneratingState with record Stand.RegeneratingStateData(standId = plantingRecorded.standId, treesPlanted = plantingRecorded.treesPlanted, plantingDate = plantingRecorded.plantingDate, regenerationPlan = ActiveStateData.updatedRegenerationPlan)
+        end
+      }
+      on recordCruise: command RecordCruise is {
+        yield event CruiseRecorded(standId = recordCruise.standId, cruiseData = recordCruise.cruiseData, recordedAt = system.now)
+      }
+      on cruiseRecorded: event CruiseRecorded is {
+        set field Stand.ActiveState.latestCruise to cruiseRecorded.cruiseData
+      }
+      on recordLoad: command RecordLoad is {
+        yield event LoadRecorded(standId = recordLoad.standId, load = recordLoad.load, recordedAt = system.now)
+      }
+      on loadRecorded: event LoadRecorded is {
+        append loadRecorded.load to field Stand.ActiveState.loads
+      }
+      on recordTimberSale: command RecordTimberSale is {
+        yield event TimberSaleRecorded(standId = recordTimberSale.standId, saleInfo = recordTimberSale.saleInfo, recordedAt = system.now)
+      }
+      on timberSaleRecorded: event TimberSaleRecorded is {
+        set field Stand.ActiveState.currentSale to timberSaleRecorded.saleInfo
+      }
+      on updateGrowth: command UpdateGrowth is {
+        yield event GrowthUpdated(standId = updateGrowth.standId, newAge = updateGrowth.newAge, updatedAt = system.now)
+      }
+      on growthUpdated: event GrowthUpdated is {
+        append growthUpdated to field Stand.ActiveState.growthUpdates
+      }
+      on completeHarvest: command CompleteHarvest is {
+        yield event HarvestCompleted(standId = completeHarvest.standId, totalVolume = completeHarvest.totalVolume, completedAt = system.now)
+      }
+      on harvestCompleted: event HarvestCompleted is {
+        set field Stand.ActiveState.harvestedVolume to harvestCompleted.totalVolume
+        set field Stand.ActiveState.status to StandStatus.Regenerating
+      }
+      on planHarvest: command PlanHarvest is {
+        yield event HarvestPlanned(standId = planHarvest.standId, harvestMethod = planHarvest.harvestMethod, plannedStartDate = planHarvest.plannedStartDate)
+      }
+      on harvestPlanned: event HarvestPlanned is {
+        set field Stand.ActiveState.plannedHarvest to harvestPlanned
+        set field Stand.ActiveState.status to StandStatus.Planned
+      }
+      on beginHarvest: command BeginHarvest is {
+        yield event HarvestStarted(standId = beginHarvest.standId, startDate = beginHarvest.startDate, contractor = beginHarvest.contractor)
+      }
+      on harvestStarted: event HarvestStarted is {
+        set field Stand.ActiveState.harvestContractor to harvestStarted.contractor
+        set field Stand.ActiveState.status to StandStatus.Harvesting
       }
     } with {
       briefly "ActiveState initialization"
@@ -648,57 +724,9 @@ entity Stand as router is {
     }
   }
   handler StandHandler is {
-    on init(standInfo: type StandInfo) is {
-      morph entity TimberContext.Stand to state TimberContext.Stand.ActiveState with record Stand.ActiveStateData(standId = self.id, standInfo = standInfo, status = prompt("the status of this active state data"), latestCruise = empty, currentSale = empty, loads = empty, updatedRegenerationPlan = empty, registeredAt = prompt("the registered at of this active state data"))
-      tell event StandRegistered(standId = self.id, standInfo = standInfo, registeredAt = prompt("the registered at of this stand registered")) to entity TimberContext.Stand
-    }
-    on recordCruise: command RecordCruise is {
-      tell event CruiseRecorded(standId = recordCruise.standId, cruiseData = recordCruise.cruiseData, recordedAt = system.now) to entity TimberContext.Stand
-    }
-    on planHarvest: command PlanHarvest is {
-      tell event HarvestPlanned(standId = planHarvest.standId, harvestMethod = planHarvest.harvestMethod, plannedStartDate = planHarvest.plannedStartDate) to entity TimberContext.Stand
-    }
-    on recordTimberSale: command RecordTimberSale is {
-      tell event TimberSaleRecorded(standId = recordTimberSale.standId, saleInfo = recordTimberSale.saleInfo, recordedAt = system.now) to entity TimberContext.Stand
-    }
-    on beginHarvest: command BeginHarvest is {
-      tell event HarvestStarted(standId = beginHarvest.standId, startDate = beginHarvest.startDate, contractor = beginHarvest.contractor) to entity TimberContext.Stand
-    }
-    on recordLoad: command RecordLoad is {
-      tell event LoadRecorded(standId = recordLoad.standId, load = recordLoad.load, recordedAt = system.now) to entity TimberContext.Stand
-    }
-    on completeHarvest: command CompleteHarvest is {
-      tell event HarvestCompleted(standId = completeHarvest.standId, totalVolume = completeHarvest.totalVolume, completedAt = system.now) to entity TimberContext.Stand
-    }
-    on updateGrowth: command UpdateGrowth is {
-      tell event GrowthUpdated(standId = updateGrowth.standId, newAge = updateGrowth.newAge, updatedAt = system.now) to entity TimberContext.Stand
-    }
-    on cruiseRecorded: event CruiseRecorded is {
-      do "apply CruiseRecorded to the stand so it can be persisted and replayed"
-    }
-    on growthUpdated: event GrowthUpdated is {
-      do "apply GrowthUpdated to the stand so it can be persisted and replayed"
-    }
-    on harvestCompleted: event HarvestCompleted is {
-      do "apply HarvestCompleted to the stand so it can be persisted and replayed"
-    }
-    on harvestPlanned: event HarvestPlanned is {
-      do "apply HarvestPlanned to the stand so it can be persisted and replayed"
-    }
-    on harvestStarted: event HarvestStarted is {
-      do "apply HarvestStarted to the stand so it can be persisted and replayed"
-    }
-    on loadRecorded: event LoadRecorded is {
-      do "apply LoadRecorded to the stand so it can be persisted and replayed"
-    }
-    on plantingRecorded: event PlantingRecorded is {
-      do "apply PlantingRecorded to the stand so it can be persisted and replayed"
-    }
-    on standRegistered: event StandRegistered is {
-      do "apply StandRegistered to the stand so it can be persisted and replayed"
-    }
-    on timberSaleRecorded: event TimberSaleRecorded is {
-      do "apply TimberSaleRecorded to the stand so it can be persisted and replayed"
+    on init(standInfo: type StandInfo, registeredAt: TimeStamp) is {
+      morph entity TimberContext.Stand to state TimberContext.Stand.ActiveState with record Stand.ActiveStateData(standId = self.id, standInfo = standInfo, status = prompt("the status of this active state data"), latestCruise = empty, currentSale = empty, loads = empty, updatedRegenerationPlan = empty, registeredAt = registeredAt, plannedHarvest = empty, harvestContractor = empty, harvestedVolume = empty, growthUpdates = empty)
+      send event StandRegistered(standId = self.id, standInfo = standInfo, registeredAt = registeredAt) to outlet TimberContext.Stand.StandEvents2
     }
   } with {
     briefly "Processes stand commands"

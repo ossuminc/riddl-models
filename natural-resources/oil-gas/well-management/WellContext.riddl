@@ -133,41 +133,41 @@ context WellContext as router is {
       forward getWell to outlet WellContext.WellQueriesOut
     }
     on planWell: command WellContext.PlanWell is {
-      let newWell = create entity WellContext.Well(leaseId = planWell.leaseId, fieldId = planWell.fieldId, wellName = planWell.wellName, wellType = planWell.wellType, location = planWell.location, program = planWell.program)
+      let newWell = create entity WellContext.Well(leaseId = planWell.leaseId, fieldId = planWell.fieldId, wellName = planWell.wellName, wellType = planWell.wellType, location = planWell.location, program = planWell.program, plannedAt = system.now)
       log newWell
     }
     on submitForPermit: command Well.SubmitForPermit is {
-      send submitForPermit to outlet WellContext.WellCommandStreamOut
+      forward submitForPermit to outlet WellContext.WellCommandStreamOut
     }
     on approvePermit: command Well.ApprovePermit is {
-      send approvePermit to outlet WellContext.WellCommandStreamOut
+      forward approvePermit to outlet WellContext.WellCommandStreamOut
     }
     on spudWell: command Well.SpudWell is {
-      send spudWell to outlet WellContext.WellCommandStreamOut
+      forward spudWell to outlet WellContext.WellCommandStreamOut
     }
     on updateDrillingProgress: command Well.UpdateDrillingProgress is {
-      send updateDrillingProgress to outlet WellContext.WellCommandStreamOut
+      forward updateDrillingProgress to outlet WellContext.WellCommandStreamOut
     }
     on completeWell: command Well.CompleteWell is {
-      send completeWell to outlet WellContext.WellCommandStreamOut
+      forward completeWell to outlet WellContext.WellCommandStreamOut
     }
     on bringOnline: command Well.BringOnline is {
-      send bringOnline to outlet WellContext.WellCommandStreamOut
+      forward bringOnline to outlet WellContext.WellCommandStreamOut
     }
     on recordProduction: command Well.RecordProduction is {
-      send recordProduction to outlet WellContext.WellCommandStreamOut
+      forward recordProduction to outlet WellContext.WellCommandStreamOut
     }
     on shutinWell: command Well.ShutinWell is {
-      send shutinWell to outlet WellContext.WellCommandStreamOut
+      forward shutinWell to outlet WellContext.WellCommandStreamOut
     }
     on startWorkover: command Well.StartWorkover is {
-      send startWorkover to outlet WellContext.WellCommandStreamOut
+      forward startWorkover to outlet WellContext.WellCommandStreamOut
     }
     on completeWorkover: command Well.CompleteWorkover is {
-      send completeWorkover to outlet WellContext.WellCommandStreamOut
+      forward completeWorkover to outlet WellContext.WellCommandStreamOut
     }
     on abandonWell: command Well.AbandonWell is {
-      send abandonWell to outlet WellContext.WellCommandStreamOut
+      forward abandonWell to outlet WellContext.WellCommandStreamOut
     }
     on wellResult: result Well.WellResult is {
       send wellResult to outlet WellContext.WellResultStreamOut
@@ -197,6 +197,9 @@ context WellContext as router is {
         when prompt("askAnswer.expirationDate has not passed") then
           send command Well.SubmitForPermit(wellId = wellPlanned.wellId, regulatoryAgency = prompt("the agency for askAnswer.leaseName"), submittedAt = prompt("now")) to outlet WellContext.ToLandManagement.ToLandManagementToWellContext
         end
+      }
+      on permitSubmitted: event Well.PermitSubmitted is {
+        log permitSubmitted
       }
       on other is {
         error "Unexpected message for adaptor ToLandManagement"
@@ -257,13 +260,17 @@ context WellContext as router is {
       |The model's side of the ProductionAccounting conversation.
     }
   }
-  adaptor FromRegulatorySystem from context RegulatorySystem as flow is { 
+  adaptor FromRegulatorySystem from context RegulatorySystem as merge is { 
+    inlet WellAnswers is event Well.PermitApproved
     inlet FromRegulatorySystemIn is event RegulatorySystem.PermitDecisionReceived
     outlet FromRegulatorySystemToWellContext is command Well.ApprovePermit
     handler FromRegulatorySystemHandler is {
       on permitDecisionReceived: event RegulatorySystem.PermitDecisionReceived is {
         let item0: type Well.ApprovePermit = prompt("translate the permitDecisionReceived event into a ApprovePermit, a decision in the well's favour is what approves its permit")
         send item0 to outlet WellContext.FromRegulatorySystem.FromRegulatorySystemToWellContext
+      }
+      on permitApproved: event Well.PermitApproved is {
+        log permitApproved
       }
       on other is {
         error "Unexpected message for adaptor FromRegulatorySystem"
@@ -1067,7 +1074,9 @@ context WellContext as router is {
       |persistence.
     }
   }
+  connector 'FromRegulatorySystem Well Answers' is from outlet WellContext.WellEventSplit.WellEventSplitToFromRegulatorySystem to inlet WellContext.FromRegulatorySystem.WellAnswers
   streamlet WellEventSplit as split is {
+    outlet WellEventSplitToFromRegulatorySystem is event Well.PermitApproved
     outlet WellEventSplitToToSCADA is type WellEvent
     outlet WellEventSplitToToRegulatorySystem is type WellEvent
     outlet WellEventSplitToToProductionAccounting is type WellEvent
@@ -1080,9 +1089,11 @@ context WellContext as router is {
         send wellPlanned to outlet WellEventSplitToToLandManagement
       }
       on permitSubmitted: event Well.PermitSubmitted is {
+        send permitSubmitted to outlet WellEventSplitToToLandManagement
         send permitSubmitted to outlet WellEventSplitToProductionAnalytics
       }
       on permitApproved: event Well.PermitApproved is {
+        send permitApproved to outlet WellEventSplitToFromRegulatorySystem
         send permitApproved to outlet WellEventSplitToProductionAnalytics
       }
       on wellSpudded: event Well.WellSpudded is {

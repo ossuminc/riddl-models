@@ -1,5 +1,5 @@
 // Mineral Tracking - MineralBatch Entity
-entity MineralBatch as router is {
+event-sourced entity MineralBatch as router is {
   type MineralBatchCommand is one of {
     MineralBatch.RecordAssayResult or MineralBatch.MoveToStockpile or MineralBatch.StartProcessing or MineralBatch.RecordProcessingResult or MineralBatch.ReconcileGrade or MineralBatch.ShipToSmelter or MineralBatch.ConfirmDelivery or MineralBatch.RejectBatch
   } with {
@@ -57,7 +57,7 @@ entity MineralBatch as router is {
       |Result carrying the requested MineralBatch data.
     }
   }
-  command RecordAssayResult is {
+  command RecordAssayResult yields event AssayResultRecorded is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -76,7 +76,7 @@ entity MineralBatch as router is {
       |Records mineral assay analysis for batch.
     }
   }
-  command MoveToStockpile is {
+  command MoveToStockpile yields event MovedToStockpile is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -95,7 +95,7 @@ entity MineralBatch as router is {
       |Moves batch to stockpile location.
     }
   }
-  command StartProcessing is {
+  command StartProcessing yields event ProcessingStarted is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -120,7 +120,7 @@ entity MineralBatch as router is {
       |Starts processing batch at plant.
     }
   }
-  command RecordProcessingResult is {
+  command RecordProcessingResult yields event ProcessingResultRecorded is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -139,7 +139,7 @@ entity MineralBatch as router is {
       |Records processing plant output for batch.
     }
   }
-  command ReconcileGrade is {
+  command ReconcileGrade yields event GradeReconciled is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -158,7 +158,7 @@ entity MineralBatch as router is {
       |Reconciles expected versus actual mineral grade.
     }
   }
-  command ShipToSmelter is {
+  command ShipToSmelter yields event ShippedToSmelter is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -177,7 +177,7 @@ entity MineralBatch as router is {
       |Ships concentrate to smelter.
     }
   }
-  command ConfirmDelivery is {
+  command ConfirmDelivery yields event DeliveryConfirmed is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -214,7 +214,7 @@ entity MineralBatch as router is {
       |Confirms smelter delivery of shipment.
     }
   }
-  command RejectBatch is {
+  command RejectBatch yields event BatchRejected is {
     batchId: MineralBatchId with {
       briefly "Batch ID"
       described as {
@@ -301,6 +301,12 @@ entity MineralBatch as router is {
       briefly "Moved"
       described as {
         |Movement time.
+      }
+    }
+    stockpileInfo: StockpileInfo with {
+      briefly "stockpileInfo"
+      described as {
+        |What the command supplied for stockpileInfo.
       }
     }
   } with {
@@ -428,6 +434,12 @@ entity MineralBatch as router is {
         |Delivery time.
       }
     }
+    receivedTonnage: Decimal(12,2) with {
+      briefly "Received tonnage"
+    }
+    shipmentInfo: ShipmentInfo with {
+      briefly "Shipment info"
+    }
   } with {
     briefly "Delivery confirmed"
     described as {
@@ -509,10 +521,41 @@ entity MineralBatch as router is {
         |Creation time.
       }
     }
+    shipmentInfo: ShipmentInfo? with {
+      briefly "shipmentInfo"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active batch state"
     described as {
       |State for a mineral batch being tracked.
+    }
+  }
+  record RejectedBatchStateData is {
+    batchId: MineralBatchId with {
+      briefly "Batch"
+      described as {
+        |Batch ID.
+      }
+    }
+    rejectionReason: String(3,500) with {
+      briefly "rejectionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    rejectedAt: TimeStamp with {
+      briefly "rejectedAt"
+      described as {
+        |When BatchRejected happened.
+      }
+    }
+  } with {
+    briefly "RejectedBatchState data"
+    described as {
+      |The mineralbatch while it is in RejectedBatchState.
     }
   }
   record DeliveredBatchData is {
@@ -553,8 +596,54 @@ entity MineralBatch as router is {
         reply mineralBatchResult
       }
       on confirmDelivery: command ConfirmDelivery is {
-        morph entity MineralTrackingContext.MineralBatch to state MineralTrackingContext.MineralBatch.DeliveredBatchState with record MineralBatch.DeliveredBatchData(batchId = confirmDelivery.batchId, deliveredAt = confirmDelivery.deliveredAt, receivedTonnage = confirmDelivery.receivedTonnage, shipmentInfo = confirmDelivery.shipmentInfo)
-        tell event DeliveryConfirmed(batchId = confirmDelivery.batchId, shipmentId = confirmDelivery.shipmentId, deliveredAt = confirmDelivery.deliveredAt) to entity MineralTrackingContext.MineralBatch
+        yield event DeliveryConfirmed(batchId = confirmDelivery.batchId, shipmentId = confirmDelivery.shipmentId, deliveredAt = confirmDelivery.deliveredAt, receivedTonnage = confirmDelivery.receivedTonnage, shipmentInfo = confirmDelivery.shipmentInfo)
+      }
+      on deliveryConfirmed: event DeliveryConfirmed is {
+        morph entity MineralTrackingContext.MineralBatch to state MineralTrackingContext.MineralBatch.DeliveredBatchState with record MineralBatch.DeliveredBatchData(batchId = deliveryConfirmed.batchId, deliveredAt = deliveryConfirmed.deliveredAt, receivedTonnage = deliveryConfirmed.receivedTonnage, shipmentInfo = deliveryConfirmed.shipmentInfo)
+      }
+      on recordAssayResult: command RecordAssayResult is {
+        yield event AssayResultRecorded(batchId = recordAssayResult.batchId, assayResult = recordAssayResult.assayResult, recordedAt = system.now)
+      }
+      on assayResultRecorded: event AssayResultRecorded is {
+        append assayResultRecorded.assayResult to field MineralBatch.ActiveBatchState.assayResults
+      }
+      on reconcileGrade: command ReconcileGrade is {
+        yield event GradeReconciled(batchId = reconcileGrade.batchId, reconciliation = reconcileGrade.reconciliation, reconciledAt = system.now)
+      }
+      on gradeReconciled: event GradeReconciled is {
+        append gradeReconciled.reconciliation to field MineralBatch.ActiveBatchState.reconciliations
+      }
+      on recordProcessingResult: command RecordProcessingResult is {
+        yield event ProcessingResultRecorded(batchId = recordProcessingResult.batchId, processingRecord = recordProcessingResult.processingRecord, recordedAt = system.now)
+      }
+      on processingResultRecorded: event ProcessingResultRecorded is {
+        append processingResultRecorded.processingRecord to field MineralBatch.ActiveBatchState.processingRecords
+      }
+      on rejectBatch: command RejectBatch is {
+        yield event BatchRejected(batchId = rejectBatch.batchId, reason = rejectBatch.reason, rejectedAt = system.now)
+      }
+      on batchRejected: event BatchRejected is {
+        morph entity MineralTrackingContext.MineralBatch to state MineralTrackingContext.MineralBatch.RejectedBatchState with record MineralBatch.RejectedBatchStateData(batchId = ActiveBatchData.batchId, rejectionReason = batchRejected.reason, rejectedAt = batchRejected.rejectedAt)
+      }
+      on moveToStockpile: command MoveToStockpile is {
+        yield event MovedToStockpile(batchId = moveToStockpile.batchId, stockpileId = moveToStockpile.stockpileInfo.stockpileId, movedAt = system.now, stockpileInfo = moveToStockpile.stockpileInfo)
+      }
+      on movedToStockpile: event MovedToStockpile is {
+        set field MineralBatch.ActiveBatchState.updatedStockpileInfo to movedToStockpile.stockpileInfo
+        set field MineralBatch.ActiveBatchState.status to BatchStatus.Stockpiled
+      }
+      on startProcessing: command StartProcessing is {
+        yield event ProcessingStarted(batchId = startProcessing.batchId, plantId = startProcessing.plantId, startedAt = system.now)
+      }
+      on processingStarted: event ProcessingStarted is {
+        set field MineralBatch.ActiveBatchState.status to BatchStatus.Processing
+      }
+      on shipToSmelter: command ShipToSmelter is {
+        yield event ShippedToSmelter(batchId = shipToSmelter.batchId, shipmentInfo = shipToSmelter.shipmentInfo, shippedAt = system.now)
+      }
+      on shippedToSmelter: event ShippedToSmelter is {
+        set field MineralBatch.ActiveBatchState.shipmentInfo to shippedToSmelter.shipmentInfo
+        set field MineralBatch.ActiveBatchState.status to BatchStatus.Shipped
       }
     } with {
       briefly "ActiveBatchState initialization"
@@ -569,6 +658,12 @@ entity MineralBatch as router is {
       |The active batch state of the MineralBatch entity, carrying ActiveBatchData.
     }
   }
+  state RejectedBatchState of record MineralBatch.RejectedBatchStateData with {
+    briefly "RejectedBatchState state"
+    described as {
+      |Entered from ActiveBatchState by BatchRejected. Nothing is accepted here.
+    }
+  }
   state DeliveredBatchState of record MineralBatch.DeliveredBatchData with {
     briefly "Delivered batch state"
     described as {
@@ -576,57 +671,9 @@ entity MineralBatch as router is {
     }
   }
   handler MineralBatchHandler is {
-    on init(extractionInfo: type ExtractionInfo) is {
-      morph entity MineralTrackingContext.MineralBatch to state MineralTrackingContext.MineralBatch.ActiveBatchState with record MineralBatch.ActiveBatchData(batchId = self.id, extractionInfo = extractionInfo, status = prompt("the status of this active batch data"), assayResults = empty, updatedStockpileInfo = empty, processingRecords = empty, reconciliations = empty, createdAt = prompt("the created at of this active batch data"))
-      tell event ExtractionRecorded(batchId = self.id, extractionInfo = extractionInfo, recordedAt = prompt("the recorded at of this extraction recorded")) to entity MineralTrackingContext.MineralBatch
-    }
-    on recordAssayResult: command RecordAssayResult is {
-      tell event AssayResultRecorded(batchId = recordAssayResult.batchId, assayResult = recordAssayResult.assayResult, recordedAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on moveToStockpile: command MoveToStockpile is {
-      tell event MovedToStockpile(batchId = moveToStockpile.batchId, stockpileId = prompt("the stockpile id of this moved to stockpile"), movedAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on startProcessing: command StartProcessing is {
-      tell event ProcessingStarted(batchId = startProcessing.batchId, plantId = startProcessing.plantId, startedAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on recordProcessingResult: command RecordProcessingResult is {
-      tell event ProcessingResultRecorded(batchId = recordProcessingResult.batchId, processingRecord = recordProcessingResult.processingRecord, recordedAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on reconcileGrade: command ReconcileGrade is {
-      tell event GradeReconciled(batchId = reconcileGrade.batchId, reconciliation = reconcileGrade.reconciliation, reconciledAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on shipToSmelter: command ShipToSmelter is {
-      tell event ShippedToSmelter(batchId = shipToSmelter.batchId, shipmentInfo = shipToSmelter.shipmentInfo, shippedAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on rejectBatch: command RejectBatch is {
-      tell event BatchRejected(batchId = rejectBatch.batchId, reason = rejectBatch.reason, rejectedAt = system.now) to entity MineralTrackingContext.MineralBatch
-    }
-    on assayResultRecorded: event AssayResultRecorded is {
-      do "apply AssayResultRecorded to the mineralBatch so it can be persisted and replayed"
-    }
-    on batchRejected: event BatchRejected is {
-      do "apply BatchRejected to the mineralBatch so it can be persisted and replayed"
-    }
-    on deliveryConfirmed: event DeliveryConfirmed is {
-      do "apply DeliveryConfirmed to the mineralBatch so it can be persisted and replayed"
-    }
-    on extractionRecorded: event ExtractionRecorded is {
-      do "apply ExtractionRecorded to the mineralBatch so it can be persisted and replayed"
-    }
-    on gradeReconciled: event GradeReconciled is {
-      do "apply GradeReconciled to the mineralBatch so it can be persisted and replayed"
-    }
-    on movedToStockpile: event MovedToStockpile is {
-      do "apply MovedToStockpile to the mineralBatch so it can be persisted and replayed"
-    }
-    on processingResultRecorded: event ProcessingResultRecorded is {
-      do "apply ProcessingResultRecorded to the mineralBatch so it can be persisted and replayed"
-    }
-    on processingStarted: event ProcessingStarted is {
-      do "apply ProcessingStarted to the mineralBatch so it can be persisted and replayed"
-    }
-    on shippedToSmelter: event ShippedToSmelter is {
-      do "apply ShippedToSmelter to the mineralBatch so it can be persisted and replayed"
+    on init(extractionInfo: type ExtractionInfo, recordedAt: TimeStamp) is {
+      morph entity MineralTrackingContext.MineralBatch to state MineralTrackingContext.MineralBatch.ActiveBatchState with record MineralBatch.ActiveBatchData(batchId = self.id, extractionInfo = extractionInfo, status = prompt("the status of this active batch data"), assayResults = empty, updatedStockpileInfo = empty, processingRecords = empty, reconciliations = empty, createdAt = prompt("the created at of this active batch data"), shipmentInfo = empty)
+      send event ExtractionRecorded(batchId = self.id, extractionInfo = extractionInfo, recordedAt = recordedAt) to outlet MineralTrackingContext.MineralBatch.MineralBatchEvents2
     }
   } with {
     briefly "Processes mineral batch commands"

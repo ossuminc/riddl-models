@@ -1,7 +1,7 @@
 // Log Tracking - TimberLog Entity
-entity TimberLog as router is {
+event-sourced entity TimberLog as router is {
   type TimberLogCommand is one of {
-    TimberLog.ScaleLog or TimberLog.LoadForTransport or TimberLog.MarkInTransit or TimberLog.RecordDelivery or TimberLog.RejectLog or TimberLog.QuarantineLog or TimberLog.AttachComplianceDocument or TimberLog.RecordTransportStatus
+    TimberLog.ScaleLog or TimberLog.LoadForTransport or TimberLog.MarkInTransit or TimberLog.RecordDelivery or TimberLog.RejectLog or TimberLog.QuarantineLog or TimberLog.ReleaseQuarantine or TimberLog.AttachComplianceDocument or TimberLog.RecordTransportStatus
   } with {
     briefly "TimberLog command alternation"
     described as {
@@ -57,7 +57,7 @@ entity TimberLog as router is {
       |Result carrying the requested TimberLog data.
     }
   }
-  command ScaleLog is {
+  command ScaleLog yields event LogScaled is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -76,7 +76,7 @@ entity TimberLog as router is {
       |Records scaling measurement and grade for a log.
     }
   }
-  command LoadForTransport is {
+  command LoadForTransport yields event LogLoaded is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -95,7 +95,7 @@ entity TimberLog as router is {
       |Records log being loaded onto a transport truck.
     }
   }
-  command MarkInTransit is {
+  command MarkInTransit yields event LogInTransit is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -114,7 +114,7 @@ entity TimberLog as router is {
       |Marks log as in transit to sawmill.
     }
   }
-  command RecordDelivery is {
+  command RecordDelivery yields event LogDelivered is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -133,7 +133,7 @@ entity TimberLog as router is {
       |Records log delivery at sawmill.
     }
   }
-  command RejectLog is {
+  command RejectLog yields event LogRejected is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -158,7 +158,7 @@ entity TimberLog as router is {
       |Rejects a log due to quality or compliance issues.
     }
   }
-  command QuarantineLog is {
+  command QuarantineLog yields event LogQuarantined is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -183,7 +183,26 @@ entity TimberLog as router is {
       |Places log under quarantine for inspection.
     }
   }
-  command AttachComplianceDocument is {
+  command ReleaseQuarantine yields event QuarantineReleased is {
+    logId: TimberLogId with {
+      briefly "Log ID"
+      described as {
+        |Log identifier.
+      }
+    }
+    releasedBy: String(3,100) with {
+      briefly "Released by"
+      described as {
+        |Person ordering release.
+      }
+    }
+  } with {
+    briefly "Release log"
+    described as {
+      |Places log under release for inspection.
+    }
+  }
+  command AttachComplianceDocument yields event ComplianceDocumentAttached is {
     logId: TimberLogId with {
       briefly "Log ID"
       described as {
@@ -202,7 +221,7 @@ entity TimberLog as router is {
       |Attaches a regulatory compliance document to the log.
     }
   }
-  command RecordTransportStatus is {
+  command RecordTransportStatus yields event TransportStatusRecorded is {
     logId: TimberLogId with {
       briefly "timber log addressed"
       described as {
@@ -397,6 +416,25 @@ entity TimberLog as router is {
       |Emitted when log is placed under quarantine.
     }
   }
+  event QuarantineReleased is {
+    logId: TimberLogId with {
+      briefly "Log"
+      described as {
+        |Log ID.
+      }
+    }
+    releasedAt: TimeStamp with {
+      briefly "Released"
+      described as {
+        |Release time.
+      }
+    }
+  } with {
+    briefly "Log released"
+    described as {
+      |Emitted when log is placed under release.
+    }
+  }
   event ComplianceDocumentAttached is {
     logId: TimberLogId with {
       briefly "Log"
@@ -497,10 +535,77 @@ entity TimberLog as router is {
         |Registration time.
       }
     }
+    transportStatuses: TransportStatusRecorded* with {
+      briefly "transportStatuses"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active log state data"
     described as {
       |State data for a log being tracked through the supply chain.
+    }
+  }
+  record QuarantinedLogData is {
+    logId: TimberLogId with {
+      briefly "Log"
+      described as {
+        |Log ID.
+      }
+    }
+    fellingInfo: FellingInfo with {
+      briefly "Felling"
+      described as {
+        |Felling information.
+      }
+    }
+    status: LogStatus with {
+      briefly "Status"
+      described as {
+        |Current log status.
+      }
+    }
+    updatedMeasurement: ScalingMeasurement? with {
+      briefly "Measurement"
+      described as {
+        |Scaling measurement.
+      }
+    }
+    updatedTransport: TransportInfo? with {
+      briefly "Transport"
+      described as {
+        |Transport information.
+      }
+    }
+    complianceDocs: ComplianceDocument* with {
+      briefly "Documents"
+      described as {
+        |Compliance documents.
+      }
+    }
+    registeredAt: TimeStamp with {
+      briefly "Registered"
+      described as {
+        |Registration time.
+      }
+    }
+    quarantineReason: String(3,500)? with {
+      briefly "quarantineReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    transportStatuses: TransportStatusRecorded* with {
+      briefly "transportStatuses"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "QuarantinedLog data"
+    described as {
+      |The timberlog while it is in QuarantinedLog.
     }
   }
   record DeliveredLogData is {
@@ -590,14 +695,44 @@ entity TimberLog as router is {
           when ActiveLogData.updatedTransport == empty then
             error "a log cannot be delivered before it is loaded"
           else
-            morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.DeliveredLog with record TimberLog.DeliveredLogData(logId = recordDelivery.logId, delivery = recordDelivery.delivery, fellingInfo = ActiveLogData.fellingInfo, measurement = ActiveLogData.updatedMeasurement, transport = ActiveLogData.updatedTransport, complianceDocs = ActiveLogData.complianceDocs, deliveredAt = system.now)
-            tell event LogDelivered(logId = recordDelivery.logId, delivery = recordDelivery.delivery, deliveredAt = system.now) to entity LogTrackingContext.TimberLog
+            yield event LogDelivered(logId = recordDelivery.logId, delivery = recordDelivery.delivery, deliveredAt = system.now)
           end
         end
       }
       on rejectLog: command RejectLog is {
-        morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.RejectedLog with record TimberLog.RejectedLogData(logId = rejectLog.logId, reason = rejectLog.reason, rejectedAt = system.now)
-        tell event LogRejected(logId = rejectLog.logId, reason = rejectLog.reason, rejectedAt = system.now) to entity LogTrackingContext.TimberLog
+        yield event LogRejected(logId = rejectLog.logId, reason = rejectLog.reason, rejectedAt = system.now)
+      }
+      on logDelivered: event LogDelivered is {
+        when ActiveLogData.updatedMeasurement != empty and ActiveLogData.updatedTransport != empty then
+          morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.DeliveredLog with record TimberLog.DeliveredLogData(logId = logDelivered.logId, delivery = logDelivered.delivery, fellingInfo = ActiveLogData.fellingInfo, measurement = ActiveLogData.updatedMeasurement, transport = ActiveLogData.updatedTransport, complianceDocs = ActiveLogData.complianceDocs, deliveredAt = logDelivered.deliveredAt)
+        end
+      }
+      on logRejected: event LogRejected is {
+        morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.RejectedLog with record TimberLog.RejectedLogData(logId = logRejected.logId, reason = logRejected.reason, rejectedAt = logRejected.rejectedAt)
+      }
+      on attachComplianceDocument: command AttachComplianceDocument is {
+        yield event ComplianceDocumentAttached(logId = attachComplianceDocument.logId, document = attachComplianceDocument.document, attachedAt = system.now)
+      }
+      on complianceDocumentAttached: event ComplianceDocumentAttached is {
+        append complianceDocumentAttached.document to field TimberLog.ActiveLog.complianceDocs
+      }
+      on markInTransit: command MarkInTransit is {
+        yield event LogInTransit(logId = markInTransit.logId, departedAt = markInTransit.departedAt)
+      }
+      on logInTransit: event LogInTransit is {
+        set field TimberLog.ActiveLog.status to LogStatus.InTransit
+      }
+      on quarantineLog: command QuarantineLog is {
+        yield event LogQuarantined(logId = quarantineLog.logId, reason = quarantineLog.reason, quarantinedAt = system.now)
+      }
+      on logQuarantined: event LogQuarantined is {
+        morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.QuarantinedLog with record TimberLog.QuarantinedLogData(logId = ActiveLogData.logId, fellingInfo = ActiveLogData.fellingInfo, status = ActiveLogData.status, updatedMeasurement = ActiveLogData.updatedMeasurement, updatedTransport = ActiveLogData.updatedTransport, complianceDocs = ActiveLogData.complianceDocs, registeredAt = ActiveLogData.registeredAt, quarantineReason = logQuarantined.reason, transportStatuses = ActiveLogData.transportStatuses)
+      }
+      on recordTransportStatus: command RecordTransportStatus is {
+        yield event TransportStatusRecorded(logId = recordTransportStatus.logId, transportStatus = recordTransportStatus.transportStatus, currentLocation = recordTransportStatus.currentLocation, recordedAt = system.now)
+      }
+      on transportStatusRecorded: event TransportStatusRecorded is {
+        append transportStatusRecorded to field TimberLog.ActiveLog.transportStatuses
       }
     } with {
       briefly "ActiveLog initialization"
@@ -610,6 +745,32 @@ entity TimberLog as router is {
     briefly "Active log"
     described as {
       |The active log of the TimberLog entity, carrying ActiveLogData.
+    }
+  }
+  state QuarantinedLog of record TimberLog.QuarantinedLogData is {
+    initial handler QuarantinedLogHandler is {
+      on releaseQuarantine: command ReleaseQuarantine is {
+        yield event QuarantineReleased(logId = releaseQuarantine.logId, releasedAt = system.now)
+      }
+      on quarantineReleased: event QuarantineReleased is {
+        morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.ActiveLog with record TimberLog.ActiveLogData(logId = QuarantinedLogData.logId, fellingInfo = QuarantinedLogData.fellingInfo, status = QuarantinedLogData.status, updatedMeasurement = QuarantinedLogData.updatedMeasurement, updatedTransport = QuarantinedLogData.updatedTransport, complianceDocs = QuarantinedLogData.complianceDocs, registeredAt = QuarantinedLogData.registeredAt, transportStatuses = QuarantinedLogData.transportStatuses)
+      }
+      on rejectLog: command RejectLog is {
+        yield event LogRejected(logId = rejectLog.logId, reason = rejectLog.reason, rejectedAt = system.now)
+      }
+      on logRejected: event LogRejected is {
+        morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.RejectedLog with record TimberLog.RejectedLogData(logId = logRejected.logId, reason = logRejected.reason, rejectedAt = logRejected.rejectedAt)
+      }
+    } with {
+      briefly "While QuarantinedLog"
+      described as {
+        |The commands and folds accepted while the timberlog is in QuarantinedLog.
+      }
+    }
+  } with {
+    briefly "QuarantinedLog state"
+    described as {
+      |Entered from ActiveLog by LogQuarantined; it holds everything ActiveLog held, so QuarantineReleased restores it.
     }
   }
   state DeliveredLog of record TimberLog.DeliveredLogData with {
@@ -625,54 +786,21 @@ entity TimberLog as router is {
     }
   }
   handler TimberLogHandler is {
-    on init(fellingInfo: type FellingInfo) is {
-      morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.ActiveLog with record TimberLog.ActiveLogData(logId = self.id, fellingInfo = fellingInfo, status = LogStatus.Felled, updatedMeasurement = empty, updatedTransport = empty, complianceDocs = empty, registeredAt = prompt("the registered at of this active log data"))
-      tell event LogRegistered(logId = self.id, fellingInfo = fellingInfo, registeredAt = prompt("the registered at of this log registered")) to entity LogTrackingContext.TimberLog
+    on init(fellingInfo: type FellingInfo, registeredAt: TimeStamp) is {
+      morph entity LogTrackingContext.TimberLog to state LogTrackingContext.TimberLog.ActiveLog with record TimberLog.ActiveLogData(logId = self.id, fellingInfo = fellingInfo, status = LogStatus.Felled, updatedMeasurement = empty, updatedTransport = empty, complianceDocs = empty, registeredAt = registeredAt, transportStatuses = empty)
+      send event LogRegistered(logId = self.id, fellingInfo = fellingInfo, registeredAt = registeredAt) to outlet LogTrackingContext.TimberLog.TimberLogEvents2
     }
     on scaleLog: command ScaleLog is {
-      tell event LogScaled(logId = scaleLog.logId, measurement = scaleLog.measurement, scaledAt = system.now) to entity LogTrackingContext.TimberLog
+      yield event LogScaled(logId = scaleLog.logId, measurement = scaleLog.measurement, scaledAt = system.now)
     }
     on loadForTransport: command LoadForTransport is {
-      tell event LogLoaded(logId = loadForTransport.logId, transport = loadForTransport.transport, loadedAt = system.now) to entity LogTrackingContext.TimberLog
-    }
-    on markInTransit: command MarkInTransit is {
-      tell event LogInTransit(logId = markInTransit.logId, departedAt = markInTransit.departedAt) to entity LogTrackingContext.TimberLog
-    }
-    on quarantineLog: command QuarantineLog is {
-      tell event LogQuarantined(logId = quarantineLog.logId, reason = quarantineLog.reason, quarantinedAt = system.now) to entity LogTrackingContext.TimberLog
-    }
-    on attachComplianceDocument: command AttachComplianceDocument is {
-      tell event ComplianceDocumentAttached(logId = attachComplianceDocument.logId, document = attachComplianceDocument.document, attachedAt = system.now) to entity LogTrackingContext.TimberLog
-    }
-    on recordTransportStatus: command RecordTransportStatus is {
-      tell event TransportStatusRecorded(logId = recordTransportStatus.logId, transportStatus = recordTransportStatus.transportStatus, currentLocation = recordTransportStatus.currentLocation, recordedAt = system.now) to entity LogTrackingContext.TimberLog
-    }
-    on complianceDocumentAttached: event ComplianceDocumentAttached is {
-      do "apply ComplianceDocumentAttached to the timberLog so it can be persisted and replayed"
-    }
-    on logDelivered: event LogDelivered is {
-      do "apply LogDelivered to the timberLog so it can be persisted and replayed"
-    }
-    on logInTransit: event LogInTransit is {
-      do "apply LogInTransit to the timberLog so it can be persisted and replayed"
+      yield event LogLoaded(logId = loadForTransport.logId, transport = loadForTransport.transport, loadedAt = system.now)
     }
     on logLoaded: event LogLoaded is {
       set field TimberLog.ActiveLog.updatedTransport to logLoaded.transport
     }
-    on logQuarantined: event LogQuarantined is {
-      do "apply LogQuarantined to the timberLog so it can be persisted and replayed"
-    }
-    on logRegistered: event LogRegistered is {
-      do "apply LogRegistered to the timberLog so it can be persisted and replayed"
-    }
-    on logRejected: event LogRejected is {
-      do "apply LogRejected to the timberLog so it can be persisted and replayed"
-    }
     on logScaled: event LogScaled is {
       set field TimberLog.ActiveLog.updatedMeasurement to logScaled.measurement
-    }
-    on transportStatusRecorded: event TransportStatusRecorded is {
-      do "apply TransportStatusRecorded to the timber log so it can be persisted and replayed"
     }
   } with {
     briefly "Processes timber log commands"

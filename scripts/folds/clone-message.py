@@ -67,8 +67,13 @@ def transform(txt):
         txt = re.sub(r"\b" + f + r" = [\w.]+(, )?", "", txt)
         txt = txt.replace(", )", ")")
     txt = word.sub(lambda m: dict(ren)[m.group(1)], txt)
-    for a, b in prose:
-        txt = txt.replace(a, b)
+    # prose renames touch only description lines and string literals, never names
+    def in_prose(m):
+        t = m.group(0)
+        for a, b in prose:
+            t = t.replace(a, b)
+        return t
+    txt = re.sub(r"^[ \t]*\|.*$|\"[^\"\n]*\"", in_prose, txt, flags=re.M)
     return txt
 
 
@@ -91,7 +96,8 @@ for p in sorted((pathlib.Path(M)).glob("*.riddl")):
     # alternations (an `or` list on one line): `X.Old` gains ` or X.New`
     lines = s.split("\n")
     for k, l in enumerate(lines):
-        if " or " not in l or l.lstrip().startswith(("|", "//")):
+        # an alternation line is names joined by `or`, nothing else
+        if not re.match(r"^\s*[\w.]+(?: or [\w.]+)+\s*$", l):
             continue
         for o, n in ren:
             m = re.search(r"(?<![\w.])([\w.]*\.)?" + o + r"\b", l)

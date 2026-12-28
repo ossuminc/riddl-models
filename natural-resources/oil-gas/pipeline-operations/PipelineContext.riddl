@@ -97,35 +97,35 @@ context PipelineContext as router is {
       forward getPipelineSegment to outlet PipelineContext.PipelineSegmentQueriesOut
     }
     on commissionSegment: command PipelineContext.CommissionSegment is {
-      let newPipelineSegment = create entity PipelineContext.PipelineSegment(segmentInfo = commissionSegment.segmentInfo)
+      let newPipelineSegment = create entity PipelineContext.PipelineSegment(segmentInfo = commissionSegment.segmentInfo, commissionedAt = system.now)
       log newPipelineSegment
     }
     on recordFlowReading: command PipelineSegment.RecordFlowReading is {
-      send recordFlowReading to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward recordFlowReading to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on reportLeakIndicator: command PipelineSegment.ReportLeakIndicator is {
-      send reportLeakIndicator to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward reportLeakIndicator to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on scheduleMaintenance: command PipelineSegment.ScheduleMaintenance is {
-      send scheduleMaintenance to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward scheduleMaintenance to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on completeMaintenance: command PipelineSegment.CompleteMaintenance is {
-      send completeMaintenance to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward completeMaintenance to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on recordInspection: command PipelineSegment.RecordInspection is {
-      send recordInspection to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward recordInspection to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on fileComplianceReport: command PipelineSegment.FileComplianceReport is {
-      send fileComplianceReport to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward fileComplianceReport to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on shutDownSegment: command PipelineSegment.ShutDownSegment is {
-      send shutDownSegment to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward shutDownSegment to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on restartSegment: command PipelineSegment.RestartSegment is {
-      send restartSegment to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward restartSegment to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on decommissionSegment: command PipelineSegment.DecommissionSegment is {
-      send decommissionSegment to outlet PipelineContext.PipelineSegmentCommandStreamOut
+      forward decommissionSegment to outlet PipelineContext.PipelineSegmentCommandStreamOut
     }
     on pipelineSegmentResult: result PipelineSegment.PipelineSegmentResult is {
       send pipelineSegmentResult to outlet PipelineContext.PipelineResultStreamOut
@@ -181,6 +181,9 @@ context PipelineContext as router is {
           send command PipelineSegment.ScheduleMaintenance(segmentId = complianceReportFiled.segmentId, maintenance = prompt("maintenance clearing askAnswer.outstandingItems before askAnswer.nextFilingDue")) to outlet PipelineContext.ToRegulatoryPortal.ToRegulatoryPortalToPipelineContext
         end
       }
+      on maintenanceScheduled: event PipelineSegment.MaintenanceScheduled is {
+        log maintenanceScheduled
+      }
       on other is {
         error "Unexpected message for adaptor ToRegulatoryPortal"
       }
@@ -202,7 +205,8 @@ context PipelineContext as router is {
   connector 'FromSCADASystem Intake' is from outlet PipelineContext.FromSCADASystem.FromSCADASystemToPipelineContext to inlet PipelineContext.PipelineContextFromSCADASystem with {
     briefly "What FromSCADASystem makes of that news, on its way in"
   }
-  adaptor FromSCADASystem from context SCADASystem as flow is { 
+  adaptor FromSCADASystem from context SCADASystem as merge is { 
+    inlet PipelineSegmentAnswers is event PipelineSegment.FlowReadingRecorded
     inlet FromSCADASystemIn is type SCADASystem.SCADASystemEvent
     outlet FromSCADASystemToPipelineContext is command PipelineSegment.RecordFlowReading
     handler FromSCADASystemHandler is {
@@ -211,6 +215,9 @@ context PipelineContext as router is {
       }
       on flowReadingReported: event SCADASystem.FlowReadingReported is {
         send command PipelineSegment.RecordFlowReading(segmentId = flowReadingReported.segmentId, reading = flowReadingReported.reading) to outlet PipelineContext.FromSCADASystem.FromSCADASystemToPipelineContext
+      }
+      on flowReadingRecorded: event PipelineSegment.FlowReadingRecorded is {
+        log flowReadingRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromSCADASystem"
@@ -817,7 +824,9 @@ context PipelineContext as router is {
       |persistence.
     }
   }
+  connector 'FromSCADASystem PipelineSegment Answers' is from outlet PipelineContext.PipelineSegmentEventSplit.PipelineSegmentEventSplitToFromSCADASystem to inlet PipelineContext.FromSCADASystem.PipelineSegmentAnswers
   streamlet PipelineSegmentEventSplit as split is {
+    outlet PipelineSegmentEventSplitToFromSCADASystem is event PipelineSegment.FlowReadingRecorded
     outlet PipelineSegmentEventSplitToToSCADASystem is type PipelineSegmentEvent
     outlet PipelineSegmentEventSplitToToRegulatoryPortal is type PipelineSegmentEvent
     inlet PipelineSegmentEventSplitIn is type PipelineSegmentEvent
@@ -827,6 +836,7 @@ context PipelineContext as router is {
         send segmentCommissioned to outlet PipelineSegmentEventSplitToPipelineMetrics
       }
       on flowReadingRecorded: event PipelineSegment.FlowReadingRecorded is {
+        send flowReadingRecorded to outlet PipelineSegmentEventSplitToFromSCADASystem
         send flowReadingRecorded to outlet PipelineSegmentEventSplitToPipelineMetrics
         send flowReadingRecorded to outlet PipelineSegmentEventSplitToToSCADASystem
       }
@@ -835,6 +845,7 @@ context PipelineContext as router is {
         send leakIndicatorReported to outlet PipelineSegmentEventSplitToToSCADASystem
       }
       on maintenanceScheduled: event PipelineSegment.MaintenanceScheduled is {
+        send maintenanceScheduled to outlet PipelineSegmentEventSplitToToRegulatoryPortal
         send maintenanceScheduled to outlet PipelineSegmentEventSplitToPipelineMetrics
       }
       on maintenanceCompleted: event PipelineSegment.MaintenanceCompleted is {

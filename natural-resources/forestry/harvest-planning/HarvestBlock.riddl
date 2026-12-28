@@ -1,5 +1,5 @@
 // Harvest Planning - HarvestBlock Entity
-entity HarvestBlock as router is {
+event-sourced entity HarvestBlock as router is {
   type HarvestBlockCommand is one of {
     HarvestBlock.DelineateBlock or HarvestBlock.SubmitEnvironmentalReview or HarvestBlock.RecordReviewOutcome or HarvestBlock.ScheduleHarvest or HarvestBlock.AssignContractor or HarvestBlock.BeginHarvest or HarvestBlock.CompleteHarvest or HarvestBlock.PlanReforestation or HarvestBlock.RejectBlock
   } with {
@@ -57,7 +57,7 @@ entity HarvestBlock as router is {
       |Result carrying the requested HarvestBlock data.
     }
   }
-  command DelineateBlock is {
+  command DelineateBlock yields event BlockDelineated is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -76,7 +76,7 @@ entity HarvestBlock as router is {
       |Defines the geographic boundary of a harvest block.
     }
   }
-  command SubmitEnvironmentalReview is {
+  command SubmitEnvironmentalReview yields event EnvironmentalReviewSubmitted is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -95,7 +95,7 @@ entity HarvestBlock as router is {
       |Submits block for environmental impact review.
     }
   }
-  command RecordReviewOutcome is {
+  command RecordReviewOutcome yields event ReviewOutcomeRecorded is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -114,7 +114,7 @@ entity HarvestBlock as router is {
       |Records the environmental review decision.
     }
   }
-  command ScheduleHarvest is {
+  command ScheduleHarvest yields event HarvestScheduled is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -133,7 +133,7 @@ entity HarvestBlock as router is {
       |Schedules harvest with contractor and dates.
     }
   }
-  command AssignContractor is {
+  command AssignContractor yields event ContractorAssigned is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -158,7 +158,7 @@ entity HarvestBlock as router is {
       |Assigns a harvesting contractor to the block.
     }
   }
-  command BeginHarvest is {
+  command BeginHarvest yields event HarvestBegan is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -177,7 +177,7 @@ entity HarvestBlock as router is {
       |Marks harvest operations as started.
     }
   }
-  command CompleteHarvest is {
+  command CompleteHarvest yields event HarvestCompleted is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -202,7 +202,7 @@ entity HarvestBlock as router is {
       |Records harvest completion and actual volumes.
     }
   }
-  command PlanReforestation is {
+  command PlanReforestation yields event ReforestationPlanned is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -221,7 +221,7 @@ entity HarvestBlock as router is {
       |Creates a reforestation plan for the harvested block.
     }
   }
-  command RejectBlock is {
+  command RejectBlock yields event BlockRejected is {
     blockId: HarvestBlockId with {
       briefly "Block ID"
       described as {
@@ -327,6 +327,12 @@ entity HarvestBlock as router is {
       briefly "Reviewed"
       described as {
         |Review time.
+      }
+    }
+    review: EnvironmentalReview with {
+      briefly "review"
+      described as {
+        |What the command supplied for review.
       }
     }
   } with {
@@ -542,10 +548,41 @@ entity HarvestBlock as router is {
         |Creation time.
       }
     }
+    contractorId: ContractorId? with {
+      briefly "contractorId"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active block state"
     described as {
       |State for an active harvest block.
+    }
+  }
+  record RejectedBlockStateData is {
+    blockId: HarvestBlockId with {
+      briefly "Block"
+      described as {
+        |Block ID.
+      }
+    }
+    rejectionReason: String(1,500) with {
+      briefly "rejectionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    rejectedAt: TimeStamp with {
+      briefly "rejectedAt"
+      described as {
+        |When BlockRejected happened.
+      }
+    }
+  } with {
+    briefly "RejectedBlockState data"
+    described as {
+      |The harvestblock while it is in RejectedBlockState.
     }
   }
   record CompletedBlockData is {
@@ -589,15 +626,63 @@ entity HarvestBlock as router is {
         when ActiveBlockData.updatedReforestationPlan == empty then
           error "a harvest cannot complete before reforestation is planned"
         else
-          morph entity HarvestPlanningContext.HarvestBlock to state HarvestPlanningContext.HarvestBlock.CompletedBlockState with record HarvestBlock.CompletedBlockData(blockId = completeHarvest.blockId, actualVolume = completeHarvest.actualVolume, reforestationPlan = ActiveBlockData.updatedReforestationPlan, completedAt = system.now)
-          tell event HarvestCompleted(blockId = completeHarvest.blockId, actualVolume = completeHarvest.actualVolume, completedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
+          yield event HarvestCompleted(blockId = completeHarvest.blockId, actualVolume = completeHarvest.actualVolume, completedAt = system.now)
         end
       }
       on reforestationPlanned: event ReforestationPlanned is {
         set field HarvestBlock.ActiveBlockState.updatedReforestationPlan to reforestationPlanned.reforestationPlan
       }
       on planReforestation: command PlanReforestation is {
-        tell event ReforestationPlanned(blockId = planReforestation.blockId, planId = planReforestation.reforestationPlan.planId, reforestationPlan = planReforestation.reforestationPlan, plannedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
+        yield event ReforestationPlanned(blockId = planReforestation.blockId, planId = planReforestation.reforestationPlan.planId, reforestationPlan = planReforestation.reforestationPlan, plannedAt = system.now)
+      }
+      on harvestCompleted: event HarvestCompleted is {
+        when ActiveBlockData.updatedReforestationPlan != empty then
+          morph entity HarvestPlanningContext.HarvestBlock to state HarvestPlanningContext.HarvestBlock.CompletedBlockState with record HarvestBlock.CompletedBlockData(blockId = harvestCompleted.blockId, actualVolume = harvestCompleted.actualVolume, reforestationPlan = ActiveBlockData.updatedReforestationPlan, completedAt = harvestCompleted.completedAt)
+        end
+      }
+      on delineateBlock: command DelineateBlock is {
+        yield event BlockDelineated(blockId = delineateBlock.blockId, boundary = delineateBlock.boundary, delineatedAt = system.now)
+      }
+      on blockDelineated: event BlockDelineated is {
+        set field HarvestBlock.ActiveBlockState.updatedBoundary to blockDelineated.boundary
+        set field HarvestBlock.ActiveBlockState.status to BlockStatus.Delineated
+      }
+      on rejectBlock: command RejectBlock is {
+        yield event BlockRejected(blockId = rejectBlock.blockId, reason = rejectBlock.reason, rejectedAt = system.now)
+      }
+      on blockRejected: event BlockRejected is {
+        morph entity HarvestPlanningContext.HarvestBlock to state HarvestPlanningContext.HarvestBlock.RejectedBlockState with record HarvestBlock.RejectedBlockStateData(blockId = ActiveBlockData.blockId, rejectionReason = blockRejected.reason, rejectedAt = blockRejected.rejectedAt)
+      }
+      on assignContractor: command AssignContractor is {
+        yield event ContractorAssigned(blockId = assignContractor.blockId, contractorId = assignContractor.contractorId, assignedAt = system.now)
+      }
+      on contractorAssigned: event ContractorAssigned is {
+        set field HarvestBlock.ActiveBlockState.contractorId to contractorAssigned.contractorId
+      }
+      on submitEnvironmentalReview: command SubmitEnvironmentalReview is {
+        yield event EnvironmentalReviewSubmitted(blockId = submitEnvironmentalReview.blockId, submittedAt = system.now)
+      }
+      on environmentalReviewSubmitted: event EnvironmentalReviewSubmitted is {
+        set field HarvestBlock.ActiveBlockState.status to BlockStatus.UnderReview
+      }
+      on beginHarvest: command BeginHarvest is {
+        yield event HarvestBegan(blockId = beginHarvest.blockId, startedAt = system.now)
+      }
+      on harvestBegan: event HarvestBegan is {
+        set field HarvestBlock.ActiveBlockState.status to BlockStatus.Harvesting
+      }
+      on scheduleHarvest: command ScheduleHarvest is {
+        yield event HarvestScheduled(blockId = scheduleHarvest.blockId, schedule = scheduleHarvest.schedule, scheduledAt = system.now)
+      }
+      on harvestScheduled: event HarvestScheduled is {
+        set field HarvestBlock.ActiveBlockState.updatedSchedule to harvestScheduled.schedule
+        set field HarvestBlock.ActiveBlockState.status to BlockStatus.Scheduled
+      }
+      on recordReviewOutcome: command RecordReviewOutcome is {
+        yield event ReviewOutcomeRecorded(blockId = recordReviewOutcome.blockId, outcome = recordReviewOutcome.review.outcome, reviewedAt = system.now, review = recordReviewOutcome.review)
+      }
+      on reviewOutcomeRecorded: event ReviewOutcomeRecorded is {
+        set field HarvestBlock.ActiveBlockState.environmentalReview to reviewOutcomeRecorded.review
       }
     } with {
       briefly "ActiveBlockState initialization"
@@ -612,6 +697,12 @@ entity HarvestBlock as router is {
       |The active block state of the HarvestBlock entity, carrying ActiveBlockData.
     }
   }
+  state RejectedBlockState of record HarvestBlock.RejectedBlockStateData with {
+    briefly "RejectedBlockState state"
+    described as {
+      |Entered from ActiveBlockState by BlockRejected. Nothing is accepted here.
+    }
+  }
   state CompletedBlockState of record HarvestBlock.CompletedBlockData with {
     briefly "Completed block state"
     described as {
@@ -619,57 +710,9 @@ entity HarvestBlock as router is {
     }
   }
   handler HarvestBlockHandler is {
-    on init(standAssessment: type StandAssessment, proposedMethod: type HarvestMethod) is {
-      morph entity HarvestPlanningContext.HarvestBlock to state HarvestPlanningContext.HarvestBlock.ActiveBlockState with record HarvestBlock.ActiveBlockData(blockId = self.id, standAssessment = standAssessment, proposedMethod = proposedMethod, status = prompt("the status of this active block data"), updatedBoundary = empty, environmentalReview = empty, updatedSchedule = empty, updatedReforestationPlan = empty, createdAt = prompt("the created at of this active block data"))
-      tell event HarvestBlockCreated(blockId = self.id, standAssessment = standAssessment, createdAt = prompt("the created at of this harvest block created")) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on delineateBlock: command DelineateBlock is {
-      tell event BlockDelineated(blockId = delineateBlock.blockId, boundary = delineateBlock.boundary, delineatedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on submitEnvironmentalReview: command SubmitEnvironmentalReview is {
-      tell event EnvironmentalReviewSubmitted(blockId = submitEnvironmentalReview.blockId, submittedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on recordReviewOutcome: command RecordReviewOutcome is {
-      tell event ReviewOutcomeRecorded(blockId = recordReviewOutcome.blockId, outcome = prompt("the outcome of this review outcome recorded"), reviewedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on scheduleHarvest: command ScheduleHarvest is {
-      tell event HarvestScheduled(blockId = scheduleHarvest.blockId, schedule = scheduleHarvest.schedule, scheduledAt = prompt("the scheduled at of this harvest scheduled")) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on assignContractor: command AssignContractor is {
-      tell event ContractorAssigned(blockId = assignContractor.blockId, contractorId = assignContractor.contractorId, assignedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on beginHarvest: command BeginHarvest is {
-      tell event HarvestBegan(blockId = beginHarvest.blockId, startedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on rejectBlock: command RejectBlock is {
-      tell event BlockRejected(blockId = rejectBlock.blockId, reason = rejectBlock.reason, rejectedAt = system.now) to entity HarvestPlanningContext.HarvestBlock
-    }
-    on blockDelineated: event BlockDelineated is {
-      do "apply BlockDelineated to the harvestBlock so it can be persisted and replayed"
-    }
-    on blockRejected: event BlockRejected is {
-      do "apply BlockRejected to the harvestBlock so it can be persisted and replayed"
-    }
-    on contractorAssigned: event ContractorAssigned is {
-      do "apply ContractorAssigned to the harvestBlock so it can be persisted and replayed"
-    }
-    on environmentalReviewSubmitted: event EnvironmentalReviewSubmitted is {
-      do "apply EnvironmentalReviewSubmitted to the harvestBlock so it can be persisted and replayed"
-    }
-    on harvestBegan: event HarvestBegan is {
-      do "apply HarvestBegan to the harvestBlock so it can be persisted and replayed"
-    }
-    on harvestBlockCreated: event HarvestBlockCreated is {
-      do "apply HarvestBlockCreated to the harvestBlock so it can be persisted and replayed"
-    }
-    on harvestCompleted: event HarvestCompleted is {
-      do "apply HarvestCompleted to the harvestBlock so it can be persisted and replayed"
-    }
-    on harvestScheduled: event HarvestScheduled is {
-      do "apply HarvestScheduled to the harvestBlock so it can be persisted and replayed"
-    }
-    on reviewOutcomeRecorded: event ReviewOutcomeRecorded is {
-      do "apply ReviewOutcomeRecorded to the harvestBlock so it can be persisted and replayed"
+    on init(standAssessment: type StandAssessment, proposedMethod: type HarvestMethod, createdAt: TimeStamp) is {
+      morph entity HarvestPlanningContext.HarvestBlock to state HarvestPlanningContext.HarvestBlock.ActiveBlockState with record HarvestBlock.ActiveBlockData(blockId = self.id, standAssessment = standAssessment, proposedMethod = proposedMethod, status = prompt("the status of this active block data"), updatedBoundary = empty, environmentalReview = empty, updatedSchedule = empty, updatedReforestationPlan = empty, createdAt = createdAt, contractorId = empty)
+      send event HarvestBlockCreated(blockId = self.id, standAssessment = standAssessment, createdAt = createdAt) to outlet HarvestPlanningContext.HarvestBlock.HarvestBlockEvents2
     }
   } with {
     briefly "Processes harvest block commands"

@@ -1,5 +1,5 @@
 // Pipeline Operations - PipelineSegment Entity
-entity PipelineSegment as router is {
+event-sourced entity PipelineSegment as router is {
   type PipelineSegmentCommand is one of {
     PipelineSegment.RecordFlowReading or PipelineSegment.ReportLeakIndicator or PipelineSegment.ScheduleMaintenance or PipelineSegment.CompleteMaintenance or PipelineSegment.RecordInspection or PipelineSegment.FileComplianceReport or PipelineSegment.ShutDownSegment or PipelineSegment.RestartSegment or PipelineSegment.DecommissionSegment
   } with {
@@ -57,7 +57,7 @@ entity PipelineSegment as router is {
       |Result carrying the requested PipelineSegment data.
     }
   }
-  command RecordFlowReading is {
+  command RecordFlowReading yields event FlowReadingRecorded is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -76,7 +76,7 @@ entity PipelineSegment as router is {
       |Records a flow and pressure reading.
     }
   }
-  command ReportLeakIndicator is {
+  command ReportLeakIndicator yields event LeakIndicatorReported is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -95,7 +95,7 @@ entity PipelineSegment as router is {
       |Reports a suspected leak indicator.
     }
   }
-  command ScheduleMaintenance is {
+  command ScheduleMaintenance yields event MaintenanceScheduled is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -114,7 +114,7 @@ entity PipelineSegment as router is {
       |Schedules maintenance for the segment.
     }
   }
-  command CompleteMaintenance is {
+  command CompleteMaintenance yields event MaintenanceCompleted is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -145,7 +145,7 @@ entity PipelineSegment as router is {
       |Records completion of maintenance.
     }
   }
-  command RecordInspection is {
+  command RecordInspection yields event InspectionRecorded is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -164,7 +164,7 @@ entity PipelineSegment as router is {
       |Records a pipeline inspection.
     }
   }
-  command FileComplianceReport is {
+  command FileComplianceReport yields event ComplianceReportFiled is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -183,7 +183,7 @@ entity PipelineSegment as router is {
       |Files a regulatory compliance report.
     }
   }
-  command ShutDownSegment is {
+  command ShutDownSegment yields event SegmentShutDown is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -202,7 +202,7 @@ entity PipelineSegment as router is {
       |Shuts down pipeline segment.
     }
   }
-  command RestartSegment is {
+  command RestartSegment yields event SegmentRestarted is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -221,7 +221,7 @@ entity PipelineSegment as router is {
       |Restarts a shut down pipeline segment.
     }
   }
-  command DecommissionSegment is {
+  command DecommissionSegment yields event SegmentDecommissioned is {
     segmentId: SegmentId with {
       briefly "Segment ID"
       described as {
@@ -517,10 +517,89 @@ entity PipelineSegment as router is {
         |Commission time.
       }
     }
+    completedMaintenance: WorkOrderId* with {
+      briefly "completedMaintenance"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Operational segment state"
     described as {
       |State for an operational pipeline segment.
+    }
+  }
+  record ShutDownStateData is {
+    segmentId: SegmentId with {
+      briefly "Segment"
+      described as {
+        |Segment ID.
+      }
+    }
+    segmentInfo: SegmentInfo with {
+      briefly "Info"
+      described as {
+        |Segment info.
+      }
+    }
+    status: SegmentStatus with {
+      briefly "Status"
+      described as {
+        |Segment status.
+      }
+    }
+    latestReading: FlowReading? with {
+      briefly "Latest reading"
+      described as {
+        |Most recent flow reading.
+      }
+    }
+    leakIndicators: LeakIndicator* with {
+      briefly "Leak indicators"
+      described as {
+        |Active leak indicators.
+      }
+    }
+    maintenanceHistory: MaintenanceRecord* with {
+      briefly "Maintenance"
+      described as {
+        |Maintenance history.
+      }
+    }
+    inspections: InspectionReport* with {
+      briefly "Inspections"
+      described as {
+        |Inspection reports.
+      }
+    }
+    complianceFilings: ComplianceFiling* with {
+      briefly "Filings"
+      described as {
+        |Compliance filings.
+      }
+    }
+    commissionedAt: TimeStamp with {
+      briefly "Commissioned"
+      described as {
+        |Commission time.
+      }
+    }
+    completedMaintenance: WorkOrderId* with {
+      briefly "completedMaintenance"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    shutdownReason: String(3,500)? with {
+      briefly "shutdownReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "ShutDownState data"
+    described as {
+      |The pipelinesegment while it is in ShutDownState.
     }
   }
   record DecommissionedStateData is {
@@ -561,8 +640,52 @@ entity PipelineSegment as router is {
         reply pipelineSegmentResult
       }
       on decommissionSegment: command DecommissionSegment is {
-        morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.DecommissionedState with record PipelineSegment.DecommissionedStateData(segmentId = decommissionSegment.segmentId, reason = decommissionSegment.reason, segmentInfo = OperationalStateData.segmentInfo, decommissionedAt = system.now)
-        tell event SegmentDecommissioned(segmentId = decommissionSegment.segmentId, reason = decommissionSegment.reason, decommissionedAt = system.now) to entity PipelineContext.PipelineSegment
+        yield event SegmentDecommissioned(segmentId = decommissionSegment.segmentId, reason = decommissionSegment.reason, decommissionedAt = system.now)
+      }
+      on segmentDecommissioned: event SegmentDecommissioned is {
+        morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.DecommissionedState with record PipelineSegment.DecommissionedStateData(segmentId = segmentDecommissioned.segmentId, reason = segmentDecommissioned.reason, segmentInfo = OperationalStateData.segmentInfo, decommissionedAt = segmentDecommissioned.decommissionedAt)
+      }
+      on fileComplianceReport: command FileComplianceReport is {
+        yield event ComplianceReportFiled(segmentId = fileComplianceReport.segmentId, filing = fileComplianceReport.filing)
+      }
+      on complianceReportFiled: event ComplianceReportFiled is {
+        append complianceReportFiled.filing to field PipelineSegment.OperationalState.complianceFilings
+      }
+      on recordFlowReading: command RecordFlowReading is {
+        yield event FlowReadingRecorded(segmentId = recordFlowReading.segmentId, reading = recordFlowReading.reading)
+      }
+      on flowReadingRecorded: event FlowReadingRecorded is {
+        set field PipelineSegment.OperationalState.latestReading to flowReadingRecorded.reading
+      }
+      on recordInspection: command RecordInspection is {
+        yield event InspectionRecorded(segmentId = recordInspection.segmentId, report = recordInspection.report)
+      }
+      on inspectionRecorded: event InspectionRecorded is {
+        append inspectionRecorded.report to field PipelineSegment.OperationalState.inspections
+      }
+      on reportLeakIndicator: command ReportLeakIndicator is {
+        yield event LeakIndicatorReported(segmentId = reportLeakIndicator.segmentId, indicator = reportLeakIndicator.indicator)
+      }
+      on leakIndicatorReported: event LeakIndicatorReported is {
+        append leakIndicatorReported.indicator to field PipelineSegment.OperationalState.leakIndicators
+      }
+      on scheduleMaintenance: command ScheduleMaintenance is {
+        yield event MaintenanceScheduled(segmentId = scheduleMaintenance.segmentId, maintenance = scheduleMaintenance.maintenance)
+      }
+      on maintenanceScheduled: event MaintenanceScheduled is {
+        append maintenanceScheduled.maintenance to field PipelineSegment.OperationalState.maintenanceHistory
+      }
+      on completeMaintenance: command CompleteMaintenance is {
+        yield event MaintenanceCompleted(segmentId = completeMaintenance.segmentId, workOrderId = completeMaintenance.workOrderId, completedAt = completeMaintenance.completedAt)
+      }
+      on maintenanceCompleted: event MaintenanceCompleted is {
+        append maintenanceCompleted.workOrderId to field PipelineSegment.OperationalState.completedMaintenance
+      }
+      on shutDownSegment: command ShutDownSegment is {
+        yield event SegmentShutDown(segmentId = shutDownSegment.segmentId, reason = shutDownSegment.reason, shutDownAt = system.now)
+      }
+      on segmentShutDown: event SegmentShutDown is {
+        morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.ShutDownState with record PipelineSegment.ShutDownStateData(segmentId = OperationalStateData.segmentId, segmentInfo = OperationalStateData.segmentInfo, status = OperationalStateData.status, latestReading = OperationalStateData.latestReading, leakIndicators = OperationalStateData.leakIndicators, maintenanceHistory = OperationalStateData.maintenanceHistory, inspections = OperationalStateData.inspections, complianceFilings = OperationalStateData.complianceFilings, commissionedAt = OperationalStateData.commissionedAt, completedMaintenance = OperationalStateData.completedMaintenance, shutdownReason = segmentShutDown.reason)
       }
     } with {
       briefly "OperationalState initialization"
@@ -577,6 +700,32 @@ entity PipelineSegment as router is {
       |The operational state of the PipelineSegment entity, carrying OperationalStateData.
     }
   }
+  state ShutDownState of record PipelineSegment.ShutDownStateData is {
+    initial handler ShutDownStateHandler is {
+      on restartSegment: command RestartSegment is {
+        yield event SegmentRestarted(segmentId = restartSegment.segmentId, authorizedBy = restartSegment.authorizedBy, restartedAt = system.now)
+      }
+      on segmentRestarted: event SegmentRestarted is {
+        morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.OperationalState with record PipelineSegment.OperationalStateData(segmentId = ShutDownStateData.segmentId, segmentInfo = ShutDownStateData.segmentInfo, status = SegmentStatus.Operational, latestReading = ShutDownStateData.latestReading, leakIndicators = ShutDownStateData.leakIndicators, maintenanceHistory = ShutDownStateData.maintenanceHistory, inspections = ShutDownStateData.inspections, complianceFilings = ShutDownStateData.complianceFilings, commissionedAt = ShutDownStateData.commissionedAt, completedMaintenance = ShutDownStateData.completedMaintenance)
+      }
+      on decommissionSegment: command DecommissionSegment is {
+        yield event SegmentDecommissioned(segmentId = decommissionSegment.segmentId, reason = decommissionSegment.reason, decommissionedAt = system.now)
+      }
+      on segmentDecommissioned: event SegmentDecommissioned is {
+        morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.DecommissionedState with record PipelineSegment.DecommissionedStateData(segmentId = segmentDecommissioned.segmentId, reason = segmentDecommissioned.reason, segmentInfo = ShutDownStateData.segmentInfo, decommissionedAt = segmentDecommissioned.decommissionedAt)
+      }
+    } with {
+      briefly "While ShutDownState"
+      described as {
+        |The commands and folds accepted while the pipelinesegment is in ShutDownState.
+      }
+    }
+  } with {
+    briefly "ShutDownState state"
+    described as {
+      |Entered from OperationalState by SegmentShutDown; it holds everything OperationalState held, so SegmentRestarted restores it.
+    }
+  }
   state DecommissionedState of record PipelineSegment.DecommissionedStateData with {
     briefly "Decommissioned state"
     described as {
@@ -584,63 +733,9 @@ entity PipelineSegment as router is {
     }
   }
   handler PipelineSegmentHandler is {
-    on init(segmentInfo: type SegmentInfo) is {
-      morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.OperationalState with record PipelineSegment.OperationalStateData(segmentId = self.id, segmentInfo = segmentInfo, status = prompt("the status of this operational state data"), latestReading = empty, leakIndicators = empty, maintenanceHistory = empty, inspections = empty, complianceFilings = empty, commissionedAt = prompt("the commissioned at of this operational state data"))
-      tell event SegmentCommissioned(segmentId = self.id, segmentInfo = segmentInfo, commissionedAt = prompt("the commissioned at of this segment commissioned")) to entity PipelineContext.PipelineSegment
-    }
-    on recordFlowReading: command RecordFlowReading is {
-      tell event FlowReadingRecorded(segmentId = recordFlowReading.segmentId, reading = recordFlowReading.reading) to entity PipelineContext.PipelineSegment
-    }
-    on reportLeakIndicator: command ReportLeakIndicator is {
-      tell event LeakIndicatorReported(segmentId = reportLeakIndicator.segmentId, indicator = reportLeakIndicator.indicator) to entity PipelineContext.PipelineSegment
-    }
-    on scheduleMaintenance: command ScheduleMaintenance is {
-      tell event MaintenanceScheduled(segmentId = scheduleMaintenance.segmentId, maintenance = scheduleMaintenance.maintenance) to entity PipelineContext.PipelineSegment
-    }
-    on completeMaintenance: command CompleteMaintenance is {
-      tell event MaintenanceCompleted(segmentId = completeMaintenance.segmentId, workOrderId = completeMaintenance.workOrderId, completedAt = completeMaintenance.completedAt) to entity PipelineContext.PipelineSegment
-    }
-    on recordInspection: command RecordInspection is {
-      tell event InspectionRecorded(segmentId = recordInspection.segmentId, report = recordInspection.report) to entity PipelineContext.PipelineSegment
-    }
-    on fileComplianceReport: command FileComplianceReport is {
-      tell event ComplianceReportFiled(segmentId = fileComplianceReport.segmentId, filing = fileComplianceReport.filing) to entity PipelineContext.PipelineSegment
-    }
-    on shutDownSegment: command ShutDownSegment is {
-      tell event SegmentShutDown(segmentId = shutDownSegment.segmentId, reason = shutDownSegment.reason, shutDownAt = system.now) to entity PipelineContext.PipelineSegment
-    }
-    on restartSegment: command RestartSegment is {
-      tell event SegmentRestarted(segmentId = restartSegment.segmentId, authorizedBy = restartSegment.authorizedBy, restartedAt = system.now) to entity PipelineContext.PipelineSegment
-    }
-    on complianceReportFiled: event ComplianceReportFiled is {
-      do "apply ComplianceReportFiled to the pipelineSegment so it can be persisted and replayed"
-    }
-    on flowReadingRecorded: event FlowReadingRecorded is {
-      do "apply FlowReadingRecorded to the pipelineSegment so it can be persisted and replayed"
-    }
-    on inspectionRecorded: event InspectionRecorded is {
-      do "apply InspectionRecorded to the pipelineSegment so it can be persisted and replayed"
-    }
-    on leakIndicatorReported: event LeakIndicatorReported is {
-      do "apply LeakIndicatorReported to the pipelineSegment so it can be persisted and replayed"
-    }
-    on maintenanceCompleted: event MaintenanceCompleted is {
-      do "apply MaintenanceCompleted to the pipelineSegment so it can be persisted and replayed"
-    }
-    on maintenanceScheduled: event MaintenanceScheduled is {
-      do "apply MaintenanceScheduled to the pipelineSegment so it can be persisted and replayed"
-    }
-    on segmentCommissioned: event SegmentCommissioned is {
-      do "apply SegmentCommissioned to the pipelineSegment so it can be persisted and replayed"
-    }
-    on segmentDecommissioned: event SegmentDecommissioned is {
-      do "apply SegmentDecommissioned to the pipelineSegment so it can be persisted and replayed"
-    }
-    on segmentRestarted: event SegmentRestarted is {
-      do "apply SegmentRestarted to the pipelineSegment so it can be persisted and replayed"
-    }
-    on segmentShutDown: event SegmentShutDown is {
-      do "apply SegmentShutDown to the pipelineSegment so it can be persisted and replayed"
+    on init(segmentInfo: type SegmentInfo, commissionedAt: TimeStamp) is {
+      morph entity PipelineContext.PipelineSegment to state PipelineContext.PipelineSegment.OperationalState with record PipelineSegment.OperationalStateData(segmentId = self.id, segmentInfo = segmentInfo, status = SegmentStatus.Operational, latestReading = empty, leakIndicators = empty, maintenanceHistory = empty, inspections = empty, complianceFilings = empty, commissionedAt = commissionedAt, completedMaintenance = empty)
+      send event SegmentCommissioned(segmentId = self.id, segmentInfo = segmentInfo, commissionedAt = commissionedAt) to outlet PipelineContext.PipelineSegment.PipelineSegmentEvents2
     }
   } with {
     briefly "Processes pipeline segment commands"

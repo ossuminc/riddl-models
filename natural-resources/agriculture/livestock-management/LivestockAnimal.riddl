@@ -1,5 +1,5 @@
 // Livestock Management - LivestockAnimal Entity
-entity LivestockAnimal as router is {
+event-sourced entity LivestockAnimal as router is {
   type LivestockAnimalCommand is one of {
     LivestockAnimal.RecordWeight or LivestockAnimal.RecordVetVisit or LivestockAnimal.UpdateHealthStatus or LivestockAnimal.RecordBreeding or LivestockAnimal.RecordFeeding or LivestockAnimal.TransferHerd or LivestockAnimal.SellAnimal or LivestockAnimal.RecordDeath or LivestockAnimal.RecordSaleValuation
   } with {
@@ -57,7 +57,7 @@ entity LivestockAnimal as router is {
       |Result carrying the requested LivestockAnimal data.
     }
   }
-  command RecordWeight is {
+  command RecordWeight yields event WeightRecorded is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -76,7 +76,7 @@ entity LivestockAnimal as router is {
       |Records an animal weight measurement.
     }
   }
-  command RecordVetVisit is {
+  command RecordVetVisit yields event VetVisitRecorded is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -95,7 +95,7 @@ entity LivestockAnimal as router is {
       |Records a veterinary visit.
     }
   }
-  command UpdateHealthStatus is {
+  command UpdateHealthStatus yields event HealthStatusUpdated is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -120,7 +120,7 @@ entity LivestockAnimal as router is {
       |Updates the animal health status.
     }
   }
-  command RecordBreeding is {
+  command RecordBreeding yields event BreedingRecorded is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -139,7 +139,7 @@ entity LivestockAnimal as router is {
       |Records a breeding event.
     }
   }
-  command RecordFeeding is {
+  command RecordFeeding yields event FeedingRecorded is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -158,7 +158,7 @@ entity LivestockAnimal as router is {
       |Records a feeding event.
     }
   }
-  command TransferHerd is {
+  command TransferHerd yields event HerdTransferred is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -183,7 +183,7 @@ entity LivestockAnimal as router is {
       |Transfers animal to a different herd.
     }
   }
-  command SellAnimal is {
+  command SellAnimal yields event AnimalSold is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -202,7 +202,7 @@ entity LivestockAnimal as router is {
       |Records the sale of an animal.
     }
   }
-  command RecordDeath is {
+  command RecordDeath yields event DeathRecorded is {
     animalId: AnimalId with {
       briefly "Animal ID"
       described as {
@@ -227,7 +227,7 @@ entity LivestockAnimal as router is {
       |Records the death of an animal.
     }
   }
-  command RecordSaleValuation is {
+  command RecordSaleValuation yields event SaleValuationRecorded is {
     animalId: AnimalId with {
       briefly "livestock animal addressed"
       described as {
@@ -571,6 +571,18 @@ entity LivestockAnimal as router is {
         |Registration time.
       }
     }
+    herdTransfers: HerdTransferred* with {
+      briefly "herdTransfers"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    saleValuation: SaleValuationRecorded? with {
+      briefly "saleValuation"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active animal state"
     described as {
@@ -640,12 +652,58 @@ entity LivestockAnimal as router is {
         reply livestockAnimalResult
       }
       on sellAnimal: command SellAnimal is {
-        morph entity LivestockContext.LivestockAnimal to state LivestockContext.LivestockAnimal.SoldAnimalState with record LivestockAnimal.SoldAnimalData(animalId = sellAnimal.animalId, saleInfo = sellAnimal.saleInfo, soldAt = system.now)
-        tell event AnimalSold(animalId = sellAnimal.animalId, saleInfo = sellAnimal.saleInfo, soldAt = system.now) to entity LivestockContext.LivestockAnimal
+        yield event AnimalSold(animalId = sellAnimal.animalId, saleInfo = sellAnimal.saleInfo, soldAt = system.now)
       }
       on recordDeath: command RecordDeath is {
-        morph entity LivestockContext.LivestockAnimal to state LivestockContext.LivestockAnimal.DeceasedAnimalState with record LivestockAnimal.DeceasedAnimalData(animalId = recordDeath.animalId, deathDate = recordDeath.deathDate, cause = recordDeath.cause, recordedAt = system.now)
-        tell event DeathRecorded(animalId = recordDeath.animalId, deathDate = recordDeath.deathDate, cause = recordDeath.cause, recordedAt = system.now) to entity LivestockContext.LivestockAnimal
+        yield event DeathRecorded(animalId = recordDeath.animalId, deathDate = recordDeath.deathDate, cause = recordDeath.cause, recordedAt = system.now)
+      }
+      on animalSold: event AnimalSold is {
+        morph entity LivestockContext.LivestockAnimal to state LivestockContext.LivestockAnimal.SoldAnimalState with record LivestockAnimal.SoldAnimalData(animalId = animalSold.animalId, saleInfo = animalSold.saleInfo, soldAt = animalSold.soldAt)
+      }
+      on deathRecorded: event DeathRecorded is {
+        morph entity LivestockContext.LivestockAnimal to state LivestockContext.LivestockAnimal.DeceasedAnimalState with record LivestockAnimal.DeceasedAnimalData(animalId = deathRecorded.animalId, deathDate = deathRecorded.deathDate, cause = deathRecorded.cause, recordedAt = deathRecorded.recordedAt)
+      }
+      on recordBreeding: command RecordBreeding is {
+        yield event BreedingRecorded(animalId = recordBreeding.animalId, breedingRecord = recordBreeding.breedingRecord, recordedAt = system.now)
+      }
+      on breedingRecorded: event BreedingRecorded is {
+        append breedingRecorded.breedingRecord to field LivestockAnimal.ActiveAnimalState.breedingRecords
+      }
+      on recordFeeding: command RecordFeeding is {
+        yield event FeedingRecorded(animalId = recordFeeding.animalId, feedingRecord = recordFeeding.feedingRecord, recordedAt = system.now)
+      }
+      on feedingRecorded: event FeedingRecorded is {
+        append feedingRecorded.feedingRecord to field LivestockAnimal.ActiveAnimalState.feedingRecords
+      }
+      on updateHealthStatus: command UpdateHealthStatus is {
+        yield event HealthStatusUpdated(animalId = updateHealthStatus.animalId, newStatus = updateHealthStatus.newStatus, updatedAt = system.now)
+      }
+      on healthStatusUpdated: event HealthStatusUpdated is {
+        set field LivestockAnimal.ActiveAnimalState.healthStatus to healthStatusUpdated.newStatus
+      }
+      on recordVetVisit: command RecordVetVisit is {
+        yield event VetVisitRecorded(animalId = recordVetVisit.animalId, vetRecord = recordVetVisit.vetRecord, recordedAt = system.now)
+      }
+      on vetVisitRecorded: event VetVisitRecorded is {
+        append vetVisitRecorded.vetRecord to field LivestockAnimal.ActiveAnimalState.vetRecords
+      }
+      on recordWeight: command RecordWeight is {
+        yield event WeightRecorded(animalId = recordWeight.animalId, weightRecord = recordWeight.weightRecord, recordedAt = system.now)
+      }
+      on weightRecorded: event WeightRecorded is {
+        append weightRecorded.weightRecord to field LivestockAnimal.ActiveAnimalState.weightHistory
+      }
+      on transferHerd: command TransferHerd is {
+        yield event HerdTransferred(animalId = transferHerd.animalId, newHerdId = transferHerd.newHerdId, transferredAt = system.now)
+      }
+      on herdTransferred: event HerdTransferred is {
+        append herdTransferred to field LivestockAnimal.ActiveAnimalState.herdTransfers
+      }
+      on recordSaleValuation: command RecordSaleValuation is {
+        yield event SaleValuationRecorded(animalId = recordSaleValuation.animalId, averagePrice = recordSaleValuation.averagePrice, pricePerKg = recordSaleValuation.pricePerKg, recordedAt = system.now)
+      }
+      on saleValuationRecorded: event SaleValuationRecorded is {
+        set field LivestockAnimal.ActiveAnimalState.saleValuation to saleValuationRecorded
       }
     } with {
       briefly "ActiveAnimalState initialization"
@@ -673,60 +731,9 @@ entity LivestockAnimal as router is {
     }
   }
   handler LivestockAnimalHandler is {
-    on init(animalInfo: type AnimalInfo) is {
-      morph entity LivestockContext.LivestockAnimal to state LivestockContext.LivestockAnimal.ActiveAnimalState with record LivestockAnimal.ActiveAnimalData(animalId = self.id, animalInfo = animalInfo, healthStatus = prompt("the health status of this active animal data"), lifecycle = prompt("the lifecycle of this active animal data"), weightHistory = empty, vetRecords = empty, breedingRecords = empty, feedingRecords = empty, registeredAt = prompt("the registered at of this active animal data"))
-      tell event AnimalRegistered(animalId = self.id, animalInfo = animalInfo, registeredAt = prompt("the registered at of this animal registered")) to entity LivestockContext.LivestockAnimal
-    }
-    on recordWeight: command RecordWeight is {
-      tell event WeightRecorded(animalId = recordWeight.animalId, weightRecord = recordWeight.weightRecord, recordedAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on recordVetVisit: command RecordVetVisit is {
-      tell event VetVisitRecorded(animalId = recordVetVisit.animalId, vetRecord = recordVetVisit.vetRecord, recordedAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on updateHealthStatus: command UpdateHealthStatus is {
-      tell event HealthStatusUpdated(animalId = updateHealthStatus.animalId, newStatus = updateHealthStatus.newStatus, updatedAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on recordBreeding: command RecordBreeding is {
-      tell event BreedingRecorded(animalId = recordBreeding.animalId, breedingRecord = recordBreeding.breedingRecord, recordedAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on recordFeeding: command RecordFeeding is {
-      tell event FeedingRecorded(animalId = recordFeeding.animalId, feedingRecord = recordFeeding.feedingRecord, recordedAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on transferHerd: command TransferHerd is {
-      tell event HerdTransferred(animalId = transferHerd.animalId, newHerdId = transferHerd.newHerdId, transferredAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on recordSaleValuation: command RecordSaleValuation is {
-      tell event SaleValuationRecorded(animalId = recordSaleValuation.animalId, averagePrice = recordSaleValuation.averagePrice, pricePerKg = recordSaleValuation.pricePerKg, recordedAt = system.now) to entity LivestockContext.LivestockAnimal
-    }
-    on animalRegistered: event AnimalRegistered is {
-      do "apply AnimalRegistered to the livestockAnimal so it can be persisted and replayed"
-    }
-    on animalSold: event AnimalSold is {
-      do "apply AnimalSold to the livestockAnimal so it can be persisted and replayed"
-    }
-    on breedingRecorded: event BreedingRecorded is {
-      do "apply BreedingRecorded to the livestockAnimal so it can be persisted and replayed"
-    }
-    on deathRecorded: event DeathRecorded is {
-      do "apply DeathRecorded to the livestockAnimal so it can be persisted and replayed"
-    }
-    on feedingRecorded: event FeedingRecorded is {
-      do "apply FeedingRecorded to the livestockAnimal so it can be persisted and replayed"
-    }
-    on healthStatusUpdated: event HealthStatusUpdated is {
-      do "apply HealthStatusUpdated to the livestockAnimal so it can be persisted and replayed"
-    }
-    on herdTransferred: event HerdTransferred is {
-      do "apply HerdTransferred to the livestockAnimal so it can be persisted and replayed"
-    }
-    on vetVisitRecorded: event VetVisitRecorded is {
-      do "apply VetVisitRecorded to the livestockAnimal so it can be persisted and replayed"
-    }
-    on weightRecorded: event WeightRecorded is {
-      do "apply WeightRecorded to the livestockAnimal so it can be persisted and replayed"
-    }
-    on saleValuationRecorded: event SaleValuationRecorded is {
-      do "apply SaleValuationRecorded to the livestock animal so it can be persisted and replayed"
+    on init(animalInfo: type AnimalInfo, registeredAt: TimeStamp) is {
+      morph entity LivestockContext.LivestockAnimal to state LivestockContext.LivestockAnimal.ActiveAnimalState with record LivestockAnimal.ActiveAnimalData(animalId = self.id, animalInfo = animalInfo, healthStatus = prompt("the health status of this active animal data"), lifecycle = prompt("the lifecycle of this active animal data"), weightHistory = empty, vetRecords = empty, breedingRecords = empty, feedingRecords = empty, registeredAt = registeredAt, herdTransfers = empty, saleValuation = empty)
+      send event AnimalRegistered(animalId = self.id, animalInfo = animalInfo, registeredAt = registeredAt) to outlet LivestockContext.LivestockAnimal.LivestockAnimalEvents2
     }
   } with {
     briefly "Processes livestock animal commands"
