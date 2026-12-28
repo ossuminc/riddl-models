@@ -1,5 +1,5 @@
 // Shipment Tracking - Shipment Entity
-entity Shipment as router is {
+event-sourced entity Shipment as router is {
   type ShipmentCommand is one of {
     Shipment.RecordPickup or Shipment.AddTrackingEvent or Shipment.UpdateLocation or Shipment.UpdateETA or Shipment.MarkOutForDelivery or Shipment.RecordDelivery or Shipment.ReportException or Shipment.ResolveException or Shipment.InitiateReturn
   } with {
@@ -23,7 +23,7 @@ entity Shipment as router is {
   }
   inlet ShipmentCommands is type ShipmentCommand
   outlet ShipmentEvents2 is type ShipmentEvent
-  command RecordPickup is {
+  command RecordPickup yields event PickupRecorded is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -48,7 +48,7 @@ entity Shipment as router is {
       |Records shipment pickup.
     }
   }
-  command AddTrackingEvent is {
+  command AddTrackingEvent yields event TrackingEventAdded is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -67,7 +67,7 @@ entity Shipment as router is {
       |Records tracking milestone.
     }
   }
-  command UpdateLocation is {
+  command UpdateLocation yields event LocationUpdated is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -98,7 +98,7 @@ entity Shipment as router is {
       |Updates current location.
     }
   }
-  command UpdateETA is {
+  command UpdateETA yields event ETAUpdated is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -123,7 +123,7 @@ entity Shipment as router is {
       |Updates estimated delivery.
     }
   }
-  command MarkOutForDelivery is {
+  command MarkOutForDelivery yields event MarkedOutForDelivery is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -148,7 +148,7 @@ entity Shipment as router is {
       |Shipment loaded for final delivery.
     }
   }
-  command RecordDelivery is {
+  command RecordDelivery yields event DeliveryRecorded is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -179,7 +179,7 @@ entity Shipment as router is {
       |Confirms delivery completion.
     }
   }
-  command ReportException is {
+  command ReportException yields event ExceptionReported is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -198,7 +198,7 @@ entity Shipment as router is {
       |Reports delivery exception.
     }
   }
-  command ResolveException is {
+  command ResolveException yields event ExceptionResolved is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -223,7 +223,7 @@ entity Shipment as router is {
       |Resolves delivery exception.
     }
   }
-  command InitiateReturn is {
+  command InitiateReturn yields event ReturnInitiated is {
     shipmentId: ShipmentId with {
       briefly "Shipment ID"
       described as {
@@ -430,6 +430,9 @@ entity Shipment as router is {
         |Signature.
       }
     }
+    proofOfDelivery: URL? with {
+      briefly "Proof of delivery"
+    }
   } with {
     briefly "Delivery recorded"
     described as {
@@ -597,10 +600,41 @@ entity Shipment as router is {
         |Creation time.
       }
     }
+    outForDelivery: MarkedOutForDelivery? with {
+      briefly "outForDelivery"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "In transit state"
     described as {
       |Active shipment data.
+    }
+  }
+  record ReturningStateData is {
+    shipmentId: ShipmentId with {
+      briefly "Shipment"
+      described as {
+        |Shipment ID.
+      }
+    }
+    returnReason: String(1,500) with {
+      briefly "returnReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    initiatedAt: TimeStamp with {
+      briefly "initiatedAt"
+      described as {
+        |When ReturnInitiated happened.
+      }
+    }
+  } with {
+    briefly "ReturningState data"
+    described as {
+      |The shipment while it is in ReturningState.
     }
   }
   record DeliveredStateData is {
@@ -643,8 +677,60 @@ entity Shipment as router is {
   state InTransitState of record Shipment.InTransitStateData is {
     initial handler InTransitStateHandler is {
       on recordDelivery: command RecordDelivery is {
-        morph entity TrackingContext.Shipment to state TrackingContext.Shipment.DeliveredState with record Shipment.DeliveredStateData(shipmentId = recordDelivery.shipmentId, deliveredAt = recordDelivery.deliveredAt, signedBy = recordDelivery.signedBy, proofOfDelivery = recordDelivery.proofOfDelivery, trackingNumber = InTransitStateData.trackingNumber)
-        tell event DeliveryRecorded(shipmentId = recordDelivery.shipmentId, deliveredAt = recordDelivery.deliveredAt, signedBy = recordDelivery.signedBy) to entity TrackingContext.Shipment
+        yield event DeliveryRecorded(shipmentId = recordDelivery.shipmentId, deliveredAt = recordDelivery.deliveredAt, signedBy = recordDelivery.signedBy, proofOfDelivery = recordDelivery.proofOfDelivery)
+      }
+      on deliveryRecorded: event DeliveryRecorded is {
+        morph entity TrackingContext.Shipment to state TrackingContext.Shipment.DeliveredState with record Shipment.DeliveredStateData(shipmentId = deliveryRecorded.shipmentId, deliveredAt = deliveryRecorded.deliveredAt, signedBy = deliveryRecorded.signedBy, proofOfDelivery = deliveryRecorded.proofOfDelivery, trackingNumber = InTransitStateData.trackingNumber)
+      }
+      on updateETA: command UpdateETA is {
+        yield event ETAUpdated(shipmentId = updateETA.shipmentId, deliveryWindow = updateETA.deliveryWindow, updatedAt = system.now)
+      }
+      on eTAUpdated: event ETAUpdated is {
+        set field Shipment.InTransitState.currentDeliveryWindow to eTAUpdated.deliveryWindow
+      }
+      on reportException: command ReportException is {
+        yield event ExceptionReported(shipmentId = reportException.shipmentId, exception = reportException.exception)
+      }
+      on exceptionReported: event ExceptionReported is {
+        set field Shipment.InTransitState.currentException to exceptionReported.exception
+      }
+      on resolveException: command ResolveException is {
+        yield event ExceptionResolved(shipmentId = resolveException.shipmentId, resolution = resolveException.resolution, newStatus = resolveException.newStatus, resolvedAt = system.now)
+      }
+      on exceptionResolved: event ExceptionResolved is {
+        set field Shipment.InTransitState.status to exceptionResolved.newStatus
+      }
+      on updateLocation: command UpdateLocation is {
+        yield event LocationUpdated(shipmentId = updateLocation.shipmentId, location = updateLocation.location, geoLocation = updateLocation.geoLocation, timestamp = updateLocation.timestamp)
+      }
+      on locationUpdated: event LocationUpdated is {
+        set field Shipment.InTransitState.currentLocation to locationUpdated.location
+        set field Shipment.InTransitState.currentGeoLocation to locationUpdated.geoLocation
+      }
+      on recordPickup: command RecordPickup is {
+        yield event PickupRecorded(shipmentId = recordPickup.shipmentId, pickedUpAt = recordPickup.pickedUpAt, location = recordPickup.location)
+      }
+      on pickupRecorded: event PickupRecorded is {
+        set field Shipment.InTransitState.currentLocation to pickupRecorded.location
+      }
+      on addTrackingEvent: command AddTrackingEvent is {
+        yield event TrackingEventAdded(shipmentId = addTrackingEvent.shipmentId, event = addTrackingEvent.event)
+      }
+      on trackingEventAdded: event TrackingEventAdded is {
+        append trackingEventAdded.event to field Shipment.InTransitState.trackingHistory
+      }
+      on markOutForDelivery: command MarkOutForDelivery is {
+        yield event MarkedOutForDelivery(shipmentId = markOutForDelivery.shipmentId, vehicleId = markOutForDelivery.vehicleId, driverName = markOutForDelivery.driverName, timestamp = system.now)
+      }
+      on markedOutForDelivery: event MarkedOutForDelivery is {
+        set field Shipment.InTransitState.outForDelivery to markedOutForDelivery
+        set field Shipment.InTransitState.status to ShipmentStatus.OutForDelivery
+      }
+      on initiateReturn: command InitiateReturn is {
+        yield event ReturnInitiated(shipmentId = initiateReturn.shipmentId, reason = initiateReturn.reason, initiatedAt = system.now)
+      }
+      on returnInitiated: event ReturnInitiated is {
+        morph entity TrackingContext.Shipment to state TrackingContext.Shipment.ReturningState with record Shipment.ReturningStateData(shipmentId = InTransitStateData.shipmentId, returnReason = returnInitiated.reason, initiatedAt = returnInitiated.initiatedAt)
       }
     } with {
       briefly "While InTransitState"
@@ -656,6 +742,12 @@ entity Shipment as router is {
     briefly "InTransit state"
     described as {
       |The entity in InTransit state.
+    }
+  }
+  state ReturningState of record Shipment.ReturningStateData with {
+    briefly "ReturningState state"
+    described as {
+      |Entered from InTransitState by ReturnInitiated. Nothing is accepted here.
     }
   }
   state DeliveredState of record Shipment.DeliveredStateData with {
@@ -691,66 +783,12 @@ entity Shipment as router is {
     }
   }
   handler ShipmentHandler is {
-    on init(trackingNumber: type TrackingNumber, shipper: type PartyInfo, consignee: type PartyInfo, packages: type PackageInfo+, serviceLevel: type ServiceLevel, transportMode: type TransportMode) is {
-      morph entity TrackingContext.Shipment to state TrackingContext.Shipment.InTransitState with record Shipment.InTransitStateData(shipmentId = self.id, trackingNumber = trackingNumber, shipper = shipper, consignee = consignee, packages = packages, serviceLevel = serviceLevel, transportMode = transportMode, status = prompt("the status of this in transit state data"), currentLocation = empty, currentGeoLocation = empty, currentDeliveryWindow = empty, trackingHistory = prompt("the tracking history of this in transit state data"), currentException = empty, createdAt = prompt("the created at of this in transit state data"))
-      tell event ShipmentCreated(shipmentId = self.id, trackingNumber = trackingNumber, shipper = shipper, consignee = consignee, createdAt = prompt("the created at of this shipment created")) to entity TrackingContext.Shipment
+    on init(trackingNumber: type TrackingNumber, shipper: type PartyInfo, consignee: type PartyInfo, packages: type PackageInfo+, serviceLevel: type ServiceLevel, transportMode: type TransportMode, createdAt: TimeStamp) is {
+      morph entity TrackingContext.Shipment to state TrackingContext.Shipment.InTransitState with record Shipment.InTransitStateData(shipmentId = self.id, trackingNumber = trackingNumber, shipper = shipper, consignee = consignee, packages = packages, serviceLevel = serviceLevel, transportMode = transportMode, status = ShipmentStatus.InTransit, currentLocation = empty, currentGeoLocation = empty, currentDeliveryWindow = empty, trackingHistory = prompt("the tracking history of this in transit state data"), currentException = empty, createdAt = createdAt, outForDelivery = empty)
+      send event ShipmentCreated(shipmentId = self.id, trackingNumber = trackingNumber, shipper = shipper, consignee = consignee, createdAt = createdAt) to outlet TrackingContext.Shipment.ShipmentEvents2
     }
     on getShipment: query GetShipment is {
       reply result ShipmentResult(shipmentId = getShipment.shipmentId)
-    }
-    on recordPickup: command RecordPickup is {
-      tell event PickupRecorded(shipmentId = recordPickup.shipmentId, pickedUpAt = recordPickup.pickedUpAt, location = recordPickup.location) to entity TrackingContext.Shipment
-    }
-    on addTrackingEvent: command AddTrackingEvent is {
-      tell event TrackingEventAdded(shipmentId = addTrackingEvent.shipmentId, event = addTrackingEvent.event) to entity TrackingContext.Shipment
-    }
-    on updateLocation: command UpdateLocation is {
-      tell event LocationUpdated(shipmentId = updateLocation.shipmentId, location = updateLocation.location, geoLocation = updateLocation.geoLocation, timestamp = updateLocation.timestamp) to entity TrackingContext.Shipment
-    }
-    on updateETA: command UpdateETA is {
-      tell event ETAUpdated(shipmentId = updateETA.shipmentId, deliveryWindow = updateETA.deliveryWindow, updatedAt = system.now) to entity TrackingContext.Shipment
-    }
-    on markOutForDelivery: command MarkOutForDelivery is {
-      tell event MarkedOutForDelivery(shipmentId = markOutForDelivery.shipmentId, vehicleId = markOutForDelivery.vehicleId, driverName = markOutForDelivery.driverName, timestamp = prompt("the timestamp of this marked out for delivery")) to entity TrackingContext.Shipment
-    }
-    on reportException: command ReportException is {
-      tell event ExceptionReported(shipmentId = reportException.shipmentId, exception = reportException.exception) to entity TrackingContext.Shipment
-    }
-    on resolveException: command ResolveException is {
-      tell event ExceptionResolved(shipmentId = resolveException.shipmentId, resolution = resolveException.resolution, newStatus = resolveException.newStatus, resolvedAt = system.now) to entity TrackingContext.Shipment
-    }
-    on initiateReturn: command InitiateReturn is {
-      tell event ReturnInitiated(shipmentId = initiateReturn.shipmentId, reason = initiateReturn.reason, initiatedAt = system.now) to entity TrackingContext.Shipment
-    }
-    on deliveryRecorded: event DeliveryRecorded is {
-      do "apply DeliveryRecorded to the shipment so it can be persisted and replayed"
-    }
-    on eTAUpdated: event ETAUpdated is {
-      do "apply ETAUpdated to the shipment so it can be persisted and replayed"
-    }
-    on exceptionReported: event ExceptionReported is {
-      do "apply ExceptionReported to the shipment so it can be persisted and replayed"
-    }
-    on exceptionResolved: event ExceptionResolved is {
-      do "apply ExceptionResolved to the shipment so it can be persisted and replayed"
-    }
-    on locationUpdated: event LocationUpdated is {
-      do "apply LocationUpdated to the shipment so it can be persisted and replayed"
-    }
-    on markedOutForDelivery: event MarkedOutForDelivery is {
-      do "apply MarkedOutForDelivery to the shipment so it can be persisted and replayed"
-    }
-    on pickupRecorded: event PickupRecorded is {
-      do "apply PickupRecorded to the shipment so it can be persisted and replayed"
-    }
-    on returnInitiated: event ReturnInitiated is {
-      do "apply ReturnInitiated to the shipment so it can be persisted and replayed"
-    }
-    on shipmentCreated: event ShipmentCreated is {
-      do "apply ShipmentCreated to the shipment so it can be persisted and replayed"
-    }
-    on trackingEventAdded: event TrackingEventAdded is {
-      do "apply TrackingEventAdded to the shipment so it can be persisted and replayed"
     }
   } with {
     briefly "Processes shipment commands"

@@ -1,5 +1,5 @@
 // Order Fulfillment - FulfillmentOrder Entity
-entity FulfillmentOrder as router is {
+event-sourced entity FulfillmentOrder as router is {
   type FulfillmentOrderCommand is one of {
     FulfillmentOrder.AllocateInventory or FulfillmentOrder.RecordPickCompletion or FulfillmentOrder.PackOrder or FulfillmentOrder.SelectCarrier or FulfillmentOrder.CreateShippingLabel or FulfillmentOrder.ShipOrder or FulfillmentOrder.UpdateShipmentStatus or FulfillmentOrder.ConfirmDelivery or FulfillmentOrder.FailDelivery or FulfillmentOrder.CancelFulfillment
   } with {
@@ -23,7 +23,7 @@ entity FulfillmentOrder as router is {
   }
   inlet FulfillmentOrderCommands is type FulfillmentOrderCommand
   outlet FulfillmentOrderEvents2 is type FulfillmentOrderEvent
-  command AllocateInventory is {
+  command AllocateInventory yields event InventoryAllocated is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -42,7 +42,7 @@ entity FulfillmentOrder as router is {
       |Allocates inventory and creates pick tasks.
     }
   }
-  command RecordPickCompletion is {
+  command RecordPickCompletion yields event ItemPicked is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -73,7 +73,7 @@ entity FulfillmentOrder as router is {
       |Records completion of a pick task.
     }
   }
-  command PackOrder is {
+  command PackOrder yields event OrderPacked is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -98,7 +98,7 @@ entity FulfillmentOrder as router is {
       |Records order packing completion.
     }
   }
-  command SelectCarrier is {
+  command SelectCarrier yields event CarrierSelected is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -117,7 +117,7 @@ entity FulfillmentOrder as router is {
       |Selects shipping carrier for the order.
     }
   }
-  command CreateShippingLabel is {
+  command CreateShippingLabel yields event ShippingLabelCreated is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -136,7 +136,7 @@ entity FulfillmentOrder as router is {
       |Creates shipping label and tracking number.
     }
   }
-  command ShipOrder is {
+  command ShipOrder yields event OrderShipped is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -161,7 +161,7 @@ entity FulfillmentOrder as router is {
       |Marks order as shipped.
     }
   }
-  command UpdateShipmentStatus is {
+  command UpdateShipmentStatus yields event ShipmentStatusUpdated is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -192,7 +192,7 @@ entity FulfillmentOrder as router is {
       |Updates in-transit shipment status.
     }
   }
-  command ConfirmDelivery is {
+  command ConfirmDelivery yields event DeliveryConfirmed is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -217,7 +217,7 @@ entity FulfillmentOrder as router is {
       |Confirms order delivery.
     }
   }
-  command FailDelivery is {
+  command FailDelivery yields event DeliveryFailed is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -242,7 +242,7 @@ entity FulfillmentOrder as router is {
       |Records a failed delivery attempt.
     }
   }
-  command CancelFulfillment is {
+  command CancelFulfillment yields event FulfillmentCancelled is {
     orderId: FulfillmentOrderId with {
       briefly "Order ID"
       described as {
@@ -306,6 +306,12 @@ entity FulfillmentOrder as router is {
         |Allocation time.
       }
     }
+    pickTasks: PickTask+ with {
+      briefly "pickTasks"
+      described as {
+        |What the command supplied for pickTasks.
+      }
+    }
   } with {
     briefly "Inventory allocated"
     described as {
@@ -360,6 +366,12 @@ entity FulfillmentOrder as router is {
       briefly "Packed"
       described as {
         |Pack time.
+      }
+    }
+    packages: PackageInfo+ with {
+      briefly "packages"
+      described as {
+        |What the command supplied for packages.
       }
     }
   } with {
@@ -481,6 +493,9 @@ entity FulfillmentOrder as router is {
         |Delivery confirmation.
       }
     }
+    shipmentId: ShipmentId with {
+      briefly "Shipment id"
+    }
   } with {
     briefly "Delivery confirmed"
     described as {
@@ -587,10 +602,59 @@ entity FulfillmentOrder as router is {
         |Creation time.
       }
     }
+    picks: ItemPicked* with {
+      briefly "picks"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    shipmentId: ShipmentId? with {
+      briefly "shipmentId"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lastKnownLocation: String(1,200)? with {
+      briefly "lastKnownLocation"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    deliveryFailures: DeliveryFailed* with {
+      briefly "deliveryFailures"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active order state"
     described as {
       |State for an active fulfillment order.
+    }
+  }
+  record CancelledStateData is {
+    orderId: FulfillmentOrderId with {
+      briefly "Order"
+      described as {
+        |Order ID.
+      }
+    }
+    cancellationReason: String(1,500) with {
+      briefly "cancellationReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    cancelledAt: TimeStamp with {
+      briefly "cancelledAt"
+      described as {
+        |When FulfillmentCancelled happened.
+      }
+    }
+  } with {
+    briefly "CancelledState data"
+    described as {
+      |The fulfillmentorder while it is in CancelledState.
     }
   }
   record DeliveredStateData is {
@@ -621,8 +685,70 @@ entity FulfillmentOrder as router is {
   state ActiveState of record FulfillmentOrder.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on confirmDelivery: command ConfirmDelivery is {
-        morph entity FulfillmentContext.FulfillmentOrder to state FulfillmentContext.FulfillmentOrder.DeliveredState with record FulfillmentOrder.DeliveredStateData(orderId = confirmDelivery.orderId, confirmation = confirmDelivery.confirmation, shipmentId = confirmDelivery.shipmentId)
-        tell event DeliveryConfirmed(orderId = confirmDelivery.orderId, confirmation = confirmDelivery.confirmation) to entity FulfillmentContext.FulfillmentOrder
+        yield event DeliveryConfirmed(orderId = confirmDelivery.orderId, confirmation = confirmDelivery.confirmation, shipmentId = confirmDelivery.shipmentId)
+      }
+      on deliveryConfirmed: event DeliveryConfirmed is {
+        morph entity FulfillmentContext.FulfillmentOrder to state FulfillmentContext.FulfillmentOrder.DeliveredState with record FulfillmentOrder.DeliveredStateData(orderId = deliveryConfirmed.orderId, confirmation = deliveryConfirmed.confirmation, shipmentId = deliveryConfirmed.shipmentId)
+      }
+      on selectCarrier: command SelectCarrier is {
+        yield event CarrierSelected(orderId = selectCarrier.orderId, carrier = selectCarrier.carrier, selectedAt = system.now)
+      }
+      on carrierSelected: event CarrierSelected is {
+        set field FulfillmentOrder.ActiveState.selectedCarrier to carrierSelected.carrier
+      }
+      on createShippingLabel: command CreateShippingLabel is {
+        yield event ShippingLabelCreated(orderId = createShippingLabel.orderId, tracking = createShippingLabel.tracking, createdAt = system.now)
+      }
+      on shippingLabelCreated: event ShippingLabelCreated is {
+        set field FulfillmentOrder.ActiveState.shipmentTracking to shippingLabelCreated.tracking
+      }
+      on failDelivery: command FailDelivery is {
+        yield event DeliveryFailed(orderId = failDelivery.orderId, reason = failDelivery.reason, failedAt = failDelivery.failedAt)
+      }
+      on deliveryFailed: event DeliveryFailed is {
+        append deliveryFailed to field FulfillmentOrder.ActiveState.deliveryFailures
+        set field FulfillmentOrder.ActiveState.status to FulfillmentStatus.FailedDelivery
+      }
+      on cancelFulfillment: command CancelFulfillment is {
+        yield event FulfillmentCancelled(orderId = cancelFulfillment.orderId, reason = cancelFulfillment.reason, cancelledAt = system.now)
+      }
+      on fulfillmentCancelled: event FulfillmentCancelled is {
+        morph entity FulfillmentContext.FulfillmentOrder to state FulfillmentContext.FulfillmentOrder.CancelledState with record FulfillmentOrder.CancelledStateData(orderId = ActiveStateData.orderId, cancellationReason = fulfillmentCancelled.reason, cancelledAt = fulfillmentCancelled.cancelledAt)
+      }
+      on allocateInventory: command AllocateInventory is {
+        yield event InventoryAllocated(orderId = allocateInventory.orderId, taskCount = count of allocateInventory.pickTasks, allocatedAt = system.now, pickTasks = allocateInventory.pickTasks)
+      }
+      on inventoryAllocated: event InventoryAllocated is {
+        set field FulfillmentOrder.ActiveState.assignedPickTasks to inventoryAllocated.pickTasks
+        set field FulfillmentOrder.ActiveState.status to FulfillmentStatus.Allocated
+      }
+      on recordPickCompletion: command RecordPickCompletion is {
+        yield event ItemPicked(orderId = recordPickCompletion.orderId, sku = recordPickCompletion.sku, pickedQuantity = recordPickCompletion.pickedQuantity, pickedAt = system.now)
+      }
+      on itemPicked: event ItemPicked is {
+        append itemPicked to field FulfillmentOrder.ActiveState.picks
+        set field FulfillmentOrder.ActiveState.status to FulfillmentStatus.Picking
+      }
+      on packOrder: command PackOrder is {
+        yield event OrderPacked(orderId = packOrder.orderId, packageCount = count of packOrder.packages, packedAt = system.now, packages = packOrder.packages)
+      }
+      on orderPacked: event OrderPacked is {
+        set field FulfillmentOrder.ActiveState.packedPackages to orderPacked.packages
+        set field FulfillmentOrder.ActiveState.status to FulfillmentStatus.Packed
+      }
+      on shipOrder: command ShipOrder is {
+        yield event OrderShipped(orderId = shipOrder.orderId, shipmentId = shipOrder.shipmentId, shippedAt = shipOrder.shippedAt)
+      }
+      on orderShipped: event OrderShipped is {
+        set field FulfillmentOrder.ActiveState.shipmentId to orderShipped.shipmentId
+        set field FulfillmentOrder.ActiveState.status to FulfillmentStatus.Shipped
+      }
+      on updateShipmentStatus: command UpdateShipmentStatus is {
+        yield event ShipmentStatusUpdated(orderId = updateShipmentStatus.orderId, currentLocation = updateShipmentStatus.currentLocation, updatedAt = updateShipmentStatus.updatedAt)
+      }
+      on shipmentStatusUpdated: event ShipmentStatusUpdated is {
+        set field FulfillmentOrder.ActiveState.lastKnownLocation to shipmentStatusUpdated.currentLocation
+        set field FulfillmentOrder.ActiveState.status to FulfillmentStatus.InTransit
       }
     } with {
       briefly "While ActiveState"
@@ -634,6 +760,12 @@ entity FulfillmentOrder as router is {
     briefly "Active state"
     described as {
       |The entity in Active state.
+    }
+  }
+  state CancelledState of record FulfillmentOrder.CancelledStateData with {
+    briefly "CancelledState state"
+    described as {
+      |Entered from ActiveState by FulfillmentCancelled. Nothing is accepted here.
     }
   }
   state DeliveredState of record FulfillmentOrder.DeliveredStateData with {
@@ -669,72 +801,12 @@ entity FulfillmentOrder as router is {
     }
   }
   handler FulfillmentOrderHandler is {
-    on init(orderInfo: type FulfillmentOrderInfo) is {
-      morph entity FulfillmentContext.FulfillmentOrder to state FulfillmentContext.FulfillmentOrder.ActiveState with record FulfillmentOrder.ActiveStateData(orderId = self.id, orderInfo = orderInfo, status = prompt("the status of this active state data"), assignedPickTasks = empty, packedPackages = empty, selectedCarrier = empty, shipmentTracking = empty, createdAt = prompt("the created at of this active state data"))
-      tell event FulfillmentOrderCreated(orderId = self.id, orderInfo = orderInfo, createdAt = prompt("the created at of this fulfillment order created")) to entity FulfillmentContext.FulfillmentOrder
+    on init(orderInfo: type FulfillmentOrderInfo, createdAt: TimeStamp) is {
+      morph entity FulfillmentContext.FulfillmentOrder to state FulfillmentContext.FulfillmentOrder.ActiveState with record FulfillmentOrder.ActiveStateData(orderId = self.id, orderInfo = orderInfo, status = prompt("the status of this active state data"), assignedPickTasks = empty, packedPackages = empty, selectedCarrier = empty, shipmentTracking = empty, createdAt = createdAt, picks = empty, shipmentId = empty, lastKnownLocation = empty, deliveryFailures = empty)
+      send event FulfillmentOrderCreated(orderId = self.id, orderInfo = orderInfo, createdAt = createdAt) to outlet FulfillmentContext.FulfillmentOrder.FulfillmentOrderEvents2
     }
     on getFulfillmentOrder: query GetFulfillmentOrder is {
       reply result FulfillmentOrderResult(fulfillmentOrderId = getFulfillmentOrder.fulfillmentOrderId)
-    }
-    on allocateInventory: command AllocateInventory is {
-      tell event InventoryAllocated(orderId = allocateInventory.orderId, taskCount = prompt("the task count of this inventory allocated"), allocatedAt = system.now) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on recordPickCompletion: command RecordPickCompletion is {
-      tell event ItemPicked(orderId = recordPickCompletion.orderId, sku = recordPickCompletion.sku, pickedQuantity = recordPickCompletion.pickedQuantity, pickedAt = system.now) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on packOrder: command PackOrder is {
-      tell event OrderPacked(orderId = packOrder.orderId, packageCount = prompt("the package count of this order packed"), packedAt = system.now) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on selectCarrier: command SelectCarrier is {
-      tell event CarrierSelected(orderId = selectCarrier.orderId, carrier = selectCarrier.carrier, selectedAt = system.now) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on createShippingLabel: command CreateShippingLabel is {
-      tell event ShippingLabelCreated(orderId = createShippingLabel.orderId, tracking = createShippingLabel.tracking, createdAt = system.now) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on shipOrder: command ShipOrder is {
-      tell event OrderShipped(orderId = shipOrder.orderId, shipmentId = shipOrder.shipmentId, shippedAt = shipOrder.shippedAt) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on updateShipmentStatus: command UpdateShipmentStatus is {
-      tell event ShipmentStatusUpdated(orderId = updateShipmentStatus.orderId, currentLocation = updateShipmentStatus.currentLocation, updatedAt = updateShipmentStatus.updatedAt) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on failDelivery: command FailDelivery is {
-      tell event DeliveryFailed(orderId = failDelivery.orderId, reason = failDelivery.reason, failedAt = failDelivery.failedAt) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on cancelFulfillment: command CancelFulfillment is {
-      tell event FulfillmentCancelled(orderId = cancelFulfillment.orderId, reason = cancelFulfillment.reason, cancelledAt = system.now) to entity FulfillmentContext.FulfillmentOrder
-    }
-    on carrierSelected: event CarrierSelected is {
-      do "apply CarrierSelected to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on deliveryConfirmed: event DeliveryConfirmed is {
-      do "apply DeliveryConfirmed to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on deliveryFailed: event DeliveryFailed is {
-      do "apply DeliveryFailed to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on fulfillmentCancelled: event FulfillmentCancelled is {
-      do "apply FulfillmentCancelled to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on fulfillmentOrderCreated: event FulfillmentOrderCreated is {
-      do "apply FulfillmentOrderCreated to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on inventoryAllocated: event InventoryAllocated is {
-      do "apply InventoryAllocated to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on itemPicked: event ItemPicked is {
-      do "apply ItemPicked to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on orderPacked: event OrderPacked is {
-      do "apply OrderPacked to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on orderShipped: event OrderShipped is {
-      do "apply OrderShipped to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on shipmentStatusUpdated: event ShipmentStatusUpdated is {
-      do "apply ShipmentStatusUpdated to the fulfillmentOrder so it can be persisted and replayed"
-    }
-    on shippingLabelCreated: event ShippingLabelCreated is {
-      do "apply ShippingLabelCreated to the fulfillmentOrder so it can be persisted and replayed"
     }
   } with {
     briefly "Processes fulfillment order commands"

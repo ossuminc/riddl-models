@@ -126,41 +126,41 @@ context ForecastContext as router is {
       forward getForecast to outlet ForecastContext.ForecastQueriesOut
     }
     on createForecast: command ForecastContext.CreateForecast is {
-      let newForecast = create entity ForecastContext.Forecast(name = createForecast.name, horizon = createForecast.horizon, method = createForecast.method)
+      let newForecast = create entity ForecastContext.Forecast(name = createForecast.name, horizon = createForecast.horizon, method = createForecast.method, createdAt = system.now)
       log newForecast
     }
     on generateStatisticalForecast: command Forecast.GenerateStatisticalForecast is {
-      send generateStatisticalForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward generateStatisticalForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on addLocationForecast: command Forecast.AddLocationForecast is {
-      send addLocationForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward addLocationForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on adjustForecast: command Forecast.AdjustForecast is {
-      send adjustForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward adjustForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on addConsensusInput: command Forecast.AddConsensusInput is {
-      send addConsensusInput to outlet ForecastContext.ForecastCommandStreamOut
+      forward addConsensusInput to outlet ForecastContext.ForecastCommandStreamOut
     }
     on submitForReview: command Forecast.SubmitForReview is {
-      send submitForReview to outlet ForecastContext.ForecastCommandStreamOut
+      forward submitForReview to outlet ForecastContext.ForecastCommandStreamOut
     }
     on approveForecast: command Forecast.ApproveForecast is {
-      send approveForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward approveForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on activateForecast: command Forecast.ActivateForecast is {
-      send activateForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward activateForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on recordActuals: command Forecast.RecordActuals is {
-      send recordActuals to outlet ForecastContext.ForecastCommandStreamOut
+      forward recordActuals to outlet ForecastContext.ForecastCommandStreamOut
     }
     on calculateAccuracy: command Forecast.CalculateAccuracy is {
-      send calculateAccuracy to outlet ForecastContext.ForecastCommandStreamOut
+      forward calculateAccuracy to outlet ForecastContext.ForecastCommandStreamOut
     }
     on supersedeForecast: command Forecast.SupersedeForecast is {
-      send supersedeForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward supersedeForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on archiveForecast: command Forecast.ArchiveForecast is {
-      send archiveForecast to outlet ForecastContext.ForecastCommandStreamOut
+      forward archiveForecast to outlet ForecastContext.ForecastCommandStreamOut
     }
     on forecastResult: result Forecast.ForecastResult is {
       send forecastResult to outlet ForecastContext.ForecastResultStreamOut
@@ -178,7 +178,8 @@ context ForecastContext as router is {
   }
   connector 'ForecastCommand Stream Intake' is from outlet ForecastContext.ForecastCommandStreamOut to inlet ForecastContext.Forecast.ForecastCommands
   connector 'ForecastResult Stream Egress' is from outlet ForecastContext.Forecast.ForecastReplies to inlet ForecastContext.ForecastResultStreamIn
-  adaptor FromERPIntegration from context ERPIntegration as flow is { 
+  adaptor FromERPIntegration from context ERPIntegration as merge is { 
+    inlet ForecastAnswers is type ForecastEvent
     inlet FromERPIntegrationIn is type ERPIntegration.ERPIntegrationEvent
     outlet FromERPIntegrationToForecastContext is type ForecastContext.FromERPIntegrationCommand
     handler FromERPIntegrationHandler is {
@@ -191,6 +192,12 @@ context ForecastContext as router is {
       }
       on actualDemandReported: event ERPIntegration.ActualDemandReported is {
         send command Forecast.RecordActuals(forecastId = actualDemandReported.forecastId, actuals = actualDemandReported.actuals) to outlet ForecastContext.FromERPIntegration.FromERPIntegrationToForecastContext
+      }
+      on statisticalForecastGenerated: event Forecast.StatisticalForecastGenerated is {
+        log statisticalForecastGenerated
+      }
+      on actualsRecorded: event Forecast.ActualsRecorded is {
+        log actualsRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromERPIntegration"
@@ -332,7 +339,8 @@ context ForecastContext as router is {
       |The model's side of the MarketIntelligence conversation.
     }
   }
-  adaptor FromSalesInput from context SalesInput as flow is { 
+  adaptor FromSalesInput from context SalesInput as merge is { 
+    inlet ForecastAnswers is event Forecast.ConsensusInputAdded
     inlet FromSalesInputIn is type SalesInput.SalesInputEvent
     outlet FromSalesInputToForecastContext is command Forecast.AddConsensusInput
     handler FromSalesInputHandler is {
@@ -342,6 +350,9 @@ context ForecastContext as router is {
       }
       on salesForecastRequested: event SalesInput.SalesForecastRequested is {
         do "sales has the request; the forecast that raised it was recorded here"
+      }
+      on consensusInputAdded: event Forecast.ConsensusInputAdded is {
+        log consensusInputAdded
       }
       on other is {
         error "Unexpected message for adaptor FromSalesInput"
@@ -1085,7 +1096,11 @@ context ForecastContext as router is {
       |Union of Forecast events for streaming.
     }
   }
+  connector 'FromERPIntegration Forecast Answers' is from outlet ForecastContext.ForecastEventSplit.ForecastEventSplitToFromERPIntegration to inlet ForecastContext.FromERPIntegration.ForecastAnswers
+  connector 'FromSalesInput Forecast Answers' is from outlet ForecastContext.ForecastEventSplit.ForecastEventSplitToFromSalesInput to inlet ForecastContext.FromSalesInput.ForecastAnswers
   streamlet ForecastEventSplit as split is {
+    outlet ForecastEventSplitToFromERPIntegration is type ForecastEvent
+    outlet ForecastEventSplitToFromSalesInput is event Forecast.ConsensusInputAdded
     outlet ForecastEventSplitToToSalesInput is type ForecastEvent
     outlet ForecastEventSplitToToMarketIntelligence is type ForecastEvent
     outlet ForecastEventSplitToToForecastingEngine is type ForecastEvent
@@ -1101,6 +1116,7 @@ context ForecastContext as router is {
         send forecastCreated to outlet ForecastEventSplitToToERPIntegration
       }
       on statisticalForecastGenerated: event Forecast.StatisticalForecastGenerated is {
+        send statisticalForecastGenerated to outlet ForecastEventSplitToFromERPIntegration
         send statisticalForecastGenerated to outlet ForecastEventSplitToForecastAnalytics
       }
       on locationForecastAdded: event Forecast.LocationForecastAdded is {
@@ -1110,6 +1126,7 @@ context ForecastContext as router is {
         send forecastAdjusted to outlet ForecastEventSplitToForecastAnalytics
       }
       on consensusInputAdded: event Forecast.ConsensusInputAdded is {
+        send consensusInputAdded to outlet ForecastEventSplitToFromSalesInput
         send consensusInputAdded to outlet ForecastEventSplitToForecastAnalytics
       }
       on forecastSubmittedForReview: event Forecast.ForecastSubmittedForReview is {
@@ -1123,6 +1140,7 @@ context ForecastContext as router is {
         send forecastActivated to outlet ForecastEventSplitToForecastAnalytics
       }
       on actualsRecorded: event Forecast.ActualsRecorded is {
+        send actualsRecorded to outlet ForecastEventSplitToFromERPIntegration
         send actualsRecorded to outlet ForecastEventSplitToForecastAnalytics
       }
       on accuracyCalculated: event Forecast.AccuracyCalculated is {

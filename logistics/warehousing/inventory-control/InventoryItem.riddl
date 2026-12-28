@@ -1,5 +1,5 @@
 // Inventory Control - InventoryItem Entity
-entity InventoryItem as router is {
+event-sourced entity InventoryItem as router is {
   type InventoryItemCommand is one of {
     InventoryItem.AdjustQuantity or InventoryItem.ReserveStock or InventoryItem.ReleaseReservation or InventoryItem.RecordCycleCount or InventoryItem.RelocateItem or InventoryItem.TriggerReplenishment or InventoryItem.QuarantineStock or InventoryItem.DeactivateItem or InventoryItem.RecordProductInfo
   } with {
@@ -23,7 +23,7 @@ entity InventoryItem as router is {
   }
   inlet InventoryItemCommands is type InventoryItemCommand
   outlet InventoryItemEvents2 is type InventoryItemEvent
-  command AdjustQuantity is {
+  command AdjustQuantity yields event QuantityAdjusted is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -54,13 +54,19 @@ entity InventoryItem as router is {
         |Adjustment notes.
       }
     }
+    adjustmentId: UUID with {
+      briefly "Adjustment ID"
+      described as {
+        |The identifier the caller mints for the adjustment.
+      }
+    }
   } with {
     briefly "Adjust quantity"
     described as {
       |Adjusts inventory quantity.
     }
   }
-  command ReserveStock is {
+  command ReserveStock yields event StockReserved is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -85,7 +91,7 @@ entity InventoryItem as router is {
       |Reserves inventory for an order.
     }
   }
-  command ReleaseReservation is {
+  command ReleaseReservation yields event ReservationReleased is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -110,7 +116,7 @@ entity InventoryItem as router is {
       |Releases reserved inventory.
     }
   }
-  command RecordCycleCount is {
+  command RecordCycleCount yields event CycleCountRecorded is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -135,7 +141,7 @@ entity InventoryItem as router is {
       |Records a cycle count result.
     }
   }
-  command RelocateItem is {
+  command RelocateItem yields event ItemRelocated is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -160,7 +166,7 @@ entity InventoryItem as router is {
       |Moves item to a new bin location.
     }
   }
-  command TriggerReplenishment is {
+  command TriggerReplenishment yields event ReplenishmentTriggered is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -185,7 +191,7 @@ entity InventoryItem as router is {
       |Triggers replenishment request.
     }
   }
-  command QuarantineStock is {
+  command QuarantineStock yields event StockQuarantined is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -210,7 +216,7 @@ entity InventoryItem as router is {
       |Places stock in quarantine.
     }
   }
-  command DeactivateItem is {
+  command DeactivateItem yields event ItemDeactivated is {
     itemId: InventoryItemId with {
       briefly "Item ID"
       described as {
@@ -229,7 +235,7 @@ entity InventoryItem as router is {
       |Deactivates an inventory item.
     }
   }
-  command RecordProductInfo is {
+  command RecordProductInfo yields event ProductInfoRecorded is {
     itemId: InventoryItemId with {
       briefly "inventory item addressed"
       described as {
@@ -603,6 +609,18 @@ entity InventoryItem as router is {
         |Creation time.
       }
     }
+    replenishments: ReplenishmentTriggered* with {
+      briefly "replenishments"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    productInfo: ProductInfoRecorded? with {
+      briefly "productInfo"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active item state"
     described as {
@@ -637,8 +655,60 @@ entity InventoryItem as router is {
   state ActiveItem of record InventoryItem.ActiveItemData is {
     initial handler ActiveItemHandler is {
       on deactivateItem: command DeactivateItem is {
-        morph entity InventoryControlContext.InventoryItem to state InventoryControlContext.InventoryItem.InactiveItem with record InventoryItem.InactiveItemData(itemId = deactivateItem.itemId, deactivationReason = deactivateItem.deactivationReason, deactivatedAt = system.now)
-        tell event ItemDeactivated(itemId = deactivateItem.itemId, deactivationReason = deactivateItem.deactivationReason, deactivatedAt = system.now) to entity InventoryControlContext.InventoryItem
+        yield event ItemDeactivated(itemId = deactivateItem.itemId, deactivationReason = deactivateItem.deactivationReason, deactivatedAt = system.now)
+      }
+      on itemDeactivated: event ItemDeactivated is {
+        morph entity InventoryControlContext.InventoryItem to state InventoryControlContext.InventoryItem.InactiveItem with record InventoryItem.InactiveItemData(itemId = itemDeactivated.itemId, deactivationReason = itemDeactivated.deactivationReason, deactivatedAt = itemDeactivated.deactivatedAt)
+      }
+      on adjustQuantity: command AdjustQuantity is {
+        yield event QuantityAdjusted(itemId = adjustQuantity.itemId, adjustment = record AdjustmentRecord(adjustmentId = adjustQuantity.adjustmentId, reason = adjustQuantity.reason, previousQty = ActiveItemData.quantities.available, newQty = adjustQuantity.newQty, adjustedBy = adjustQuantity.adjustedBy, adjustedAt = system.now, notes = adjustQuantity.notes), adjustedAt = system.now)
+      }
+      on quantityAdjusted: event QuantityAdjusted is {
+        append quantityAdjusted.adjustment to field InventoryItem.ActiveItem.adjustments
+        set field InventoryItem.ActiveItem.quantities to record QuantityOnHand(available = quantityAdjusted.adjustment.newQty, reserved = ActiveItemData.quantities.reserved, damaged = ActiveItemData.quantities.damaged, quarantined = ActiveItemData.quantities.quarantined, inTransit = ActiveItemData.quantities.inTransit)
+      }
+      on recordCycleCount: command RecordCycleCount is {
+        yield event CycleCountRecorded(itemId = recordCycleCount.itemId, countResult = recordCycleCount.countResult, recordedAt = system.now)
+      }
+      on cycleCountRecorded: event CycleCountRecorded is {
+        set field InventoryItem.ActiveItem.quantities to record QuantityOnHand(available = cycleCountRecorded.countResult.actualQty, reserved = ActiveItemData.quantities.reserved, damaged = ActiveItemData.quantities.damaged, quarantined = ActiveItemData.quantities.quarantined, inTransit = ActiveItemData.quantities.inTransit)
+        set field InventoryItem.ActiveItem.lastCountedAt to cycleCountRecorded.countResult.countedAt
+      }
+      on relocateItem: command RelocateItem is {
+        yield event ItemRelocated(itemId = relocateItem.itemId, newBinLocation = relocateItem.newBinLocation, oldBinLocation = ActiveItemData.itemInfo.binLocation, relocatedAt = system.now)
+      }
+      on itemRelocated: event ItemRelocated is {
+        set field InventoryItem.ActiveItem.itemInfo to record InventoryItemInfo(itemId = ActiveItemData.itemInfo.itemId, productId = ActiveItemData.itemInfo.productId, warehouseId = ActiveItemData.itemInfo.warehouseId, binLocation = itemRelocated.newBinLocation, unitOfMeasure = ActiveItemData.itemInfo.unitOfMeasure, reorderPoint = ActiveItemData.itemInfo.reorderPoint, reorderQuantity = ActiveItemData.itemInfo.reorderQuantity)
+      }
+      on triggerReplenishment: command TriggerReplenishment is {
+        yield event ReplenishmentTriggered(itemId = triggerReplenishment.itemId, quantity = triggerReplenishment.quantity, priority = triggerReplenishment.priority, triggeredAt = system.now)
+      }
+      on replenishmentTriggered: event ReplenishmentTriggered is {
+        append replenishmentTriggered to field InventoryItem.ActiveItem.replenishments
+      }
+      on releaseReservation: command ReleaseReservation is {
+        yield event ReservationReleased(itemId = releaseReservation.itemId, quantity = releaseReservation.quantity, orderId = releaseReservation.orderId, releasedAt = system.now)
+      }
+      on reservationReleased: event ReservationReleased is {
+        set field InventoryItem.ActiveItem.quantities to record QuantityOnHand(available = ActiveItemData.quantities.available + reservationReleased.quantity, reserved = ActiveItemData.quantities.reserved - reservationReleased.quantity, damaged = ActiveItemData.quantities.damaged, quarantined = ActiveItemData.quantities.quarantined, inTransit = ActiveItemData.quantities.inTransit)
+      }
+      on quarantineStock: command QuarantineStock is {
+        yield event StockQuarantined(itemId = quarantineStock.itemId, quantity = quarantineStock.quantity, quarantineReason = quarantineStock.quarantineReason, quarantinedAt = system.now)
+      }
+      on stockQuarantined: event StockQuarantined is {
+        set field InventoryItem.ActiveItem.quantities to record QuantityOnHand(available = ActiveItemData.quantities.available - stockQuarantined.quantity, reserved = ActiveItemData.quantities.reserved, damaged = ActiveItemData.quantities.damaged, quarantined = ActiveItemData.quantities.quarantined + stockQuarantined.quantity, inTransit = ActiveItemData.quantities.inTransit)
+      }
+      on reserveStock: command ReserveStock is {
+        yield event StockReserved(itemId = reserveStock.itemId, quantity = reserveStock.quantity, orderId = reserveStock.orderId, reservedAt = system.now)
+      }
+      on stockReserved: event StockReserved is {
+        set field InventoryItem.ActiveItem.quantities to record QuantityOnHand(available = ActiveItemData.quantities.available - stockReserved.quantity, reserved = ActiveItemData.quantities.reserved + stockReserved.quantity, damaged = ActiveItemData.quantities.damaged, quarantined = ActiveItemData.quantities.quarantined, inTransit = ActiveItemData.quantities.inTransit)
+      }
+      on recordProductInfo: command RecordProductInfo is {
+        yield event ProductInfoRecorded(itemId = recordProductInfo.itemId, productId = recordProductInfo.productId, productName = recordProductInfo.productName, sku = recordProductInfo.sku, recordedAt = system.now)
+      }
+      on productInfoRecorded: event ProductInfoRecorded is {
+        set field InventoryItem.ActiveItem.productInfo to productInfoRecorded
       }
     } with {
       briefly "While ActiveItem"
@@ -685,66 +755,12 @@ entity InventoryItem as router is {
     }
   }
   handler InventoryItemHandler is {
-    on init(itemInfo: type InventoryItemInfo, initialQty: Natural) is {
-      morph entity InventoryControlContext.InventoryItem to state InventoryControlContext.InventoryItem.ActiveItem with record InventoryItem.ActiveItemData(itemId = self.id, itemInfo = itemInfo, quantities = prompt("the quantities of this active item data"), status = prompt("the status of this active item data"), adjustments = empty, lastCountedAt = empty, createdAt = prompt("the created at of this active item data"))
-      tell event InventoryItemCreated(itemId = self.id, itemInfo = itemInfo, initialQty = initialQty, createdAt = prompt("the created at of this inventory item created")) to entity InventoryControlContext.InventoryItem
+    on init(itemInfo: type InventoryItemInfo, initialQty: Natural, createdAt: TimeStamp) is {
+      morph entity InventoryControlContext.InventoryItem to state InventoryControlContext.InventoryItem.ActiveItem with record InventoryItem.ActiveItemData(itemId = self.id, itemInfo = itemInfo, quantities = prompt("the quantities of this active item data"), status = prompt("the status of this active item data"), adjustments = empty, lastCountedAt = empty, createdAt = createdAt, replenishments = empty, productInfo = empty)
+      send event InventoryItemCreated(itemId = self.id, itemInfo = itemInfo, initialQty = initialQty, createdAt = createdAt) to outlet InventoryControlContext.InventoryItem.InventoryItemEvents2
     }
     on getInventoryItem: query GetInventoryItem is {
       reply result InventoryItemResult(inventoryItemId = getInventoryItem.inventoryItemId)
-    }
-    on adjustQuantity: command AdjustQuantity is {
-      tell event QuantityAdjusted(itemId = adjustQuantity.itemId, adjustment = prompt("the adjustment of this quantity adjusted"), adjustedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on reserveStock: command ReserveStock is {
-      tell event StockReserved(itemId = reserveStock.itemId, quantity = reserveStock.quantity, orderId = reserveStock.orderId, reservedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on releaseReservation: command ReleaseReservation is {
-      tell event ReservationReleased(itemId = releaseReservation.itemId, quantity = releaseReservation.quantity, orderId = releaseReservation.orderId, releasedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on recordCycleCount: command RecordCycleCount is {
-      tell event CycleCountRecorded(itemId = recordCycleCount.itemId, countResult = recordCycleCount.countResult, recordedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on relocateItem: command RelocateItem is {
-      tell event ItemRelocated(itemId = relocateItem.itemId, newBinLocation = relocateItem.newBinLocation, oldBinLocation = prompt("the old bin location of this item relocated"), relocatedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on triggerReplenishment: command TriggerReplenishment is {
-      tell event ReplenishmentTriggered(itemId = triggerReplenishment.itemId, quantity = triggerReplenishment.quantity, priority = triggerReplenishment.priority, triggeredAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on quarantineStock: command QuarantineStock is {
-      tell event StockQuarantined(itemId = quarantineStock.itemId, quantity = quarantineStock.quantity, quarantineReason = quarantineStock.quarantineReason, quarantinedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on recordProductInfo: command RecordProductInfo is {
-      tell event ProductInfoRecorded(itemId = recordProductInfo.itemId, productId = recordProductInfo.productId, productName = recordProductInfo.productName, sku = recordProductInfo.sku, recordedAt = system.now) to entity InventoryControlContext.InventoryItem
-    }
-    on cycleCountRecorded: event CycleCountRecorded is {
-      do "apply CycleCountRecorded to the inventoryItem so it can be persisted and replayed"
-    }
-    on inventoryItemCreated: event InventoryItemCreated is {
-      do "apply InventoryItemCreated to the inventoryItem so it can be persisted and replayed"
-    }
-    on itemDeactivated: event ItemDeactivated is {
-      do "apply ItemDeactivated to the inventoryItem so it can be persisted and replayed"
-    }
-    on itemRelocated: event ItemRelocated is {
-      do "apply ItemRelocated to the inventoryItem so it can be persisted and replayed"
-    }
-    on quantityAdjusted: event QuantityAdjusted is {
-      do "apply QuantityAdjusted to the inventoryItem so it can be persisted and replayed"
-    }
-    on replenishmentTriggered: event ReplenishmentTriggered is {
-      do "apply ReplenishmentTriggered to the inventoryItem so it can be persisted and replayed"
-    }
-    on reservationReleased: event ReservationReleased is {
-      do "apply ReservationReleased to the inventoryItem so it can be persisted and replayed"
-    }
-    on stockQuarantined: event StockQuarantined is {
-      do "apply StockQuarantined to the inventoryItem so it can be persisted and replayed"
-    }
-    on stockReserved: event StockReserved is {
-      do "apply StockReserved to the inventoryItem so it can be persisted and replayed"
-    }
-    on productInfoRecorded: event ProductInfoRecorded is {
-      do "apply ProductInfoRecorded to the inventory item so it can be persisted and replayed"
     }
   } with {
     briefly "Processes inventory item commands"

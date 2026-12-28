@@ -1,5 +1,5 @@
 // Returns Processing - Return Entity
-entity Return as router is {
+event-sourced entity Return as router is {
   type ReturnCommand is one of {
     Return.AuthorizeReturn or Return.GenerateLabel or Return.RecordShipment or Return.ReceiveReturn or Return.InspectItem or Return.ApproveReturn or Return.RejectReturn or Return.ProcessRefund or Return.DisposeItem or Return.RecordTrackingStatus
   } with {
@@ -23,7 +23,7 @@ entity Return as router is {
   }
   inlet ReturnCommands is type ReturnCommand
   outlet ReturnEvents2 is type ReturnEvent
-  command AuthorizeReturn is {
+  command AuthorizeReturn yields event ReturnAuthorized is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -48,7 +48,7 @@ entity Return as router is {
       |Authorizes the return.
     }
   }
-  command GenerateLabel is {
+  command GenerateLabel yields event LabelGenerated is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -67,7 +67,7 @@ entity Return as router is {
       |Generates return shipping label.
     }
   }
-  command RecordShipment is {
+  command RecordShipment yields event ShipmentRecorded is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -86,7 +86,7 @@ entity Return as router is {
       |Records return shipment.
     }
   }
-  command ReceiveReturn is {
+  command ReceiveReturn yields event ReturnReceived is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -111,7 +111,7 @@ entity Return as router is {
       |Records return receipt.
     }
   }
-  command InspectItem is {
+  command InspectItem yields event ItemInspected is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -136,7 +136,7 @@ entity Return as router is {
       |Records item inspection.
     }
   }
-  command ApproveReturn is {
+  command ApproveReturn yields event ReturnApproved is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -161,7 +161,7 @@ entity Return as router is {
       |Approves return for refund.
     }
   }
-  command RejectReturn is {
+  command RejectReturn yields event ReturnRejected is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -186,7 +186,7 @@ entity Return as router is {
       |Rejects the return.
     }
   }
-  command ProcessRefund is {
+  command ProcessRefund yields event RefundProcessed is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -211,7 +211,7 @@ entity Return as router is {
       |Processes the refund.
     }
   }
-  command DisposeItem is {
+  command DisposeItem yields event ItemDisposed is {
     returnId: ReturnId with {
       briefly "Return ID"
       described as {
@@ -236,7 +236,7 @@ entity Return as router is {
       |Disposes of returned item.
     }
   }
-  command RecordTrackingStatus is {
+  command RecordTrackingStatus yields event TrackingStatusRecorded is {
     returnId: ReturnId with {
       briefly "return addressed"
       described as {
@@ -611,10 +611,59 @@ entity Return as router is {
         |Request time.
       }
     }
+    dispositions: ItemDisposed* with {
+      briefly "dispositions"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    label: ReturnLabel? with {
+      briefly "label"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    receivedAt: TimeStamp? with {
+      briefly "receivedAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lastTrackingStatus: TrackingStatusRecorded? with {
+      briefly "lastTrackingStatus"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active return state"
     described as {
       |State for active return.
+    }
+  }
+  record RejectedStateData is {
+    returnId: ReturnId with {
+      briefly "Return"
+      described as {
+        |Return ID.
+      }
+    }
+    rejectionReason: String(1,500) with {
+      briefly "rejectionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    rejectedAt: TimeStamp with {
+      briefly "rejectedAt"
+      described as {
+        |When ReturnRejected happened.
+      }
+    }
+  } with {
+    briefly "RejectedState data"
+    described as {
+      |The return while it is in RejectedState.
     }
   }
   record CompletedStateData is {
@@ -650,11 +699,73 @@ entity Return as router is {
   }
   state ActiveState of record Return.ActiveStateData is {
     initial handler ActiveStateHandler is {
-      on command Return.ProcessRefund is {
-        let completedStateData: type Return.CompletedStateData = prompt("the completed state data that results from process refund")
-        morph entity ReturnsContext.Return to state ReturnsContext.Return.CompletedState with completedStateData
-        let refundProcessed: type RefundProcessed = prompt("the refund processed that results from process refund")
-        tell refundProcessed to entity ReturnsContext.Return
+      on processRefund: command Return.ProcessRefund is {
+        when ActiveStateData.approvedRefundInfo == empty then
+          error "a refund cannot be processed before the return is approved"
+        else
+          yield event RefundProcessed(returnId = processRefund.returnId, transactionId = processRefund.transactionId, processedAt = processRefund.processedAt)
+        end
+      }
+      on refundProcessed: event RefundProcessed is {
+        when ActiveStateData.approvedRefundInfo != empty then
+          morph entity ReturnsContext.Return to state ReturnsContext.Return.CompletedState with record Return.CompletedStateData(returnId = ActiveStateData.returnId, orderId = ActiveStateData.orderId, refundInfo = ActiveStateData.approvedRefundInfo, completedAt = refundProcessed.processedAt)
+        end
+      }
+      on inspectItem: command InspectItem is {
+        yield event ItemInspected(returnId = inspectItem.returnId, sku = inspectItem.sku, inspection = inspectItem.inspection)
+      }
+      on itemInspected: event ItemInspected is {
+        append itemInspected.inspection to field Return.ActiveState.inspections
+      }
+      on approveReturn: command ApproveReturn is {
+        yield event ReturnApproved(returnId = approveReturn.returnId, refundInfo = approveReturn.refundInfo, approvedAt = system.now)
+      }
+      on returnApproved: event ReturnApproved is {
+        set field Return.ActiveState.approvedRefundInfo to returnApproved.refundInfo
+      }
+      on authorizeReturn: command AuthorizeReturn is {
+        yield event ReturnAuthorized(returnId = authorizeReturn.returnId, rmaNumber = authorizeReturn.rmaNumber, authorizedAt = system.now)
+      }
+      on returnAuthorized: event ReturnAuthorized is {
+        set field Return.ActiveState.assignedRmaNumber to returnAuthorized.rmaNumber
+      }
+      on recordShipment: command RecordShipment is {
+        yield event ShipmentRecorded(returnId = recordShipment.returnId, tracking = recordShipment.tracking, recordedAt = system.now)
+      }
+      on shipmentRecorded: event ShipmentRecorded is {
+        set field Return.ActiveState.returnTracking to shipmentRecorded.tracking
+      }
+      on disposeItem: command DisposeItem is {
+        yield event ItemDisposed(returnId = disposeItem.returnId, sku = disposeItem.sku, disposition = disposeItem.disposition, disposedAt = system.now)
+      }
+      on itemDisposed: event ItemDisposed is {
+        append itemDisposed to field Return.ActiveState.dispositions
+      }
+      on generateLabel: command GenerateLabel is {
+        yield event LabelGenerated(returnId = generateLabel.returnId, label = generateLabel.label, generatedAt = system.now)
+      }
+      on labelGenerated: event LabelGenerated is {
+        set field Return.ActiveState.label to labelGenerated.label
+      }
+      on receiveReturn: command ReceiveReturn is {
+        yield event ReturnReceived(returnId = receiveReturn.returnId, receivedAt = receiveReturn.receivedAt)
+      }
+      on returnReceived: event ReturnReceived is {
+        set field Return.ActiveState.receivedAt to returnReceived.receivedAt
+        set field Return.ActiveState.status to ReturnStatus.Received
+      }
+      on rejectReturn: command RejectReturn is {
+        yield event ReturnRejected(returnId = rejectReturn.returnId, rejectionReason = rejectReturn.rejectionReason, rejectedAt = system.now)
+      }
+      on returnRejected: event ReturnRejected is {
+        morph entity ReturnsContext.Return to state ReturnsContext.Return.RejectedState with record Return.RejectedStateData(returnId = ActiveStateData.returnId, rejectionReason = returnRejected.rejectionReason, rejectedAt = returnRejected.rejectedAt)
+      }
+      on recordTrackingStatus: command RecordTrackingStatus is {
+        yield event TrackingStatusRecorded(returnId = recordTrackingStatus.returnId, shipmentStatus = recordTrackingStatus.shipmentStatus, lastLocation = recordTrackingStatus.lastLocation, recordedAt = system.now)
+      }
+      on trackingStatusRecorded: event TrackingStatusRecorded is {
+        set field Return.ActiveState.lastTrackingStatus to trackingStatusRecorded
+        set field Return.ActiveState.status to ReturnStatus.InTransit
       }
     } with {
       briefly "While ActiveState"
@@ -666,6 +777,12 @@ entity Return as router is {
     briefly "Active state"
     described as {
       |The entity in Active state.
+    }
+  }
+  state RejectedState of record Return.RejectedStateData with {
+    briefly "RejectedState state"
+    described as {
+      |Entered from ActiveState by ReturnRejected. Nothing is accepted here.
     }
   }
   state CompletedState of record Return.CompletedStateData with {
@@ -701,72 +818,12 @@ entity Return as router is {
     }
   }
   handler ReturnHandler is {
-    on init(orderId: type OrderId, customerId: UUID, items: type ReturnItem+) is {
-      morph entity ReturnsContext.Return to state ReturnsContext.Return.ActiveState with record Return.ActiveStateData(returnId = self.id, orderId = orderId, customerId = customerId, items = items, status = prompt("the status of this active state data"), assignedRmaNumber = empty, returnTracking = empty, inspections = empty, approvedRefundInfo = empty, requestedAt = prompt("the requested at of this active state data"))
-      tell event ReturnRequested(returnId = self.id, orderId = orderId, itemCount = prompt("the item count of this return requested"), requestedAt = prompt("the requested at of this return requested")) to entity ReturnsContext.Return
+    on init(orderId: type OrderId, customerId: UUID, items: type ReturnItem+, requestedAt: TimeStamp) is {
+      morph entity ReturnsContext.Return to state ReturnsContext.Return.ActiveState with record Return.ActiveStateData(returnId = self.id, orderId = orderId, customerId = customerId, items = items, status = prompt("the status of this active state data"), assignedRmaNumber = empty, returnTracking = empty, inspections = empty, approvedRefundInfo = empty, requestedAt = requestedAt, dispositions = empty, label = empty, receivedAt = empty, lastTrackingStatus = empty)
+      send event ReturnRequested(returnId = self.id, orderId = orderId, itemCount = prompt("the item count of this return requested"), requestedAt = requestedAt) to outlet ReturnsContext.Return.ReturnEvents2
     }
     on getReturn: query GetReturn is {
       reply result ReturnResult(returnId = getReturn.returnId)
-    }
-    on authorizeReturn: command AuthorizeReturn is {
-      tell event ReturnAuthorized(returnId = authorizeReturn.returnId, rmaNumber = authorizeReturn.rmaNumber, authorizedAt = system.now) to entity ReturnsContext.Return
-    }
-    on generateLabel: command GenerateLabel is {
-      tell event LabelGenerated(returnId = generateLabel.returnId, label = generateLabel.label, generatedAt = system.now) to entity ReturnsContext.Return
-    }
-    on recordShipment: command RecordShipment is {
-      tell event ShipmentRecorded(returnId = recordShipment.returnId, tracking = recordShipment.tracking, recordedAt = system.now) to entity ReturnsContext.Return
-    }
-    on receiveReturn: command ReceiveReturn is {
-      tell event ReturnReceived(returnId = receiveReturn.returnId, receivedAt = receiveReturn.receivedAt) to entity ReturnsContext.Return
-    }
-    on inspectItem: command InspectItem is {
-      tell event ItemInspected(returnId = inspectItem.returnId, sku = inspectItem.sku, inspection = inspectItem.inspection) to entity ReturnsContext.Return
-    }
-    on approveReturn: command ApproveReturn is {
-      tell event ReturnApproved(returnId = approveReturn.returnId, refundInfo = approveReturn.refundInfo, approvedAt = system.now) to entity ReturnsContext.Return
-    }
-    on rejectReturn: command RejectReturn is {
-      tell event ReturnRejected(returnId = rejectReturn.returnId, rejectionReason = rejectReturn.rejectionReason, rejectedAt = system.now) to entity ReturnsContext.Return
-    }
-    on disposeItem: command DisposeItem is {
-      tell event ItemDisposed(returnId = disposeItem.returnId, sku = disposeItem.sku, disposition = disposeItem.disposition, disposedAt = system.now) to entity ReturnsContext.Return
-    }
-    on recordTrackingStatus: command RecordTrackingStatus is {
-      tell event TrackingStatusRecorded(returnId = recordTrackingStatus.returnId, shipmentStatus = recordTrackingStatus.shipmentStatus, lastLocation = recordTrackingStatus.lastLocation, recordedAt = system.now) to entity ReturnsContext.Return
-    }
-    on itemDisposed: event ItemDisposed is {
-      do "apply ItemDisposed to the return so it can be persisted and replayed"
-    }
-    on itemInspected: event ItemInspected is {
-      do "apply ItemInspected to the return so it can be persisted and replayed"
-    }
-    on labelGenerated: event LabelGenerated is {
-      do "apply LabelGenerated to the return so it can be persisted and replayed"
-    }
-    on refundProcessed: event RefundProcessed is {
-      do "apply RefundProcessed to the return so it can be persisted and replayed"
-    }
-    on returnApproved: event ReturnApproved is {
-      do "apply ReturnApproved to the return so it can be persisted and replayed"
-    }
-    on returnAuthorized: event ReturnAuthorized is {
-      do "apply ReturnAuthorized to the return so it can be persisted and replayed"
-    }
-    on returnReceived: event ReturnReceived is {
-      do "apply ReturnReceived to the return so it can be persisted and replayed"
-    }
-    on returnRejected: event ReturnRejected is {
-      do "apply ReturnRejected to the return so it can be persisted and replayed"
-    }
-    on returnRequested: event ReturnRequested is {
-      do "apply ReturnRequested to the return so it can be persisted and replayed"
-    }
-    on shipmentRecorded: event ShipmentRecorded is {
-      do "apply ShipmentRecorded to the return so it can be persisted and replayed"
-    }
-    on trackingStatusRecorded: event TrackingStatusRecorded is {
-      do "apply TrackingStatusRecorded to the return so it can be persisted and replayed"
     }
   } with {
     briefly "Processes return commands"

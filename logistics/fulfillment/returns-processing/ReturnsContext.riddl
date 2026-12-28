@@ -115,38 +115,38 @@ context ReturnsContext as router is {
       forward getReturn to outlet ReturnsContext.ReturnQueriesOut
     }
     on recordTrackingStatus: command Return.RecordTrackingStatus is {
-      send recordTrackingStatus to outlet ReturnsContext.ReturnCommandStreamOut
+      forward recordTrackingStatus to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on requestReturn: command ReturnsContext.RequestReturn is {
-      let newReturn = create entity ReturnsContext.Return(orderId = requestReturn.orderId, customerId = requestReturn.customerId, items = requestReturn.items)
+      let newReturn = create entity ReturnsContext.Return(orderId = requestReturn.orderId, customerId = requestReturn.customerId, items = requestReturn.items, requestedAt = system.now)
       log newReturn
     }
     on authorizeReturn: command Return.AuthorizeReturn is {
-      send authorizeReturn to outlet ReturnsContext.ReturnCommandStreamOut
+      forward authorizeReturn to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on generateLabel: command Return.GenerateLabel is {
-      send generateLabel to outlet ReturnsContext.ReturnCommandStreamOut
+      forward generateLabel to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on recordShipment: command Return.RecordShipment is {
-      send recordShipment to outlet ReturnsContext.ReturnCommandStreamOut
+      forward recordShipment to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on receiveReturn: command Return.ReceiveReturn is {
-      send receiveReturn to outlet ReturnsContext.ReturnCommandStreamOut
+      forward receiveReturn to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on inspectItem: command Return.InspectItem is {
-      send inspectItem to outlet ReturnsContext.ReturnCommandStreamOut
+      forward inspectItem to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on approveReturn: command Return.ApproveReturn is {
-      send approveReturn to outlet ReturnsContext.ReturnCommandStreamOut
+      forward approveReturn to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on rejectReturn: command Return.RejectReturn is {
-      send rejectReturn to outlet ReturnsContext.ReturnCommandStreamOut
+      forward rejectReturn to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on processRefund: command Return.ProcessRefund is {
-      send processRefund to outlet ReturnsContext.ReturnCommandStreamOut
+      forward processRefund to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on disposeItem: command Return.DisposeItem is {
-      send disposeItem to outlet ReturnsContext.ReturnCommandStreamOut
+      forward disposeItem to outlet ReturnsContext.ReturnCommandStreamOut
     }
     on returnResult: result Return.ReturnResult is {
       send returnResult to outlet ReturnsContext.ReturnResultStreamOut
@@ -251,13 +251,17 @@ context ReturnsContext as router is {
       |The model's side of the InventoryManagement conversation.
     }
   }
-  adaptor FromPaymentGateway from context PaymentGateway as flow is { 
+  adaptor FromPaymentGateway from context PaymentGateway as merge is { 
+    inlet ReturnAnswers is event Return.RefundProcessed
     inlet FromPaymentGatewayIn is event PaymentGateway.RefundCompleted
     outlet FromPaymentGatewayToReturnsContext is command Return.ProcessRefund
     handler FromPaymentGatewayHandler is {
       on refundCompleted: event PaymentGateway.RefundCompleted is {
         let item0: type Return.ProcessRefund = prompt("translate the refundCompleted event into a ProcessRefund, money actually returned is what the return records as refunded")
         send item0 to outlet ReturnsContext.FromPaymentGateway.FromPaymentGatewayToReturnsContext
+      }
+      on refundProcessed: event Return.RefundProcessed is {
+        log refundProcessed
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentGateway"
@@ -301,13 +305,17 @@ context ReturnsContext as router is {
       |The model's side of the PaymentGateway conversation.
     }
   }
-  adaptor FromShippingCarrier from context ShippingCarrier as flow is { 
+  adaptor FromShippingCarrier from context ShippingCarrier as merge is { 
+    inlet ReturnAnswers is event Return.LabelGenerated
     inlet FromShippingCarrierIn is event ShippingCarrier.ReturnLabelCreated
     outlet FromShippingCarrierToReturnsContext is command Return.GenerateLabel
     handler FromShippingCarrierHandler is {
       on returnLabelCreated: event ShippingCarrier.ReturnLabelCreated is {
         let item0: type Return.GenerateLabel = prompt("translate the returnLabelCreated event into a GenerateLabel, the label the carrier creates is the one the return records for the customer")
         send item0 to outlet ReturnsContext.FromShippingCarrier.FromShippingCarrierToReturnsContext
+      }
+      on labelGenerated: event Return.LabelGenerated is {
+        log labelGenerated
       }
       on other is {
         error "Unexpected message for adaptor FromShippingCarrier"
@@ -338,6 +346,9 @@ context ReturnsContext as router is {
       on returnAuthorized: event Return.ReturnAuthorized is {
         let item0: type ShippingCarrier.CreateReturnLabel = prompt("translate the returnAuthorized event into a CreateReturnLabel, authorisation being what entitles the customer to ship back")
         send item0 to outlet ReturnsContext.ToShippingCarrier.ToShippingCarrierOut
+      }
+      on trackingStatusRecorded: event Return.TrackingStatusRecorded is {
+        log trackingStatusRecorded
       }
       on other is {
         error "Unexpected message for adaptor ToShippingCarrier"
@@ -982,7 +993,11 @@ context ReturnsContext as router is {
       |Union of Return events for streaming.
     }
   }
+  connector 'FromShippingCarrier Return Answers' is from outlet ReturnsContext.ReturnEventSplit.ReturnEventSplitToFromShippingCarrier to inlet ReturnsContext.FromShippingCarrier.ReturnAnswers
+  connector 'FromPaymentGateway Return Answers' is from outlet ReturnsContext.ReturnEventSplit.ReturnEventSplitToFromPaymentGateway to inlet ReturnsContext.FromPaymentGateway.ReturnAnswers
   streamlet ReturnEventSplit as split is {
+    outlet ReturnEventSplitToFromPaymentGateway is event Return.RefundProcessed
+    outlet ReturnEventSplitToFromShippingCarrier is event Return.LabelGenerated
     outlet ReturnEventSplitToToShippingCarrier is type ReturnEvent
     outlet ReturnEventSplitToToPaymentGateway is type ReturnEvent
     outlet ReturnEventSplitToToInventoryManagement is type ReturnEvent
@@ -999,6 +1014,7 @@ context ReturnsContext as router is {
         send returnAuthorized to outlet ReturnEventSplitToToShippingCarrier
       }
       on labelGenerated: event Return.LabelGenerated is {
+        send labelGenerated to outlet ReturnEventSplitToFromShippingCarrier
         send labelGenerated to outlet ReturnEventSplitToReturnsAnalytics
       }
       on shipmentRecorded: event Return.ShipmentRecorded is {
@@ -1024,6 +1040,7 @@ context ReturnsContext as router is {
         send returnRejected to outlet ReturnEventSplitToToCustomerNotification
       }
       on refundProcessed: event Return.RefundProcessed is {
+        send refundProcessed to outlet ReturnEventSplitToFromPaymentGateway
         send refundProcessed to outlet ReturnEventSplitToReturnsAnalytics
         send refundProcessed to outlet ReturnEventSplitToToCustomerNotification
       }
@@ -1032,6 +1049,7 @@ context ReturnsContext as router is {
         send itemDisposed to outlet ReturnEventSplitToToInventoryManagement
       }
       on trackingStatusRecorded: event Return.TrackingStatusRecorded is {
+        send trackingStatusRecorded to outlet ReturnEventSplitToToShippingCarrier
         send trackingStatusRecorded to outlet ReturnEventSplitToReturnsAnalytics
         send trackingStatusRecorded to outlet ReturnEventSplitToToInventoryManagement
       }

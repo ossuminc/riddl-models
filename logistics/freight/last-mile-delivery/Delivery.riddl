@@ -1,5 +1,5 @@
 // Last Mile Delivery - Delivery Entity
-entity Delivery as router is {
+event-sourced entity Delivery as router is {
   type DeliveryCommand is one of {
     Delivery.AssignToRoute or Delivery.MarkOutForDelivery or Delivery.UpdateETA or Delivery.AttemptDelivery or Delivery.CompleteDelivery or Delivery.FailDelivery or Delivery.RescheduleDelivery or Delivery.ReturnToSender
   } with {
@@ -23,7 +23,7 @@ entity Delivery as router is {
   }
   inlet DeliveryCommands is type DeliveryCommand
   outlet DeliveryEvents2 is type DeliveryEvent
-  command AssignToRoute is {
+  command AssignToRoute yields event AssignedToRoute is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -60,7 +60,7 @@ entity Delivery as router is {
       |Assigns delivery to route.
     }
   }
-  command MarkOutForDelivery is {
+  command MarkOutForDelivery yields event MarkedOutForDelivery is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -79,7 +79,7 @@ entity Delivery as router is {
       |Driver departed with package.
     }
   }
-  command UpdateETA is {
+  command UpdateETA yields event ETAUpdated is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -104,7 +104,7 @@ entity Delivery as router is {
       |Updates estimated arrival.
     }
   }
-  command AttemptDelivery is {
+  command AttemptDelivery yields event DeliveryAttempted is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -123,7 +123,7 @@ entity Delivery as router is {
       |Records delivery attempt.
     }
   }
-  command CompleteDelivery is {
+  command CompleteDelivery yields event DeliveryCompleted is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -142,7 +142,7 @@ entity Delivery as router is {
       |Marks delivery as complete.
     }
   }
-  command FailDelivery is {
+  command FailDelivery yields event DeliveryFailed is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -167,7 +167,7 @@ entity Delivery as router is {
       |Marks delivery as failed.
     }
   }
-  command RescheduleDelivery is {
+  command RescheduleDelivery yields event DeliveryRescheduled is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -192,7 +192,7 @@ entity Delivery as router is {
       |Reschedules for later attempt.
     }
   }
-  command ReturnToSender is {
+  command ReturnToSender yields event ReturnInitiated is {
     deliveryId: DeliveryId with {
       briefly "Delivery ID"
       described as {
@@ -547,10 +547,41 @@ entity Delivery as router is {
         |Creation time.
       }
     }
+    failures: DeliveryFailed* with {
+      briefly "failures"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active delivery state"
     described as {
       |In-progress delivery data.
+    }
+  }
+  record ReturningStateData is {
+    deliveryId: DeliveryId with {
+      briefly "Delivery"
+      described as {
+        |Delivery ID.
+      }
+    }
+    returnReason: String(1,500) with {
+      briefly "returnReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    initiatedAt: TimeStamp with {
+      briefly "initiatedAt"
+      described as {
+        |When ReturnInitiated happened.
+      }
+    }
+  } with {
+    briefly "ReturningState data"
+    described as {
+      |The delivery while it is in ReturningState.
     }
   }
   record CompletedStateData is {
@@ -581,8 +612,53 @@ entity Delivery as router is {
   state ActiveState of record Delivery.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on completeDelivery: command CompleteDelivery is {
-        morph entity DeliveryContext.Delivery to state DeliveryContext.Delivery.CompletedState with record Delivery.CompletedStateData(deliveryId = completeDelivery.deliveryId, proof = completeDelivery.proof, packageId = ActiveStateData.packageInfo.packageId)
-        tell event DeliveryCompleted(deliveryId = completeDelivery.deliveryId, proof = completeDelivery.proof) to entity DeliveryContext.Delivery
+        yield event DeliveryCompleted(deliveryId = completeDelivery.deliveryId, proof = completeDelivery.proof)
+      }
+      on deliveryCompleted: event DeliveryCompleted is {
+        morph entity DeliveryContext.Delivery to state DeliveryContext.Delivery.CompletedState with record Delivery.CompletedStateData(deliveryId = deliveryCompleted.deliveryId, proof = deliveryCompleted.proof, packageId = ActiveStateData.packageInfo.packageId)
+      }
+      on assignToRoute: command AssignToRoute is {
+        yield event AssignedToRoute(deliveryId = assignToRoute.deliveryId, routeId = assignToRoute.routeId, driver = assignToRoute.driver, stopNumber = assignToRoute.stopNumber, estimatedArrival = assignToRoute.estimatedArrival, assignedAt = system.now)
+      }
+      on assignedToRoute: event AssignedToRoute is {
+        set field Delivery.ActiveState.assignedDriver to assignedToRoute.driver
+      }
+      on attemptDelivery: command AttemptDelivery is {
+        yield event DeliveryAttempted(deliveryId = attemptDelivery.deliveryId, attempt = attemptDelivery.attempt)
+      }
+      on deliveryAttempted: event DeliveryAttempted is {
+        append deliveryAttempted.attempt to field Delivery.ActiveState.attempts
+      }
+      on rescheduleDelivery: command RescheduleDelivery is {
+        yield event DeliveryRescheduled(deliveryId = rescheduleDelivery.deliveryId, newWindow = rescheduleDelivery.newWindow, rescheduledAt = system.now)
+      }
+      on deliveryRescheduled: event DeliveryRescheduled is {
+        set field Delivery.ActiveState.requestedWindow to deliveryRescheduled.newWindow
+      }
+      on failDelivery: command FailDelivery is {
+        yield event DeliveryFailed(deliveryId = failDelivery.deliveryId, reason = failDelivery.reason, action = failDelivery.action, failedAt = system.now)
+      }
+      on deliveryFailed: event DeliveryFailed is {
+        append deliveryFailed to field Delivery.ActiveState.failures
+        set field Delivery.ActiveState.status to DeliveryStatus.Failed
+      }
+      on updateETA: command UpdateETA is {
+        yield event ETAUpdated(deliveryId = updateETA.deliveryId, newETA = updateETA.newETA, updatedAt = system.now)
+      }
+      on eTAUpdated: event ETAUpdated is {
+        set field Delivery.ActiveState.currentETA to eTAUpdated.newETA
+      }
+      on markOutForDelivery: command MarkOutForDelivery is {
+        yield event MarkedOutForDelivery(deliveryId = markOutForDelivery.deliveryId, departedAt = markOutForDelivery.departedAt)
+      }
+      on markedOutForDelivery: event MarkedOutForDelivery is {
+        set field Delivery.ActiveState.status to DeliveryStatus.OutForDelivery
+      }
+      on returnToSender: command ReturnToSender is {
+        yield event ReturnInitiated(deliveryId = returnToSender.deliveryId, reason = returnToSender.reason, initiatedAt = system.now)
+      }
+      on returnInitiated: event ReturnInitiated is {
+        morph entity DeliveryContext.Delivery to state DeliveryContext.Delivery.ReturningState with record Delivery.ReturningStateData(deliveryId = ActiveStateData.deliveryId, returnReason = returnInitiated.reason, initiatedAt = returnInitiated.initiatedAt)
       }
     } with {
       briefly "While ActiveState"
@@ -594,6 +670,12 @@ entity Delivery as router is {
     briefly "Active state"
     described as {
       |The entity in Active state.
+    }
+  }
+  state ReturningState of record Delivery.ReturningStateData with {
+    briefly "ReturningState state"
+    described as {
+      |Entered from ActiveState by ReturnInitiated. Nothing is accepted here.
     }
   }
   state CompletedState of record Delivery.CompletedStateData with {
@@ -629,60 +711,12 @@ entity Delivery as router is {
     }
   }
   handler DeliveryHandler is {
-    on init(packageInfo: type PackageInfo, customer: type CustomerInfo, address: type Address, deliveryType: type DeliveryType, priority: type DeliveryPriority, requestedWindow: type TimeWindow?) is {
-      morph entity DeliveryContext.Delivery to state DeliveryContext.Delivery.ActiveState with record Delivery.ActiveStateData(deliveryId = self.id, packageInfo = packageInfo, customer = customer, address = address, deliveryType = deliveryType, priority = priority, requestedWindow = requestedWindow, geocodedLocation = empty, status = prompt("the status of this active state data"), assignedRouteId = empty, assignedDriver = empty, assignedStopNumber = empty, currentETA = empty, attempts = empty, createdAt = prompt("the created at of this active state data"))
-      tell event DeliveryCreated(deliveryId = self.id, packageInfo = packageInfo, address = address, priority = priority, createdAt = prompt("the created at of this delivery created")) to entity DeliveryContext.Delivery
+    on init(packageInfo: type PackageInfo, customer: type CustomerInfo, address: type Address, deliveryType: type DeliveryType, priority: type DeliveryPriority, requestedWindow: type TimeWindow?, createdAt: TimeStamp) is {
+      morph entity DeliveryContext.Delivery to state DeliveryContext.Delivery.ActiveState with record Delivery.ActiveStateData(deliveryId = self.id, packageInfo = packageInfo, customer = customer, address = address, deliveryType = deliveryType, priority = priority, requestedWindow = requestedWindow, geocodedLocation = empty, status = prompt("the status of this active state data"), assignedRouteId = empty, assignedDriver = empty, assignedStopNumber = empty, currentETA = empty, attempts = empty, createdAt = createdAt, failures = empty)
+      send event DeliveryCreated(deliveryId = self.id, packageInfo = packageInfo, address = address, priority = priority, createdAt = createdAt) to outlet DeliveryContext.Delivery.DeliveryEvents2
     }
     on getDelivery: query GetDelivery is {
       reply result DeliveryResult(deliveryId = getDelivery.deliveryId)
-    }
-    on assignToRoute: command AssignToRoute is {
-      tell event AssignedToRoute(deliveryId = assignToRoute.deliveryId, routeId = assignToRoute.routeId, driver = assignToRoute.driver, stopNumber = assignToRoute.stopNumber, estimatedArrival = assignToRoute.estimatedArrival, assignedAt = system.now) to entity DeliveryContext.Delivery
-    }
-    on markOutForDelivery: command MarkOutForDelivery is {
-      tell event MarkedOutForDelivery(deliveryId = markOutForDelivery.deliveryId, departedAt = markOutForDelivery.departedAt) to entity DeliveryContext.Delivery
-    }
-    on updateETA: command UpdateETA is {
-      tell event ETAUpdated(deliveryId = updateETA.deliveryId, newETA = updateETA.newETA, updatedAt = system.now) to entity DeliveryContext.Delivery
-    }
-    on attemptDelivery: command AttemptDelivery is {
-      tell event DeliveryAttempted(deliveryId = attemptDelivery.deliveryId, attempt = attemptDelivery.attempt) to entity DeliveryContext.Delivery
-    }
-    on failDelivery: command FailDelivery is {
-      tell event DeliveryFailed(deliveryId = failDelivery.deliveryId, reason = failDelivery.reason, action = failDelivery.action, failedAt = system.now) to entity DeliveryContext.Delivery
-    }
-    on rescheduleDelivery: command RescheduleDelivery is {
-      tell event DeliveryRescheduled(deliveryId = rescheduleDelivery.deliveryId, newWindow = rescheduleDelivery.newWindow, rescheduledAt = system.now) to entity DeliveryContext.Delivery
-    }
-    on returnToSender: command ReturnToSender is {
-      tell event ReturnInitiated(deliveryId = returnToSender.deliveryId, reason = returnToSender.reason, initiatedAt = system.now) to entity DeliveryContext.Delivery
-    }
-    on assignedToRoute: event AssignedToRoute is {
-      do "apply AssignedToRoute to the delivery so it can be persisted and replayed"
-    }
-    on deliveryAttempted: event DeliveryAttempted is {
-      do "apply DeliveryAttempted to the delivery so it can be persisted and replayed"
-    }
-    on deliveryCompleted: event DeliveryCompleted is {
-      do "apply DeliveryCompleted to the delivery so it can be persisted and replayed"
-    }
-    on deliveryCreated: event DeliveryCreated is {
-      do "apply DeliveryCreated to the delivery so it can be persisted and replayed"
-    }
-    on deliveryFailed: event DeliveryFailed is {
-      do "apply DeliveryFailed to the delivery so it can be persisted and replayed"
-    }
-    on deliveryRescheduled: event DeliveryRescheduled is {
-      do "apply DeliveryRescheduled to the delivery so it can be persisted and replayed"
-    }
-    on eTAUpdated: event ETAUpdated is {
-      do "apply ETAUpdated to the delivery so it can be persisted and replayed"
-    }
-    on markedOutForDelivery: event MarkedOutForDelivery is {
-      do "apply MarkedOutForDelivery to the delivery so it can be persisted and replayed"
-    }
-    on returnInitiated: event ReturnInitiated is {
-      do "apply ReturnInitiated to the delivery so it can be persisted and replayed"
     }
   } with {
     briefly "Processes delivery commands"
