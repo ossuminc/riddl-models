@@ -120,32 +120,35 @@ context PortfolioContext as router is {
       forward getPortfolio to outlet PortfolioContext.PortfolioQueriesOut
     }
     on createPortfolio: command PortfolioContext.CreatePortfolio is {
-      let newPortfolio = create entity PortfolioContext.Portfolio(accountId = createPortfolio.accountId, portfolioName = createPortfolio.portfolioName, benchmarkId = createPortfolio.benchmarkId, targets = createPortfolio.targets)
+      let newPortfolio = create entity PortfolioContext.Portfolio(accountId = createPortfolio.accountId, portfolioName = createPortfolio.portfolioName, benchmarkId = createPortfolio.benchmarkId, targets = createPortfolio.targets, createdAt = system.now)
       log newPortfolio
     }
     on updateAllocations: command Portfolio.UpdateAllocations is {
-      send updateAllocations to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward updateAllocations to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on rebalancePortfolio: command Portfolio.RebalancePortfolio is {
-      send rebalancePortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward rebalancePortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on executeTrade: command Portfolio.ExecuteTrade is {
-      send executeTrade to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward executeTrade to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on recordTradeFill: command Portfolio.RecordTradeFill is {
-      send recordTradeFill to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward recordTradeFill to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on analyzeRisk: command Portfolio.AnalyzeRisk is {
-      send analyzeRisk to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward analyzeRisk to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on compareBenchmark: command Portfolio.CompareBenchmark is {
-      send compareBenchmark to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward compareBenchmark to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on suspendPortfolio: command Portfolio.SuspendPortfolio is {
-      send suspendPortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward suspendPortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
+    }
+    on reactivatePortfolio: command Portfolio.ReactivatePortfolio is {
+      forward reactivatePortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on closePortfolio: command Portfolio.ClosePortfolio is {
-      send closePortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
+      forward closePortfolio to outlet PortfolioContext.PortfolioCommandStreamOut
     }
     on portfolioResult: result Portfolio.PortfolioResult is {
       send portfolioResult to outlet PortfolioContext.PortfolioCompanyResultStreamOut
@@ -194,13 +197,16 @@ context PortfolioContext as router is {
         let askAnswer: type MarketDataFeed.BenchmarkReturn = ask query MarketDataFeed.GetBenchmarkReturn(benchmarkId = benchmarkCompared.comparison.benchmarkId, startDate = prompt("the start date this asks about"), endDate = prompt("the end date this asks about")) of context MarketDataFeed
         do "a benchmark comparison needing the benchmark's own return"
         when prompt("the comparison was made without the benchmark's own return") then
-          send command Portfolio.CompareBenchmark(portfolioId = benchmarkCompared.portfolioId, periodStartDate = askAnswer.periodStart, periodEndDate = askAnswer.periodEnd) to outlet PortfolioContext.ToMarketDataFeed.ToMarketDataFeedToPortfolioContext
+          send command Portfolio.CompareBenchmark(portfolioId = benchmarkCompared.portfolioId, periodStartDate = askAnswer.periodStart, periodEndDate = askAnswer.periodEnd, comparison = prompt("the comparison against the benchmark return in askAnswer")) to outlet PortfolioContext.ToMarketDataFeed.ToMarketDataFeedToPortfolioContext
         end
       }
       on tradeFilled: event Portfolio.TradeFilled is {
         let askAnswer: type MarketDataFeed.SecurityPrice = ask query MarketDataFeed.GetSecurityPrice(securityId = prompt("the security id this asks about")) of context MarketDataFeed
         do "a filled trade needing the market price to mark it at"
-        send command Portfolio.AnalyzeRisk(portfolioId = tradeFilled.portfolioId, asOfDate = prompt("the date of askAnswer.asOfTime")) to outlet PortfolioContext.ToMarketDataFeed.ToMarketDataFeedToPortfolioContext
+        send command Portfolio.AnalyzeRisk(portfolioId = tradeFilled.portfolioId, asOfDate = prompt("the date of askAnswer.asOfTime"), metrics = prompt("the risk metrics with the position marked at askAnswer.price")) to outlet PortfolioContext.ToMarketDataFeed.ToMarketDataFeedToPortfolioContext
+      }
+      on riskAnalyzed: event Portfolio.RiskAnalyzed is {
+        log riskAnalyzed
       }
       on other is {
         error "Unexpected message for adaptor ToMarketDataFeed"
@@ -217,7 +223,8 @@ context PortfolioContext as router is {
       |The model's side of the MarketDataFeed conversation.
     }
   }
-  adaptor FromTradingSystem from context TradingSystem as flow is { 
+  adaptor FromTradingSystem from context TradingSystem as merge is { 
+    inlet PortfolioAnswers is event Portfolio.TradeFilled
     inlet FromTradingSystemIn is type TradingSystem.TradingSystemEvent
     outlet FromTradingSystemToPortfolioContext is command Portfolio.RecordTradeFill
     handler FromTradingSystemHandler is {
@@ -230,6 +237,9 @@ context PortfolioContext as router is {
       }
       on orderSubmitted: event TradingSystem.OrderSubmitted is {
         do "the market has the order; the rebalance that raised it was recorded here"
+      }
+      on tradeFilled: event Portfolio.TradeFilled is {
+        log tradeFilled
       }
       on other is {
         error "Unexpected message for adaptor FromTradingSystem"
@@ -258,6 +268,10 @@ context PortfolioContext as router is {
         let item0: type TradingSystem.CancelTradeOrder = prompt("translate the portfolioSuspended event into a CancelTradeOrder, suspension being what pulls them back")
         send item0 to outlet PortfolioContext.ToTradingSystem.ToTradingSystemOut
       }
+      on portfolioReactivated: event Portfolio.PortfolioReactivated is {
+        let item0: type TradingSystem.CancelTradeOrder = prompt("translate the portfolioReactivated event into a CancelTradeOrder, suspension being what pulls them back")
+        send item0 to outlet PortfolioContext.ToTradingSystem.ToTradingSystemOut
+      }
       on other is {
         error "Unexpected message for adaptor ToTradingSystem"
       }
@@ -276,7 +290,7 @@ context PortfolioContext as router is {
   include "types.riddl"
   include "Portfolio.riddl"
   type PortfolioRepositoryCommand is one of {
-    PortfolioContext.PortfolioRepository.PersistAllocationsUpdated or PortfolioContext.PortfolioRepository.PersistBenchmarkCompared or PortfolioContext.PortfolioRepository.PersistPortfolioClosed or PortfolioContext.PortfolioRepository.PersistPortfolioCreated or PortfolioContext.PortfolioRepository.PersistPortfolioRebalanced or PortfolioContext.PortfolioRepository.PersistPortfolioSuspended or PortfolioContext.PortfolioRepository.PersistRiskAnalyzed or PortfolioContext.PortfolioRepository.PersistTradeExecuted or PortfolioContext.PortfolioRepository.PersistTradeFilled
+    PortfolioContext.PortfolioRepository.PersistAllocationsUpdated or PortfolioContext.PortfolioRepository.PersistBenchmarkCompared or PortfolioContext.PortfolioRepository.PersistPortfolioClosed or PortfolioContext.PortfolioRepository.PersistPortfolioCreated or PortfolioContext.PortfolioRepository.PersistPortfolioRebalanced or PortfolioContext.PortfolioRepository.PersistPortfolioSuspended or PortfolioContext.PortfolioRepository.PersistPortfolioReactivated or PortfolioContext.PortfolioRepository.PersistRiskAnalyzed or PortfolioContext.PortfolioRepository.PersistTradeExecuted or PortfolioContext.PortfolioRepository.PersistTradeFilled
   } with {
     briefly "Anything that writes PortfolioRepository"
     described as {
@@ -369,6 +383,27 @@ context PortfolioContext as router is {
       briefly "Persist PortfolioSuspended"
       described as {
         |Instructs this repository to apply PortfolioSuspended to the stored row. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
+    command PersistPortfolioReactivated is {
+      portfolioId: PortfolioId with {
+        briefly "Row addressed"
+        described as {
+          |Which stored row PortfolioReactivated applies to.
+        }
+      }
+      reactivatedAt: TimeStamp? with {
+        briefly "Reactivateed at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist PortfolioReactivated"
+      described as {
+        |Instructs this repository to apply PortfolioReactivated to the stored row. A
         |persistence command, not a domain command: it declares no `yields`
         |because storing a row records no new entity state.
       }
@@ -615,6 +650,12 @@ context PortfolioContext as router is {
           |As the persisting projector last wrote it.
         }
       }
+      reactivatedAt: TimeStamp? with {
+        briefly "Reactivated at"
+        described as {
+          |As the persisting projector last wrote it.
+        }
+      }
       metrics: RiskMetrics? with {
         briefly "Metrics"
         described as {
@@ -719,6 +760,9 @@ context PortfolioContext as router is {
       }
       on persistPortfolioSuspended: command PersistPortfolioSuspended is {
         update PortfolioData.portfolios set reason = persistPortfolioSuspended.reason, suspendedAt = persistPortfolioSuspended.suspendedAt where portfolioId == persistPortfolioSuspended.portfolioId
+      }
+      on persistPortfolioReactivated: command PersistPortfolioReactivated is {
+        update PortfolioData.portfolios set reactivatedAt = persistPortfolioReactivated.reactivatedAt where portfolioId == persistPortfolioReactivated.portfolioId
       }
       on persistRiskAnalyzed: command PersistRiskAnalyzed is {
         update PortfolioData.portfolios set metrics = persistRiskAnalyzed.metrics, analyzedAt = persistRiskAnalyzed.analyzedAt where portfolioId == persistRiskAnalyzed.portfolioId
@@ -828,6 +872,10 @@ context PortfolioContext as router is {
         tell command PortfolioContext.PortfolioRepository.PersistPortfolioSuspended(portfolioId = portfolioSuspended.portfolioId, reason = portfolioSuspended.reason, suspendedAt = portfolioSuspended.suspendedAt) to repository PortfolioContext.PortfolioRepository
         do "apply PortfolioSuspended to the PortfolioMetrics projection"
       }
+      on portfolioReactivated: event Portfolio.PortfolioReactivated is {
+        tell command PortfolioContext.PortfolioRepository.PersistPortfolioReactivated(portfolioId = portfolioReactivated.portfolioId, reactivatedAt = portfolioReactivated.reactivatedAt) to repository PortfolioContext.PortfolioRepository
+        do "apply PortfolioReactivated to the PortfolioMetrics projection"
+      }
       on riskAnalyzed: event Portfolio.RiskAnalyzed is {
         tell command PortfolioContext.PortfolioRepository.PersistRiskAnalyzed(portfolioId = riskAnalyzed.portfolioId, metrics = riskAnalyzed.metrics, analyzedAt = riskAnalyzed.analyzedAt) to repository PortfolioContext.PortfolioRepository
         do "apply RiskAnalyzed to the PortfolioMetrics projection"
@@ -860,7 +908,9 @@ context PortfolioContext as router is {
       |Investment portfolio analytics.
     }
   }
+  connector 'FromTradingSystem Portfolio Answers' is from outlet PortfolioContext.PortfolioEventSplit.PortfolioEventSplitToFromTradingSystem to inlet PortfolioContext.FromTradingSystem.PortfolioAnswers
   streamlet PortfolioEventSplit as split is {
+    outlet PortfolioEventSplitToFromTradingSystem is event Portfolio.TradeFilled
     outlet PortfolioEventSplitToToTradingSystem is type PortfolioEvent
     outlet PortfolioEventSplitToToMarketDataFeed is type PortfolioEvent
     inlet PortfolioEventSplitIn is type PortfolioEvent
@@ -880,10 +930,12 @@ context PortfolioContext as router is {
         send tradeExecuted to outlet PortfolioEventSplitToPortfolioMetrics
       }
       on tradeFilled: event Portfolio.TradeFilled is {
+        send tradeFilled to outlet PortfolioEventSplitToFromTradingSystem
         send tradeFilled to outlet PortfolioEventSplitToPortfolioMetrics
         send tradeFilled to outlet PortfolioEventSplitToToMarketDataFeed
       }
       on riskAnalyzed: event Portfolio.RiskAnalyzed is {
+        send riskAnalyzed to outlet PortfolioEventSplitToToMarketDataFeed
         send riskAnalyzed to outlet PortfolioEventSplitToPortfolioMetrics
       }
       on benchmarkCompared: event Portfolio.BenchmarkCompared is {
@@ -893,6 +945,10 @@ context PortfolioContext as router is {
       on portfolioSuspended: event Portfolio.PortfolioSuspended is {
         send portfolioSuspended to outlet PortfolioEventSplitToPortfolioMetrics
         send portfolioSuspended to outlet PortfolioEventSplitToToTradingSystem
+      }
+      on portfolioReactivated: event Portfolio.PortfolioReactivated is {
+        send portfolioReactivated to outlet PortfolioEventSplitToPortfolioMetrics
+        send portfolioReactivated to outlet PortfolioEventSplitToToTradingSystem
       }
       on portfolioClosed: event Portfolio.PortfolioClosed is {
         send portfolioClosed to outlet PortfolioEventSplitToPortfolioMetrics

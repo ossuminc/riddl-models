@@ -1,7 +1,7 @@
 // Investment Portfolio - Portfolio Entity
-entity Portfolio as router is {
+event-sourced entity Portfolio as router is {
   type PortfolioCommand is one of {
-    Portfolio.UpdateAllocations or Portfolio.RebalancePortfolio or Portfolio.ExecuteTrade or Portfolio.RecordTradeFill or Portfolio.AnalyzeRisk or Portfolio.CompareBenchmark or Portfolio.SuspendPortfolio or Portfolio.ClosePortfolio
+    Portfolio.UpdateAllocations or Portfolio.RebalancePortfolio or Portfolio.ExecuteTrade or Portfolio.RecordTradeFill or Portfolio.AnalyzeRisk or Portfolio.CompareBenchmark or Portfolio.SuspendPortfolio or Portfolio.ReactivatePortfolio or Portfolio.ClosePortfolio
   } with {
     briefly "Portfolio command alternation"
     described as {
@@ -23,7 +23,7 @@ entity Portfolio as router is {
   }
   inlet PortfolioCommands is type PortfolioCommand
   outlet PortfolioEvents2 is type PortfolioEvent
-  command UpdateAllocations is {
+  command UpdateAllocations yields event AllocationsUpdated is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -42,7 +42,7 @@ entity Portfolio as router is {
       |Updates target asset allocations.
     }
   }
-  command RebalancePortfolio is {
+  command RebalancePortfolio yields event PortfolioRebalanced is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -55,13 +55,19 @@ entity Portfolio as router is {
         |Reason for rebalancing.
       }
     }
+    tradesGenerated: Natural with {
+      briefly "Trades"
+      described as {
+        |How many trades the rebalancing engine generated against the targets.
+      }
+    }
   } with {
     briefly "Rebalance portfolio"
     described as {
       |Initiates portfolio rebalancing.
     }
   }
-  command ExecuteTrade is {
+  command ExecuteTrade yields event TradeExecuted is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -80,7 +86,7 @@ entity Portfolio as router is {
       |Submits a trade for execution.
     }
   }
-  command RecordTradeFill is {
+  command RecordTradeFill yields event TradeFilled is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -117,7 +123,7 @@ entity Portfolio as router is {
       |Records trade execution fill.
     }
   }
-  command AnalyzeRisk is {
+  command AnalyzeRisk yields event RiskAnalyzed is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -130,13 +136,19 @@ entity Portfolio as router is {
         |Date for risk analysis.
       }
     }
+    metrics: RiskMetrics with {
+      briefly "Metrics"
+      described as {
+        |The risk metrics the risk engine computed as of the date.
+      }
+    }
   } with {
     briefly "Analyze risk"
     described as {
       |Triggers portfolio risk analysis.
     }
   }
-  command CompareBenchmark is {
+  command CompareBenchmark yields event BenchmarkCompared is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -155,13 +167,19 @@ entity Portfolio as router is {
         |Comparison period end.
       }
     }
+    comparison: BenchmarkComparison with {
+      briefly "Comparison"
+      described as {
+        |The comparison the performance engine computed for the period.
+      }
+    }
   } with {
     briefly "Compare benchmark"
     described as {
       |Compares portfolio against benchmark.
     }
   }
-  command SuspendPortfolio is {
+  command SuspendPortfolio yields event PortfolioSuspended is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -180,7 +198,20 @@ entity Portfolio as router is {
       |Suspends portfolio trading activity.
     }
   }
-  command ClosePortfolio is {
+  command ReactivatePortfolio yields event PortfolioReactivated is {
+    portfolioId: PortfolioId with {
+      briefly "Portfolio ID"
+      described as {
+        |Portfolio identifier.
+      }
+    }
+  } with {
+    briefly "Reactivate portfolio"
+    described as {
+      |Reactivates portfolio trading activity.
+    }
+  }
+  command ClosePortfolio yields event PortfolioClosed is {
     portfolioId: PortfolioId with {
       briefly "Portfolio ID"
       described as {
@@ -306,6 +337,12 @@ entity Portfolio as router is {
         |Submission time.
       }
     }
+    trade: TradeOrder with {
+      briefly "trade"
+      described as {
+        |What the command supplied for trade.
+      }
+    }
   } with {
     briefly "Trade executed"
     described as {
@@ -424,6 +461,25 @@ entity Portfolio as router is {
       |Emitted when portfolio is suspended.
     }
   }
+  event PortfolioReactivated is {
+    portfolioId: PortfolioId with {
+      briefly "Portfolio"
+      described as {
+        |Portfolio ID.
+      }
+    }
+    reactivatedAt: TimeStamp with {
+      briefly "Reactivateed"
+      described as {
+        |Suspension time.
+      }
+    }
+  } with {
+    briefly "Portfolio reactivated"
+    described as {
+      |Emitted when portfolio is reactivated.
+    }
+  }
   event PortfolioClosed is {
     portfolioId: PortfolioId with {
       briefly "Portfolio"
@@ -517,10 +573,113 @@ entity Portfolio as router is {
         |Creation time.
       }
     }
+    lastRebalance: PortfolioRebalanced? with {
+      briefly "lastRebalance"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    fills: TradeFilled* with {
+      briefly "fills"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active portfolio state"
     described as {
       |State for an active investment portfolio.
+    }
+  }
+  record SuspendedStateData is {
+    portfolioId: PortfolioId with {
+      briefly "Portfolio"
+      described as {
+        |Portfolio ID.
+      }
+    }
+    accountId: AccountId with {
+      briefly "Account"
+      described as {
+        |Account ID.
+      }
+    }
+    portfolioName: String(3,200) with {
+      briefly "Name"
+      described as {
+        |Portfolio name.
+      }
+    }
+    status: PortfolioStatus with {
+      briefly "Status"
+      described as {
+        |Portfolio status.
+      }
+    }
+    benchmarkId: BenchmarkId with {
+      briefly "Benchmark"
+      described as {
+        |Benchmark ID.
+      }
+    }
+    targets: AllocationTarget+ with {
+      briefly "Targets"
+      described as {
+        |Allocation targets.
+      }
+    }
+    holdings: Holding* with {
+      briefly "Holdings"
+      described as {
+        |Current holdings.
+      }
+    }
+    pendingTrades: TradeOrder* with {
+      briefly "Trades"
+      described as {
+        |Pending trades.
+      }
+    }
+    riskMetrics: RiskMetrics? with {
+      briefly "Risk"
+      described as {
+        |Latest risk metrics.
+      }
+    }
+    benchmarkComparison: BenchmarkComparison? with {
+      briefly "Benchmark"
+      described as {
+        |Latest benchmark comparison.
+      }
+    }
+    createdAt: TimeStamp with {
+      briefly "Created"
+      described as {
+        |Creation time.
+      }
+    }
+    lastRebalance: PortfolioRebalanced? with {
+      briefly "lastRebalance"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    fills: TradeFilled* with {
+      briefly "fills"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    suspensionReason: String(3,500)? with {
+      briefly "suspensionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "SuspendedState data"
+    described as {
+      |The portfolio while it is in SuspendedState.
     }
   }
   record ClosedStateData is {
@@ -589,8 +748,53 @@ entity Portfolio as router is {
   state ActiveState of record Portfolio.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on closePortfolio: command ClosePortfolio is {
-        morph entity PortfolioContext.Portfolio to state PortfolioContext.Portfolio.ClosedState with record Portfolio.ClosedStateData(portfolioId = closePortfolio.portfolioId, reason = closePortfolio.reason, accountId = ActiveStateData.accountId, closedAt = system.now)
-        tell event PortfolioClosed(portfolioId = closePortfolio.portfolioId, reason = closePortfolio.reason, closedAt = system.now) to entity PortfolioContext.Portfolio
+        yield event PortfolioClosed(portfolioId = closePortfolio.portfolioId, reason = closePortfolio.reason, closedAt = system.now)
+      }
+      on portfolioClosed: event PortfolioClosed is {
+        morph entity PortfolioContext.Portfolio to state PortfolioContext.Portfolio.ClosedState with record Portfolio.ClosedStateData(portfolioId = portfolioClosed.portfolioId, reason = portfolioClosed.reason, accountId = ActiveStateData.accountId, closedAt = portfolioClosed.closedAt)
+      }
+      on updateAllocations: command UpdateAllocations is {
+        yield event AllocationsUpdated(portfolioId = updateAllocations.portfolioId, targets = updateAllocations.targets, updatedAt = system.now)
+      }
+      on allocationsUpdated: event AllocationsUpdated is {
+        set field Portfolio.ActiveState.targets to allocationsUpdated.targets
+      }
+      on compareBenchmark: command CompareBenchmark is {
+        yield event BenchmarkCompared(portfolioId = compareBenchmark.portfolioId, comparison = compareBenchmark.comparison, comparedAt = system.now)
+      }
+      on benchmarkCompared: event BenchmarkCompared is {
+        set field Portfolio.ActiveState.benchmarkComparison to benchmarkCompared.comparison
+      }
+      on analyzeRisk: command AnalyzeRisk is {
+        yield event RiskAnalyzed(portfolioId = analyzeRisk.portfolioId, metrics = analyzeRisk.metrics, analyzedAt = system.now)
+      }
+      on riskAnalyzed: event RiskAnalyzed is {
+        set field Portfolio.ActiveState.riskMetrics to riskAnalyzed.metrics
+      }
+      on rebalancePortfolio: command RebalancePortfolio is {
+        yield event PortfolioRebalanced(portfolioId = rebalancePortfolio.portfolioId, tradesGenerated = rebalancePortfolio.tradesGenerated, rebalancedAt = system.now)
+      }
+      on portfolioRebalanced: event PortfolioRebalanced is {
+        set field Portfolio.ActiveState.lastRebalance to portfolioRebalanced
+      }
+      on suspendPortfolio: command SuspendPortfolio is {
+        yield event PortfolioSuspended(portfolioId = suspendPortfolio.portfolioId, reason = suspendPortfolio.reason, suspendedAt = system.now)
+      }
+      on portfolioSuspended: event PortfolioSuspended is {
+        morph entity PortfolioContext.Portfolio to state PortfolioContext.Portfolio.SuspendedState with record Portfolio.SuspendedStateData(portfolioId = ActiveStateData.portfolioId, accountId = ActiveStateData.accountId, portfolioName = ActiveStateData.portfolioName, status = ActiveStateData.status, benchmarkId = ActiveStateData.benchmarkId, targets = ActiveStateData.targets, holdings = ActiveStateData.holdings, pendingTrades = ActiveStateData.pendingTrades, riskMetrics = ActiveStateData.riskMetrics, benchmarkComparison = ActiveStateData.benchmarkComparison, createdAt = ActiveStateData.createdAt, lastRebalance = ActiveStateData.lastRebalance, fills = ActiveStateData.fills, suspensionReason = portfolioSuspended.reason)
+      }
+      on executeTrade: command ExecuteTrade is {
+        yield event TradeExecuted(portfolioId = executeTrade.portfolioId, tradeId = executeTrade.trade.tradeId, action = executeTrade.trade.action, submittedAt = system.now, trade = executeTrade.trade)
+      }
+      on tradeExecuted: event TradeExecuted is {
+        append tradeExecuted.trade to field Portfolio.ActiveState.pendingTrades
+      }
+      on recordTradeFill: command RecordTradeFill is {
+        yield event TradeFilled(portfolioId = recordTradeFill.portfolioId, tradeId = recordTradeFill.tradeId, filledQuantity = recordTradeFill.filledQuantity, filledPrice = recordTradeFill.filledPrice, filledAt = recordTradeFill.filledAt)
+      }
+      on tradeFilled: event TradeFilled is {
+        append tradeFilled to field Portfolio.ActiveState.fills
+        remove from field Portfolio.ActiveState.pendingTrades where tradeId == tradeFilled.tradeId
       }
     } with {
       briefly "While ActiveState"
@@ -604,6 +808,26 @@ entity Portfolio as router is {
       |Portfolio in active management.
     }
   }
+  state SuspendedState of record Portfolio.SuspendedStateData is {
+    initial handler SuspendedStateHandler is {
+      on reactivatePortfolio: command ReactivatePortfolio is {
+        yield event PortfolioReactivated(portfolioId = reactivatePortfolio.portfolioId, reactivatedAt = system.now)
+      }
+      on portfolioReactivated: event PortfolioReactivated is {
+        morph entity PortfolioContext.Portfolio to state PortfolioContext.Portfolio.ActiveState with record Portfolio.ActiveStateData(portfolioId = SuspendedStateData.portfolioId, accountId = SuspendedStateData.accountId, portfolioName = SuspendedStateData.portfolioName, status = PortfolioStatus.Active, benchmarkId = SuspendedStateData.benchmarkId, targets = SuspendedStateData.targets, holdings = SuspendedStateData.holdings, pendingTrades = SuspendedStateData.pendingTrades, riskMetrics = SuspendedStateData.riskMetrics, benchmarkComparison = SuspendedStateData.benchmarkComparison, createdAt = SuspendedStateData.createdAt, lastRebalance = SuspendedStateData.lastRebalance, fills = SuspendedStateData.fills)
+      }
+    } with {
+      briefly "While SuspendedState"
+      described as {
+        |The commands and folds accepted while the portfolio is in SuspendedState.
+      }
+    }
+  } with {
+    briefly "SuspendedState state"
+    described as {
+      |Entered from ActiveState by PortfolioSuspended; it holds everything ActiveState held, so PortfolioReactivated restores it.
+    }
+  }
   state ClosedState of record Portfolio.ClosedStateData with {
     briefly "Closed state"
     described as {
@@ -611,60 +835,12 @@ entity Portfolio as router is {
     }
   }
   handler PortfolioHandler is {
-    on init(accountId: type AccountId, portfolioName: String(3,200), benchmarkId: type BenchmarkId, targets: type AllocationTarget+) is {
-      morph entity PortfolioContext.Portfolio to state PortfolioContext.Portfolio.ActiveState with record Portfolio.ActiveStateData(portfolioId = self.id, accountId = accountId, portfolioName = portfolioName, benchmarkId = benchmarkId, targets = targets, status = prompt("the status of this active state data"), holdings = empty, pendingTrades = empty, riskMetrics = empty, benchmarkComparison = empty, createdAt = prompt("the created at of this active state data"))
-      tell event PortfolioCreated(portfolioId = self.id, accountId = accountId, portfolioName = portfolioName, createdAt = prompt("the created at of this portfolio created")) to entity PortfolioContext.Portfolio
-    }
-    on updateAllocations: command UpdateAllocations is {
-      tell event AllocationsUpdated(portfolioId = updateAllocations.portfolioId, targets = updateAllocations.targets, updatedAt = system.now) to entity PortfolioContext.Portfolio
-    }
-    on rebalancePortfolio: command RebalancePortfolio is {
-      tell event PortfolioRebalanced(portfolioId = rebalancePortfolio.portfolioId, tradesGenerated = prompt("the trades generated of this portfolio rebalanced"), rebalancedAt = system.now) to entity PortfolioContext.Portfolio
-    }
-    on executeTrade: command ExecuteTrade is {
-      tell event TradeExecuted(portfolioId = executeTrade.portfolioId, tradeId = prompt("the trade id of this trade executed"), action = prompt("the action of this trade executed"), submittedAt = system.now) to entity PortfolioContext.Portfolio
-    }
-    on recordTradeFill: command RecordTradeFill is {
-      tell event TradeFilled(portfolioId = recordTradeFill.portfolioId, tradeId = recordTradeFill.tradeId, filledQuantity = recordTradeFill.filledQuantity, filledPrice = recordTradeFill.filledPrice, filledAt = recordTradeFill.filledAt) to entity PortfolioContext.Portfolio
-    }
-    on analyzeRisk: command AnalyzeRisk is {
-      tell event RiskAnalyzed(portfolioId = analyzeRisk.portfolioId, metrics = prompt("the metrics of this risk analyzed"), analyzedAt = system.now) to entity PortfolioContext.Portfolio
-    }
-    on compareBenchmark: command CompareBenchmark is {
-      tell event BenchmarkCompared(portfolioId = compareBenchmark.portfolioId, comparison = prompt("the comparison of this benchmark compared"), comparedAt = system.now) to entity PortfolioContext.Portfolio
-    }
-    on suspendPortfolio: command SuspendPortfolio is {
-      tell event PortfolioSuspended(portfolioId = suspendPortfolio.portfolioId, reason = suspendPortfolio.reason, suspendedAt = system.now) to entity PortfolioContext.Portfolio
+    on init(accountId: type AccountId, portfolioName: String(3,200), benchmarkId: type BenchmarkId, targets: type AllocationTarget+, createdAt: TimeStamp) is {
+      morph entity PortfolioContext.Portfolio to state PortfolioContext.Portfolio.ActiveState with record Portfolio.ActiveStateData(portfolioId = self.id, accountId = accountId, portfolioName = portfolioName, benchmarkId = benchmarkId, targets = targets, status = PortfolioStatus.Active, holdings = empty, pendingTrades = empty, riskMetrics = empty, benchmarkComparison = empty, createdAt = createdAt, lastRebalance = empty, fills = empty)
+      send event PortfolioCreated(portfolioId = self.id, accountId = accountId, portfolioName = portfolioName, createdAt = createdAt) to outlet PortfolioContext.Portfolio.PortfolioEvents2
     }
     on getPortfolio: query GetPortfolio is {
       reply result PortfolioResult(portfolioId = getPortfolio.portfolioId, portfolioStatus = prompt("the portfolio status of this portfolio result"))
-    }
-    on allocationsUpdated: event AllocationsUpdated is {
-      do "apply AllocationsUpdated to the portfolio so it can be persisted and replayed"
-    }
-    on benchmarkCompared: event BenchmarkCompared is {
-      do "apply BenchmarkCompared to the portfolio so it can be persisted and replayed"
-    }
-    on portfolioClosed: event PortfolioClosed is {
-      do "apply PortfolioClosed to the portfolio so it can be persisted and replayed"
-    }
-    on portfolioCreated: event PortfolioCreated is {
-      do "apply PortfolioCreated to the portfolio so it can be persisted and replayed"
-    }
-    on portfolioRebalanced: event PortfolioRebalanced is {
-      do "apply PortfolioRebalanced to the portfolio so it can be persisted and replayed"
-    }
-    on portfolioSuspended: event PortfolioSuspended is {
-      do "apply PortfolioSuspended to the portfolio so it can be persisted and replayed"
-    }
-    on riskAnalyzed: event RiskAnalyzed is {
-      do "apply RiskAnalyzed to the portfolio so it can be persisted and replayed"
-    }
-    on tradeExecuted: event TradeExecuted is {
-      do "apply TradeExecuted to the portfolio so it can be persisted and replayed"
-    }
-    on tradeFilled: event TradeFilled is {
-      do "apply TradeFilled to the portfolio so it can be persisted and replayed"
     }
   } with {
     briefly "Processes portfolio commands"

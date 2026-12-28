@@ -1,5 +1,5 @@
 // Fund Administration - FundAccount Entity
-entity FundAccount as router is {
+event-sourced entity FundAccount as router is {
   type FundAccountCommand is one of {
     FundAccount.IssueCapitalCall or FundAccount.RecordCallPayment or FundAccount.ProcessDistribution or FundAccount.CalculateNav or FundAccount.RecordTransaction or FundAccount.GenerateLpReport or FundAccount.AdvanceFundStage or FundAccount.TerminateFund
   } with {
@@ -23,7 +23,7 @@ entity FundAccount as router is {
   }
   inlet FundAccountCommands is type FundAccountCommand
   outlet FundAccountEvents2 is type FundAccountEvent
-  command IssueCapitalCall is {
+  command IssueCapitalCall yields event CapitalCallIssued is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -42,7 +42,7 @@ entity FundAccount as router is {
       |Issues a capital call to limited partners.
     }
   }
-  command RecordCallPayment is {
+  command RecordCallPayment yields event CallPaymentReceived is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -79,7 +79,7 @@ entity FundAccount as router is {
       |Records a capital call payment from an LP.
     }
   }
-  command ProcessDistribution is {
+  command ProcessDistribution yields event DistributionProcessed is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -98,7 +98,7 @@ entity FundAccount as router is {
       |Processes a distribution to limited partners.
     }
   }
-  command CalculateNav is {
+  command CalculateNav yields event NavCalculated is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -123,13 +123,19 @@ entity FundAccount as router is {
         |Total fund liabilities.
       }
     }
+    unitsOutstanding: Decimal(18,6) with {
+      briefly "Units"
+      described as {
+        |The fund units outstanding on the calculation date, from the unit register.
+      }
+    }
   } with {
     briefly "Calculate NAV"
     described as {
       |Calculates net asset value of the fund.
     }
   }
-  command RecordTransaction is {
+  command RecordTransaction yields event TransactionRecorded is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -148,7 +154,7 @@ entity FundAccount as router is {
       |Records a fund accounting transaction.
     }
   }
-  command GenerateLpReport is {
+  command GenerateLpReport yields event LpReportGenerated is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -167,7 +173,7 @@ entity FundAccount as router is {
       |Generates quarterly report for limited partners.
     }
   }
-  command AdvanceFundStage is {
+  command AdvanceFundStage yields event FundStageAdvanced is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -192,7 +198,7 @@ entity FundAccount as router is {
       |Advances fund to next lifecycle stage.
     }
   }
-  command TerminateFund is {
+  command TerminateFund yields event FundTerminated is {
     accountId: FundAccountId with {
       briefly "Account ID"
       described as {
@@ -461,6 +467,9 @@ entity FundAccount as router is {
         |Termination time.
       }
     }
+    finalNav: NavCalculation with {
+      briefly "Final nav"
+    }
   } with {
     briefly "Fund terminated"
     described as {
@@ -521,6 +530,18 @@ entity FundAccount as router is {
       briefly "Created"
       described as {
         |Creation time.
+      }
+    }
+    callPayments: CallPaymentReceived* with {
+      briefly "callPayments"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lpReports: LpReportGenerated* with {
+      briefly "lpReports"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -601,8 +622,52 @@ entity FundAccount as router is {
   state ActiveState of record FundAccount.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on terminateFund: command TerminateFund is {
-        morph entity FundAdminContext.FundAccount to state FundAdminContext.FundAccount.TerminatedState with record FundAccount.TerminatedStateData(accountId = terminateFund.accountId, terminationDate = terminateFund.terminationDate, reason = terminateFund.reason, fundInfo = ActiveStateData.fundInfo, finalNav = terminateFund.finalNav)
-        tell event FundTerminated(accountId = terminateFund.accountId, terminationDate = terminateFund.terminationDate, reason = terminateFund.reason, terminatedAt = system.now) to entity FundAdminContext.FundAccount
+        yield event FundTerminated(accountId = terminateFund.accountId, terminationDate = terminateFund.terminationDate, reason = terminateFund.reason, terminatedAt = system.now, finalNav = terminateFund.finalNav)
+      }
+      on fundTerminated: event FundTerminated is {
+        morph entity FundAdminContext.FundAccount to state FundAdminContext.FundAccount.TerminatedState with record FundAccount.TerminatedStateData(accountId = fundTerminated.accountId, terminationDate = fundTerminated.terminationDate, reason = fundTerminated.reason, fundInfo = ActiveStateData.fundInfo, finalNav = fundTerminated.finalNav)
+      }
+      on issueCapitalCall: command IssueCapitalCall is {
+        yield event CapitalCallIssued(accountId = issueCapitalCall.accountId, callInfo = issueCapitalCall.callInfo, issuedAt = system.now)
+      }
+      on capitalCallIssued: event CapitalCallIssued is {
+        append capitalCallIssued.callInfo to field FundAccount.ActiveState.capitalCalls
+      }
+      on processDistribution: command ProcessDistribution is {
+        yield event DistributionProcessed(accountId = processDistribution.accountId, distributionInfo = processDistribution.distributionInfo, processedAt = system.now)
+      }
+      on distributionProcessed: event DistributionProcessed is {
+        append distributionProcessed.distributionInfo to field FundAccount.ActiveState.distributions
+      }
+      on advanceFundStage: command AdvanceFundStage is {
+        yield event FundStageAdvanced(accountId = advanceFundStage.accountId, newStatus = advanceFundStage.newStatus, advancedAt = system.now)
+      }
+      on fundStageAdvanced: event FundStageAdvanced is {
+        set field FundAccount.ActiveState.fundStatus to fundStageAdvanced.newStatus
+      }
+      on recordTransaction: command RecordTransaction is {
+        yield event TransactionRecorded(accountId = recordTransaction.accountId, transaction = recordTransaction.transaction, recordedAt = system.now)
+      }
+      on transactionRecorded: event TransactionRecorded is {
+        append transactionRecorded.transaction to field FundAccount.ActiveState.transactions
+      }
+      on recordCallPayment: command RecordCallPayment is {
+        yield event CallPaymentReceived(accountId = recordCallPayment.accountId, callId = recordCallPayment.callId, partnerId = recordCallPayment.partnerId, paymentAmount = recordCallPayment.paymentAmount, receivedAt = system.now)
+      }
+      on callPaymentReceived: event CallPaymentReceived is {
+        append callPaymentReceived to field FundAccount.ActiveState.callPayments
+      }
+      on generateLpReport: command GenerateLpReport is {
+        yield event LpReportGenerated(accountId = generateLpReport.accountId, reportPeriod = generateLpReport.reportPeriod, generatedAt = system.now)
+      }
+      on lpReportGenerated: event LpReportGenerated is {
+        append lpReportGenerated to field FundAccount.ActiveState.lpReports
+      }
+      on calculateNav: command CalculateNav is {
+        yield event NavCalculated(accountId = calculateNav.accountId, navCalculation = record NavCalculation(calculationDate = calculateNav.calculationDate, totalAssets = calculateNav.totalAssets, totalLiabilities = calculateNav.totalLiabilities, netAssetValue = record MoneyAmount(amount = calculateNav.totalAssets.amount - calculateNav.totalLiabilities.amount, currency = calculateNav.totalAssets.currency), navPerUnit = (calculateNav.totalAssets.amount - calculateNav.totalLiabilities.amount) / calculateNav.unitsOutstanding), calculatedAt = system.now)
+      }
+      on navCalculated: event NavCalculated is {
+        set field FundAccount.ActiveState.latestNav to navCalculated.navCalculation
       }
     } with {
       briefly "While ActiveState"
@@ -623,60 +688,12 @@ entity FundAccount as router is {
     }
   }
   handler FundAccountHandler is {
-    on init(fundInfo: type FundInfo, partners: type PartnerCommitment+) is {
-      morph entity FundAdminContext.FundAccount to state FundAdminContext.FundAccount.ActiveState with record FundAccount.ActiveStateData(accountId = self.id, fundInfo = fundInfo, partners = partners, fundStatus = prompt("the fund status of this active state data"), capitalCalls = empty, distributions = empty, transactions = empty, latestNav = empty, createdAt = prompt("the created at of this active state data"))
-      tell event FundAccountCreated(accountId = self.id, fundInfo = fundInfo, createdAt = prompt("the created at of this fund account created")) to entity FundAdminContext.FundAccount
-    }
-    on issueCapitalCall: command IssueCapitalCall is {
-      tell event CapitalCallIssued(accountId = issueCapitalCall.accountId, callInfo = issueCapitalCall.callInfo, issuedAt = system.now) to entity FundAdminContext.FundAccount
-    }
-    on recordCallPayment: command RecordCallPayment is {
-      tell event CallPaymentReceived(accountId = recordCallPayment.accountId, callId = recordCallPayment.callId, partnerId = recordCallPayment.partnerId, paymentAmount = recordCallPayment.paymentAmount, receivedAt = system.now) to entity FundAdminContext.FundAccount
-    }
-    on processDistribution: command ProcessDistribution is {
-      tell event DistributionProcessed(accountId = processDistribution.accountId, distributionInfo = processDistribution.distributionInfo, processedAt = system.now) to entity FundAdminContext.FundAccount
-    }
-    on calculateNav: command CalculateNav is {
-      tell event NavCalculated(accountId = calculateNav.accountId, navCalculation = prompt("the nav calculation of this nav calculated"), calculatedAt = system.now) to entity FundAdminContext.FundAccount
-    }
-    on recordTransaction: command RecordTransaction is {
-      tell event TransactionRecorded(accountId = recordTransaction.accountId, transaction = recordTransaction.transaction, recordedAt = system.now) to entity FundAdminContext.FundAccount
-    }
-    on generateLpReport: command GenerateLpReport is {
-      tell event LpReportGenerated(accountId = generateLpReport.accountId, reportPeriod = generateLpReport.reportPeriod, generatedAt = system.now) to entity FundAdminContext.FundAccount
-    }
-    on advanceFundStage: command AdvanceFundStage is {
-      tell event FundStageAdvanced(accountId = advanceFundStage.accountId, newStatus = advanceFundStage.newStatus, advancedAt = system.now) to entity FundAdminContext.FundAccount
+    on init(fundInfo: type FundInfo, partners: type PartnerCommitment+, createdAt: TimeStamp) is {
+      morph entity FundAdminContext.FundAccount to state FundAdminContext.FundAccount.ActiveState with record FundAccount.ActiveStateData(accountId = self.id, fundInfo = fundInfo, partners = partners, fundStatus = prompt("the fund status of this active state data"), capitalCalls = empty, distributions = empty, transactions = empty, latestNav = empty, createdAt = createdAt, callPayments = empty, lpReports = empty)
+      send event FundAccountCreated(accountId = self.id, fundInfo = fundInfo, createdAt = createdAt) to outlet FundAdminContext.FundAccount.FundAccountEvents2
     }
     on getFundAccount: query GetFundAccount is {
       reply result FundAccountResult(accountId = getFundAccount.accountId, accountStatus = prompt("the account status of this fund account result"))
-    }
-    on callPaymentReceived: event CallPaymentReceived is {
-      do "apply CallPaymentReceived to the fundAccount so it can be persisted and replayed"
-    }
-    on capitalCallIssued: event CapitalCallIssued is {
-      do "apply CapitalCallIssued to the fundAccount so it can be persisted and replayed"
-    }
-    on distributionProcessed: event DistributionProcessed is {
-      do "apply DistributionProcessed to the fundAccount so it can be persisted and replayed"
-    }
-    on fundAccountCreated: event FundAccountCreated is {
-      do "apply FundAccountCreated to the fundAccount so it can be persisted and replayed"
-    }
-    on fundStageAdvanced: event FundStageAdvanced is {
-      do "apply FundStageAdvanced to the fundAccount so it can be persisted and replayed"
-    }
-    on fundTerminated: event FundTerminated is {
-      do "apply FundTerminated to the fundAccount so it can be persisted and replayed"
-    }
-    on lpReportGenerated: event LpReportGenerated is {
-      do "apply LpReportGenerated to the fundAccount so it can be persisted and replayed"
-    }
-    on navCalculated: event NavCalculated is {
-      do "apply NavCalculated to the fundAccount so it can be persisted and replayed"
-    }
-    on transactionRecorded: event TransactionRecorded is {
-      do "apply TransactionRecorded to the fundAccount so it can be persisted and replayed"
     }
   } with {
     briefly "Processes fund account commands"

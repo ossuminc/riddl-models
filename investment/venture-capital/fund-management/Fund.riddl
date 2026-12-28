@@ -1,5 +1,5 @@
 // Fund Management - Fund Entity
-entity Fund as router is {
+event-sourced entity Fund as router is {
   type FundCommand is one of {
     Fund.AddLPCommitment or Fund.RecordFirstClose or Fund.RecordFinalClose or Fund.IssueCapitalCall or Fund.RecordCallPayment or Fund.IssueDistribution or Fund.ChargeManagementFee or Fund.UpdateNAV or Fund.StartHarvestPeriod or Fund.CloseFund
   } with {
@@ -23,7 +23,7 @@ entity Fund as router is {
   }
   inlet FundCommands is type FundCommand
   outlet FundEvents2 is type FundEvent
-  command AddLPCommitment is {
+  command AddLPCommitment yields event LPCommitmentAdded is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -42,7 +42,7 @@ entity Fund as router is {
       |Adds an LP commitment.
     }
   }
-  command RecordFirstClose is {
+  command RecordFirstClose yields event FirstCloseRecorded is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -67,7 +67,7 @@ entity Fund as router is {
       |Records first close.
     }
   }
-  command RecordFinalClose is {
+  command RecordFinalClose yields event FinalCloseRecorded is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -92,7 +92,7 @@ entity Fund as router is {
       |Records final close.
     }
   }
-  command IssueCapitalCall is {
+  command IssueCapitalCall yields event CapitalCallIssued is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -111,7 +111,7 @@ entity Fund as router is {
       |Issues a capital call.
     }
   }
-  command RecordCallPayment is {
+  command RecordCallPayment yields event CallPaymentReceived is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -148,7 +148,7 @@ entity Fund as router is {
       |Records LP capital call payment.
     }
   }
-  command IssueDistribution is {
+  command IssueDistribution yields event DistributionIssued is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -167,7 +167,7 @@ entity Fund as router is {
       |Issues distribution to LPs.
     }
   }
-  command ChargeManagementFee is {
+  command ChargeManagementFee yields event ManagementFeeCharged is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -186,7 +186,7 @@ entity Fund as router is {
       |Charges management fee.
     }
   }
-  command UpdateNAV is {
+  command UpdateNAV yields event NAVUpdated is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -211,7 +211,7 @@ entity Fund as router is {
       |Updates fund NAV.
     }
   }
-  command StartHarvestPeriod is {
+  command StartHarvestPeriod yields event HarvestPeriodStarted is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -230,7 +230,7 @@ entity Fund as router is {
       |Transitions to harvest period.
     }
   }
-  command CloseFund is {
+  command CloseFund yields event FundClosed is {
     fundId: FundId with {
       briefly "Fund ID"
       described as {
@@ -304,6 +304,12 @@ entity Fund as router is {
       briefly "Added"
       described as {
         |Add time.
+      }
+    }
+    commitment: LPCommitment with {
+      briefly "commitment"
+      described as {
+        |What the command supplied for commitment.
       }
     }
   } with {
@@ -593,6 +599,42 @@ entity Fund as router is {
         |Creation time.
       }
     }
+    firstClose: FirstCloseRecorded? with {
+      briefly "firstClose"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    finalClose: FinalCloseRecorded? with {
+      briefly "finalClose"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    callPayments: CallPaymentReceived* with {
+      briefly "callPayments"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    managementFees: ManagementFee* with {
+      briefly "managementFees"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    nav: Decimal(15,2)? with {
+      briefly "nav"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    navDate: Date? with {
+      briefly "navDate"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active fund state"
     described as {
@@ -665,8 +707,67 @@ entity Fund as router is {
   state ActiveState of record Fund.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on closeFund: command CloseFund is {
-        morph entity FundContext.Fund to state FundContext.Fund.ClosedState with record Fund.ClosedStateData(fundId = closeFund.fundId, finalMetrics = closeFund.finalMetrics, closeDate = closeFund.closeDate, fundInfo = ActiveStateData.fundInfo)
-        tell event FundClosed(fundId = closeFund.fundId, closeDate = closeFund.closeDate, finalMetrics = closeFund.finalMetrics) to entity FundContext.Fund
+        yield event FundClosed(fundId = closeFund.fundId, closeDate = closeFund.closeDate, finalMetrics = closeFund.finalMetrics)
+      }
+      on fundClosed: event FundClosed is {
+        morph entity FundContext.Fund to state FundContext.Fund.ClosedState with record Fund.ClosedStateData(fundId = fundClosed.fundId, finalMetrics = fundClosed.finalMetrics, closeDate = fundClosed.closeDate, fundInfo = ActiveStateData.fundInfo)
+      }
+      on issueCapitalCall: command IssueCapitalCall is {
+        yield event CapitalCallIssued(fundId = issueCapitalCall.fundId, call = issueCapitalCall.call, issuedAt = system.now)
+      }
+      on capitalCallIssued: event CapitalCallIssued is {
+        append capitalCallIssued.call to field Fund.ActiveState.capitalCalls
+      }
+      on issueDistribution: command IssueDistribution is {
+        yield event DistributionIssued(fundId = issueDistribution.fundId, distribution = issueDistribution.distribution, issuedAt = system.now)
+      }
+      on distributionIssued: event DistributionIssued is {
+        append distributionIssued.distribution to field Fund.ActiveState.distributions
+      }
+      on recordCallPayment: command RecordCallPayment is {
+        yield event CallPaymentReceived(fundId = recordCallPayment.fundId, callId = recordCallPayment.callId, lpId = recordCallPayment.lpId, amount = recordCallPayment.amount, receivedAt = system.now)
+      }
+      on callPaymentReceived: event CallPaymentReceived is {
+        append callPaymentReceived to field Fund.ActiveState.callPayments
+      }
+      on recordFinalClose: command RecordFinalClose is {
+        yield event FinalCloseRecorded(fundId = recordFinalClose.fundId, closeDate = recordFinalClose.closeDate, totalCommitments = recordFinalClose.totalCommitments)
+      }
+      on finalCloseRecorded: event FinalCloseRecorded is {
+        set field Fund.ActiveState.finalClose to finalCloseRecorded
+        set field Fund.ActiveState.status to FundStatus.FinalClose
+      }
+      on recordFirstClose: command RecordFirstClose is {
+        yield event FirstCloseRecorded(fundId = recordFirstClose.fundId, closeDate = recordFirstClose.closeDate, totalCommitments = recordFirstClose.totalCommitments)
+      }
+      on firstCloseRecorded: event FirstCloseRecorded is {
+        set field Fund.ActiveState.firstClose to firstCloseRecorded
+        set field Fund.ActiveState.status to FundStatus.FirstClose
+      }
+      on startHarvestPeriod: command StartHarvestPeriod is {
+        yield event HarvestPeriodStarted(fundId = startHarvestPeriod.fundId, startDate = startHarvestPeriod.startDate)
+      }
+      on harvestPeriodStarted: event HarvestPeriodStarted is {
+        set field Fund.ActiveState.status to FundStatus.HarvestPeriod
+      }
+      on addLPCommitment: command AddLPCommitment is {
+        yield event LPCommitmentAdded(fundId = addLPCommitment.fundId, lpId = addLPCommitment.commitment.lpId, commitmentAmount = addLPCommitment.commitment.commitmentAmount, addedAt = system.now, commitment = addLPCommitment.commitment)
+      }
+      on lPCommitmentAdded: event LPCommitmentAdded is {
+        append lPCommitmentAdded.commitment to field Fund.ActiveState.lpCommitments
+      }
+      on chargeManagementFee: command ChargeManagementFee is {
+        yield event ManagementFeeCharged(fundId = chargeManagementFee.fundId, fee = chargeManagementFee.fee, chargedAt = system.now)
+      }
+      on managementFeeCharged: event ManagementFeeCharged is {
+        append managementFeeCharged.fee to field Fund.ActiveState.managementFees
+      }
+      on updateNAV: command UpdateNAV is {
+        yield event NAVUpdated(fundId = updateNAV.fundId, valuationDate = updateNAV.valuationDate, nav = updateNAV.nav)
+      }
+      on nAVUpdated: event NAVUpdated is {
+        set field Fund.ActiveState.nav to nAVUpdated.nav
+        set field Fund.ActiveState.navDate to nAVUpdated.valuationDate
       }
     } with {
       briefly "While ActiveState"
@@ -687,72 +788,12 @@ entity Fund as router is {
     }
   }
   handler FundHandler is {
-    on init(fundInfo: type FundInfo) is {
-      morph entity FundContext.Fund to state FundContext.Fund.ActiveState with record Fund.ActiveStateData(fundId = self.id, fundInfo = fundInfo, status = prompt("the status of this active state data"), lpCommitments = empty, capitalCalls = empty, distributions = empty, currentMetrics = empty, createdAt = prompt("the created at of this active state data"))
-      tell event FundCreated(fundId = self.id, fundInfo = fundInfo, createdAt = prompt("the created at of this fund created")) to entity FundContext.Fund
-    }
-    on addLPCommitment: command AddLPCommitment is {
-      tell event LPCommitmentAdded(fundId = addLPCommitment.fundId, lpId = prompt("the lp id of this l p commitment added"), commitmentAmount = prompt("the commitment amount of this l p commitment added"), addedAt = system.now) to entity FundContext.Fund
-    }
-    on recordFirstClose: command RecordFirstClose is {
-      tell event FirstCloseRecorded(fundId = recordFirstClose.fundId, closeDate = recordFirstClose.closeDate, totalCommitments = recordFirstClose.totalCommitments) to entity FundContext.Fund
-    }
-    on recordFinalClose: command RecordFinalClose is {
-      tell event FinalCloseRecorded(fundId = recordFinalClose.fundId, closeDate = recordFinalClose.closeDate, totalCommitments = recordFinalClose.totalCommitments) to entity FundContext.Fund
-    }
-    on issueCapitalCall: command IssueCapitalCall is {
-      tell event CapitalCallIssued(fundId = issueCapitalCall.fundId, call = issueCapitalCall.call, issuedAt = system.now) to entity FundContext.Fund
-    }
-    on recordCallPayment: command RecordCallPayment is {
-      tell event CallPaymentReceived(fundId = recordCallPayment.fundId, callId = recordCallPayment.callId, lpId = recordCallPayment.lpId, amount = recordCallPayment.amount, receivedAt = system.now) to entity FundContext.Fund
-    }
-    on issueDistribution: command IssueDistribution is {
-      tell event DistributionIssued(fundId = issueDistribution.fundId, distribution = issueDistribution.distribution, issuedAt = system.now) to entity FundContext.Fund
-    }
-    on chargeManagementFee: command ChargeManagementFee is {
-      tell event ManagementFeeCharged(fundId = chargeManagementFee.fundId, fee = chargeManagementFee.fee, chargedAt = system.now) to entity FundContext.Fund
-    }
-    on updateNAV: command UpdateNAV is {
-      tell event NAVUpdated(fundId = updateNAV.fundId, valuationDate = updateNAV.valuationDate, nav = updateNAV.nav) to entity FundContext.Fund
-    }
-    on startHarvestPeriod: command StartHarvestPeriod is {
-      tell event HarvestPeriodStarted(fundId = startHarvestPeriod.fundId, startDate = startHarvestPeriod.startDate) to entity FundContext.Fund
+    on init(fundInfo: type FundInfo, createdAt: TimeStamp) is {
+      morph entity FundContext.Fund to state FundContext.Fund.ActiveState with record Fund.ActiveStateData(fundId = self.id, fundInfo = fundInfo, status = prompt("the status of this active state data"), lpCommitments = empty, capitalCalls = empty, distributions = empty, currentMetrics = empty, createdAt = createdAt, firstClose = empty, finalClose = empty, callPayments = empty, managementFees = empty, nav = empty, navDate = empty)
+      send event FundCreated(fundId = self.id, fundInfo = fundInfo, createdAt = createdAt) to outlet FundContext.Fund.FundEvents2
     }
     on getFund: query GetFund is {
       reply result FundResult(fundId = getFund.fundId, fundStatus = prompt("the fund status of this fund result"))
-    }
-    on callPaymentReceived: event CallPaymentReceived is {
-      do "apply CallPaymentReceived to the fund so it can be persisted and replayed"
-    }
-    on capitalCallIssued: event CapitalCallIssued is {
-      do "apply CapitalCallIssued to the fund so it can be persisted and replayed"
-    }
-    on distributionIssued: event DistributionIssued is {
-      do "apply DistributionIssued to the fund so it can be persisted and replayed"
-    }
-    on finalCloseRecorded: event FinalCloseRecorded is {
-      do "apply FinalCloseRecorded to the fund so it can be persisted and replayed"
-    }
-    on firstCloseRecorded: event FirstCloseRecorded is {
-      do "apply FirstCloseRecorded to the fund so it can be persisted and replayed"
-    }
-    on fundClosed: event FundClosed is {
-      do "apply FundClosed to the fund so it can be persisted and replayed"
-    }
-    on fundCreated: event FundCreated is {
-      do "apply FundCreated to the fund so it can be persisted and replayed"
-    }
-    on harvestPeriodStarted: event HarvestPeriodStarted is {
-      do "apply HarvestPeriodStarted to the fund so it can be persisted and replayed"
-    }
-    on lPCommitmentAdded: event LPCommitmentAdded is {
-      do "apply LPCommitmentAdded to the fund so it can be persisted and replayed"
-    }
-    on managementFeeCharged: event ManagementFeeCharged is {
-      do "apply ManagementFeeCharged to the fund so it can be persisted and replayed"
-    }
-    on nAVUpdated: event NAVUpdated is {
-      do "apply NAVUpdated to the fund so it can be persisted and replayed"
     }
   } with {
     briefly "Processes fund commands"
