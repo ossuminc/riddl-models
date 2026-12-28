@@ -1,5 +1,5 @@
 // CustomerAccount Entity - Core aggregate for customer success management
-entity CustomerAccount as router is {
+event-sourced entity CustomerAccount as router is {
   type CustomerAccountCommand is one of {
     CustomerAccount.UpdateHealthScore or CustomerAccount.RecordTouchpoint or CustomerAccount.FlagAtRisk or CustomerAccount.InitiateRenewal or CustomerAccount.RecordChurn
   } with {
@@ -24,7 +24,7 @@ entity CustomerAccount as router is {
   inlet CustomerAccountCommands is type CustomerAccountCommand
   outlet CustomerAccountEvents is type CustomerAccountEvent
   // Commands
-  command UpdateHealthScore is {
+  command UpdateHealthScore yields event HealthScoreUpdated is {
     accountId: AccountId with {
       briefly "Account ID"
       described as {
@@ -75,7 +75,7 @@ entity CustomerAccount as router is {
       | based on product usage, engagement, and support metrics.
     }
   }
-  command RecordTouchpoint is {
+  command RecordTouchpoint yields event TouchpointRecorded is {
     accountId: AccountId with {
       briefly "Account ID"
       described as {
@@ -124,6 +124,12 @@ entity CustomerAccount as router is {
         |Additional notes.
       }
     }
+    touchpointId: TouchpointId with {
+      briefly "Touchpoint ID"
+      described as {
+        |The identifier the caller mints for the touchpoint.
+      }
+    }
   } with {
     briefly "Record touchpoint"
     described as {
@@ -132,7 +138,7 @@ entity CustomerAccount as router is {
       | maintaining relationship continuity and identifying trends.
     }
   }
-  command FlagAtRisk is {
+  command FlagAtRisk yields event AccountFlaggedAtRisk is {
     accountId: AccountId with {
       briefly "Account ID"
       described as {
@@ -183,7 +189,7 @@ entity CustomerAccount as router is {
       | for CSM attention and executive involvement if needed.
     }
   }
-  command InitiateRenewal is {
+  command InitiateRenewal yields event RenewalInitiated is {
     accountId: AccountId with {
       briefly "Account ID"
       described as {
@@ -222,7 +228,7 @@ entity CustomerAccount as router is {
       | assigns ownership for driving the renewal to completion.
     }
   }
-  command RecordChurn is {
+  command RecordChurn yields event CustomerChurned is {
     accountId: AccountId with {
       briefly "Account ID"
       described as {
@@ -609,6 +615,12 @@ entity CustomerAccount as router is {
         |Creation time.
       }
     }
+    touchpointLog: TouchpointRecorded* with {
+      briefly "touchpointLog"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state"
     described as {
@@ -652,16 +664,35 @@ entity CustomerAccount as router is {
   state ActiveState of record CustomerAccount.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on flagAtRisk: command FlagAtRisk is {
-        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.AtRiskState with record CustomerAccount.ActiveStateData(accountId = flagAtRisk.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = ActiveStateData.healthStatus, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt)
-        tell event AccountFlaggedAtRisk(accountId = flagAtRisk.accountId, riskLevel = flagAtRisk.riskLevel, riskScore = flagAtRisk.riskScore, revenueAtRisk = flagAtRisk.revenueAtRisk, flaggedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+        yield event AccountFlaggedAtRisk(accountId = flagAtRisk.accountId, riskLevel = flagAtRisk.riskLevel, riskScore = flagAtRisk.riskScore, revenueAtRisk = flagAtRisk.revenueAtRisk, flaggedAt = system.now)
       }
       on initiateRenewal: command InitiateRenewal is {
-        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.RenewalState with record CustomerAccount.ActiveStateData(accountId = initiateRenewal.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = ActiveStateData.healthStatus, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt)
-        tell event RenewalInitiated(accountId = initiateRenewal.accountId, renewalDate = initiateRenewal.renewalDate, proposedValue = initiateRenewal.proposedValue, initiatedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+        yield event RenewalInitiated(accountId = initiateRenewal.accountId, renewalDate = initiateRenewal.renewalDate, proposedValue = initiateRenewal.proposedValue, initiatedAt = system.now)
       }
       on recordChurn: command RecordChurn is {
-        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.ChurnedState with record CustomerAccount.ActiveStateData(accountId = recordChurn.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = ActiveStateData.healthStatus, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt)
-        tell event CustomerChurned(accountId = recordChurn.accountId, churnDate = recordChurn.churnDate, churnReason = recordChurn.churnReason, lostRevenue = recordChurn.lostRevenue, churnedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+        yield event CustomerChurned(accountId = recordChurn.accountId, churnDate = recordChurn.churnDate, churnReason = recordChurn.churnReason, lostRevenue = recordChurn.lostRevenue, churnedAt = system.now)
+      }
+      on accountFlaggedAtRisk: event AccountFlaggedAtRisk is {
+        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.AtRiskState with record CustomerAccount.ActiveStateData(accountId = accountFlaggedAtRisk.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = HealthStatus.AtRisk, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt, touchpointLog = empty)
+      }
+      on renewalInitiated: event RenewalInitiated is {
+        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.RenewalState with record CustomerAccount.ActiveStateData(accountId = renewalInitiated.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = HealthStatus.New, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt, touchpointLog = empty)
+      }
+      on customerChurned: event CustomerChurned is {
+        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.ChurnedState with record CustomerAccount.ActiveStateData(accountId = customerChurned.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = HealthStatus.Churned, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt, touchpointLog = empty)
+      }
+      on updateHealthScore: command UpdateHealthScore is {
+        yield event HealthScoreUpdated(accountId = updateHealthScore.accountId, updatedPreviousScore = ActiveStateData.currentHealthScore, newScore = updateHealthScore.overallScore, healthStatus = ActiveStateData.healthStatus, updatedAt = system.now)
+      }
+      on healthScoreUpdated: event HealthScoreUpdated is {
+        set field CustomerAccount.ActiveState.healthStatus to healthScoreUpdated.healthStatus
+        set field CustomerAccount.ActiveState.currentHealthScore to healthScoreUpdated.newScore
+      }
+      on recordTouchpoint: command RecordTouchpoint is {
+        yield event TouchpointRecorded(accountId = recordTouchpoint.accountId, touchpointType = recordTouchpoint.touchpointType, sentiment = recordTouchpoint.sentiment, touchpointId = recordTouchpoint.touchpointId, recordedAt = system.now)
+      }
+      on touchpointRecorded: event TouchpointRecorded is {
+        append touchpointRecorded to field CustomerAccount.ActiveState.touchpointLog
       }
     } with {
       briefly "While ActiveState"
@@ -678,12 +709,29 @@ entity CustomerAccount as router is {
   state AtRiskState of record CustomerAccount.ActiveStateData is {
     initial handler AtRiskStateHandler is {
       on initiateRenewal: command InitiateRenewal is {
-        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.RenewalState with record CustomerAccount.ActiveStateData(accountId = initiateRenewal.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = ActiveStateData.healthStatus, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt)
-        tell event RenewalInitiated(accountId = initiateRenewal.accountId, renewalDate = initiateRenewal.renewalDate, proposedValue = initiateRenewal.proposedValue, initiatedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+        yield event RenewalInitiated(accountId = initiateRenewal.accountId, renewalDate = initiateRenewal.renewalDate, proposedValue = initiateRenewal.proposedValue, initiatedAt = system.now)
       }
       on recordChurn: command RecordChurn is {
-        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.ChurnedState with record CustomerAccount.ActiveStateData(accountId = recordChurn.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = ActiveStateData.healthStatus, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt)
-        tell event CustomerChurned(accountId = recordChurn.accountId, churnDate = recordChurn.churnDate, churnReason = recordChurn.churnReason, lostRevenue = recordChurn.lostRevenue, churnedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+        yield event CustomerChurned(accountId = recordChurn.accountId, churnDate = recordChurn.churnDate, churnReason = recordChurn.churnReason, lostRevenue = recordChurn.lostRevenue, churnedAt = system.now)
+      }
+      on renewalInitiated: event RenewalInitiated is {
+        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.RenewalState with record CustomerAccount.ActiveStateData(accountId = renewalInitiated.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = HealthStatus.New, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt, touchpointLog = empty)
+      }
+      on customerChurned: event CustomerChurned is {
+        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.ChurnedState with record CustomerAccount.ActiveStateData(accountId = customerChurned.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = HealthStatus.Churned, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt, touchpointLog = empty)
+      }
+      on updateHealthScore: command UpdateHealthScore is {
+        yield event HealthScoreUpdated(accountId = updateHealthScore.accountId, updatedPreviousScore = ActiveStateData.currentHealthScore, newScore = updateHealthScore.overallScore, healthStatus = ActiveStateData.healthStatus, updatedAt = system.now)
+      }
+      on healthScoreUpdated: event HealthScoreUpdated is {
+        set field CustomerAccount.AtRiskState.healthStatus to healthScoreUpdated.healthStatus
+        set field CustomerAccount.AtRiskState.currentHealthScore to healthScoreUpdated.newScore
+      }
+      on recordTouchpoint: command RecordTouchpoint is {
+        yield event TouchpointRecorded(accountId = recordTouchpoint.accountId, touchpointType = recordTouchpoint.touchpointType, sentiment = recordTouchpoint.sentiment, touchpointId = recordTouchpoint.touchpointId, recordedAt = system.now)
+      }
+      on touchpointRecorded: event TouchpointRecorded is {
+        append touchpointRecorded to field CustomerAccount.AtRiskState.touchpointLog
       }
     } with {
       briefly "While AtRiskState"
@@ -700,8 +748,23 @@ entity CustomerAccount as router is {
   state RenewalState of record CustomerAccount.ActiveStateData is {
     initial handler RenewalStateHandler is {
       on recordChurn: command RecordChurn is {
-        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.ChurnedState with record CustomerAccount.ActiveStateData(accountId = recordChurn.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = ActiveStateData.healthStatus, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt)
-        tell event CustomerChurned(accountId = recordChurn.accountId, churnDate = recordChurn.churnDate, churnReason = recordChurn.churnReason, lostRevenue = recordChurn.lostRevenue, churnedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+        yield event CustomerChurned(accountId = recordChurn.accountId, churnDate = recordChurn.churnDate, churnReason = recordChurn.churnReason, lostRevenue = recordChurn.lostRevenue, churnedAt = system.now)
+      }
+      on customerChurned: event CustomerChurned is {
+        morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.ChurnedState with record CustomerAccount.ActiveStateData(accountId = customerChurned.accountId, onboardingStatus = ActiveStateData.onboardingStatus, companyName = ActiveStateData.companyName, contractStartDate = ActiveStateData.contractStartDate, contractEndDate = ActiveStateData.contractEndDate, annualContractValue = ActiveStateData.annualContractValue, tier = ActiveStateData.tier, primaryContactName = ActiveStateData.primaryContactName, primaryContactEmail = ActiveStateData.primaryContactEmail, assignedCsmId = ActiveStateData.assignedCsmId, currentHealthScore = empty, healthStatus = HealthStatus.Churned, lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = ActiveStateData.createdAt, touchpointLog = empty)
+      }
+      on updateHealthScore: command UpdateHealthScore is {
+        yield event HealthScoreUpdated(accountId = updateHealthScore.accountId, updatedPreviousScore = ActiveStateData.currentHealthScore, newScore = updateHealthScore.overallScore, healthStatus = ActiveStateData.healthStatus, updatedAt = system.now)
+      }
+      on healthScoreUpdated: event HealthScoreUpdated is {
+        set field CustomerAccount.RenewalState.healthStatus to healthScoreUpdated.healthStatus
+        set field CustomerAccount.RenewalState.currentHealthScore to healthScoreUpdated.newScore
+      }
+      on recordTouchpoint: command RecordTouchpoint is {
+        yield event TouchpointRecorded(accountId = recordTouchpoint.accountId, touchpointType = recordTouchpoint.touchpointType, sentiment = recordTouchpoint.sentiment, touchpointId = recordTouchpoint.touchpointId, recordedAt = system.now)
+      }
+      on touchpointRecorded: event TouchpointRecorded is {
+        append touchpointRecorded to field CustomerAccount.RenewalState.touchpointLog
       }
     } with {
       briefly "While RenewalState"
@@ -723,36 +786,12 @@ entity CustomerAccount as router is {
   }
   // Handler
   handler CustomerAccountHandler is {
-    on init(companyName: String(1,200), contractStartDate: Date, contractEndDate: Date, annualContractValue: Decimal(12,2), tier: String(1,50), primaryContactName: String(1,100), primaryContactEmail: String(5,254), assignedCsmId: String(1,50)) is {
-      morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.OnboardingState with record CustomerAccount.ActiveStateData(accountId = self.id, companyName = companyName, contractStartDate = contractStartDate, contractEndDate = contractEndDate, annualContractValue = annualContractValue, tier = tier, primaryContactName = primaryContactName, primaryContactEmail = primaryContactEmail, assignedCsmId = assignedCsmId, onboardingStatus = prompt("the onboarding status of this active state data"), currentHealthScore = empty, healthStatus = prompt("the health status of this active state data"), lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = prompt("the created at of this active state data"))
-      tell event CustomerOnboarded(accountId = self.id, companyName = companyName, contractStartDate = contractStartDate, contractEndDate = contractEndDate, annualContractValue = annualContractValue, tier = tier, assignedCsmId = assignedCsmId, onboardedAt = prompt("the onboarded at of this customer onboarded")) to entity CustomerSuccessContext.CustomerAccount
-    }
-    on updateHealthScore: command UpdateHealthScore is {
-      tell event HealthScoreUpdated(accountId = updateHealthScore.accountId, updatedPreviousScore = empty, newScore = prompt("the new score of this health score updated"), healthStatus = prompt("the health status of this health score updated"), updatedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
-    }
-    on recordTouchpoint: command RecordTouchpoint is {
-      tell event TouchpointRecorded(accountId = recordTouchpoint.accountId, touchpointType = recordTouchpoint.touchpointType, sentiment = recordTouchpoint.sentiment, touchpointId = prompt("the touchpoint id of this touchpoint recorded"), recordedAt = system.now) to entity CustomerSuccessContext.CustomerAccount
+    on init(companyName: String(1,200), contractStartDate: Date, contractEndDate: Date, annualContractValue: Decimal(12,2), tier: String(1,50), primaryContactName: String(1,100), primaryContactEmail: String(5,254), assignedCsmId: String(1,50), onboardedAt: TimeStamp) is {
+      morph entity CustomerSuccessContext.CustomerAccount to state CustomerSuccessContext.CustomerAccount.OnboardingState with record CustomerAccount.ActiveStateData(accountId = self.id, companyName = companyName, contractStartDate = contractStartDate, contractEndDate = contractEndDate, annualContractValue = annualContractValue, tier = tier, primaryContactName = primaryContactName, primaryContactEmail = primaryContactEmail, assignedCsmId = assignedCsmId, onboardingStatus = prompt("the onboarding status of this active state data"), currentHealthScore = empty, healthStatus = prompt("the health status of this active state data"), lastTouchpointDate = empty, onboardingCompletedDate = empty, churnRisk = empty, touchpointHistory = empty, createdAt = prompt("the created at of this active state data"), touchpointLog = empty)
+      send event CustomerOnboarded(accountId = self.id, companyName = companyName, contractStartDate = contractStartDate, contractEndDate = contractEndDate, annualContractValue = annualContractValue, tier = tier, assignedCsmId = assignedCsmId, onboardedAt = onboardedAt) to outlet CustomerSuccessContext.CustomerAccount.CustomerAccountEvents
     }
     on getCustomerAccount: query GetCustomerAccount is {
       reply result CustomerAccountResult(accountId = getCustomerAccount.accountId)
-    }
-    on accountFlaggedAtRisk: event AccountFlaggedAtRisk is {
-      do "apply AccountFlaggedAtRisk to the customerAccount so it can be persisted and replayed"
-    }
-    on customerChurned: event CustomerChurned is {
-      do "apply CustomerChurned to the customerAccount so it can be persisted and replayed"
-    }
-    on customerOnboarded: event CustomerOnboarded is {
-      do "apply CustomerOnboarded to the customerAccount so it can be persisted and replayed"
-    }
-    on healthScoreUpdated: event HealthScoreUpdated is {
-      do "apply HealthScoreUpdated to the customerAccount so it can be persisted and replayed"
-    }
-    on renewalInitiated: event RenewalInitiated is {
-      do "apply RenewalInitiated to the customerAccount so it can be persisted and replayed"
-    }
-    on touchpointRecorded: event TouchpointRecorded is {
-      do "apply TouchpointRecorded to the customerAccount so it can be persisted and replayed"
     }
   } with {
     briefly "Processes account commands"

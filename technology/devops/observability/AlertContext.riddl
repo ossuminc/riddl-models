@@ -115,26 +115,29 @@ context AlertContext as router is {
       forward getAlert to outlet AlertContext.AlertQueriesOut
     }
     on createAlert: command AlertContext.CreateAlert is {
-      let newAlert = create entity AlertContext.Alert(rule = createAlert.rule, value = createAlert.value)
+      let newAlert = create entity AlertContext.Alert(rule = createAlert.rule, value = createAlert.value, firedAt = system.now)
       log newAlert
     }
     on acknowledgeAlert: command Alert.AcknowledgeAlert is {
-      send acknowledgeAlert to outlet AlertContext.AlertCommandStreamOut
+      forward acknowledgeAlert to outlet AlertContext.AlertCommandStreamOut
     }
     on resolveAlert: command Alert.ResolveAlert is {
-      send resolveAlert to outlet AlertContext.AlertCommandStreamOut
+      forward resolveAlert to outlet AlertContext.AlertCommandStreamOut
     }
     on silenceAlert: command Alert.SilenceAlert is {
-      send silenceAlert to outlet AlertContext.AlertCommandStreamOut
+      forward silenceAlert to outlet AlertContext.AlertCommandStreamOut
+    }
+    on unsilenceAlert: command Alert.UnsilenceAlert is {
+      forward unsilenceAlert to outlet AlertContext.AlertCommandStreamOut
     }
     on escalateAlert: command Alert.EscalateAlert is {
-      send escalateAlert to outlet AlertContext.AlertCommandStreamOut
+      forward escalateAlert to outlet AlertContext.AlertCommandStreamOut
     }
     on addComment: command Alert.AddComment is {
-      send addComment to outlet AlertContext.AlertCommandStreamOut
+      forward addComment to outlet AlertContext.AlertCommandStreamOut
     }
     on expireAlert: command Alert.ExpireAlert is {
-      send expireAlert to outlet AlertContext.AlertCommandStreamOut
+      forward expireAlert to outlet AlertContext.AlertCommandStreamOut
     }
     on alertResult: result Alert.AlertResult is {
       send alertResult to outlet AlertContext.AlertResultStreamOut
@@ -187,6 +190,9 @@ context AlertContext as router is {
       on alertEscalated: event Alert.AlertEscalated is {
         let item0: type DashboardService.CreateDashboard = prompt("translate the alertEscalated event into a CreateDashboard, escalation being when an alert needs somewhere to be watched")
         send item0 to outlet AlertContext.ToDashboardService.ToDashboardServiceOut
+      }
+      on commentAdded: event Alert.CommentAdded is {
+        log commentAdded
       }
       on other is {
         error "Unexpected message for adaptor ToDashboardService"
@@ -244,6 +250,9 @@ context AlertContext as router is {
         let item0: type DistributedTracingService.IngestSpans = prompt("translate the alertCreated event into a IngestSpans, an alert being when traces are worth pulling in")
         send item0 to outlet AlertContext.ToDistributedTracingService.ToDistributedTracingServiceOut
       }
+      on commentAdded: event Alert.CommentAdded is {
+        log commentAdded
+      }
       on other is {
         error "Unexpected message for adaptor ToDistributedTracingService"
       }
@@ -294,6 +303,9 @@ context AlertContext as router is {
       on alertCreated: event Alert.AlertCreated is {
         let item0: type LogAggregationService.IngestLogs = prompt("translate the alertCreated event into a IngestLogs, and when logs are")
         send item0 to outlet AlertContext.ToLogAggregationService.ToLogAggregationServiceOut
+      }
+      on commentAdded: event Alert.CommentAdded is {
+        log commentAdded
       }
       on other is {
         error "Unexpected message for adaptor ToLogAggregationService"
@@ -357,6 +369,9 @@ context AlertContext as router is {
       on alertCreated: event Alert.AlertCreated is {
         let item0: type MetricsCollectionService.IngestMetrics = prompt("translate the alertCreated event into a IngestMetrics, and when metrics are")
         send item0 to outlet AlertContext.ToMetricsCollectionService.ToMetricsCollectionServiceOut
+      }
+      on alertExpired: event Alert.AlertExpired is {
+        log alertExpired
       }
       on other is {
         error "Unexpected message for adaptor ToMetricsCollectionService"
@@ -432,7 +447,7 @@ context AlertContext as router is {
   include "Alert.riddl"
   // Repository for alert persistence
   type AlertRepositoryCommand is one of {
-    AlertContext.AlertRepository.PersistAlertAcknowledged or AlertContext.AlertRepository.PersistAlertCreated or AlertContext.AlertRepository.PersistAlertEscalated or AlertContext.AlertRepository.PersistAlertExpired or AlertContext.AlertRepository.PersistAlertResolved or AlertContext.AlertRepository.PersistAlertSilenced or AlertContext.AlertRepository.PersistCommentAdded
+    AlertContext.AlertRepository.PersistAlertAcknowledged or AlertContext.AlertRepository.PersistAlertCreated or AlertContext.AlertRepository.PersistAlertEscalated or AlertContext.AlertRepository.PersistAlertExpired or AlertContext.AlertRepository.PersistAlertResolved or AlertContext.AlertRepository.PersistAlertSilenced or AlertContext.AlertRepository.PersistAlertUnsilenced or AlertContext.AlertRepository.PersistCommentAdded
   } with {
     briefly "Anything that writes AlertRepository"
     described as {
@@ -531,6 +546,27 @@ context AlertContext as router is {
       briefly "Persist AlertSilenced"
       described as {
         |Instructs this repository to apply AlertSilenced to the stored row. A
+        |persistence command, not a domain command: it declares no `yields`
+        |because storing a row records no new entity state.
+      }
+    }
+    command PersistAlertUnsilenced is {
+      alertId: AlertId with {
+        briefly "Row addressed"
+        described as {
+          |Which stored row AlertUnunsilenced applies to.
+        }
+      }
+      unsilencedAt: TimeStamp? with {
+        briefly "Unsilenced at"
+        described as {
+          |Carried from the event the projector folded, so the row can hold it.
+        }
+      }
+    } with {
+      briefly "Persist AlertUnunsilenced"
+      described as {
+        |Instructs this repository to apply AlertUnunsilenced to the stored row. A
         |persistence command, not a domain command: it declares no `yields`
         |because storing a row records no new entity state.
       }
@@ -723,6 +759,12 @@ context AlertContext as router is {
           |As the persisting projector last wrote it.
         }
       }
+      unsilencedAt: TimeStamp? with {
+        briefly "Unsilenced at"
+        described as {
+          |As the persisting projector last wrote it.
+        }
+      }
       author: String(1,200)? with {
         briefly "Author"
         described as {
@@ -814,6 +856,9 @@ context AlertContext as router is {
       }
       on persistAlertSilenced: command PersistAlertSilenced is {
         update AlertData.alerts set silence = persistAlertSilenced.silence, silencedAt = persistAlertSilenced.silencedAt where alertId == persistAlertSilenced.alertId
+      }
+      on persistAlertUnsilenced: command PersistAlertUnsilenced is {
+        update AlertData.alerts set unsilencedAt = persistAlertUnsilenced.unsilencedAt where alertId == persistAlertUnsilenced.alertId
       }
       on persistCommentAdded: command PersistCommentAdded is {
         update AlertData.alerts set author = persistCommentAdded.author, comment = persistCommentAdded.comment, addedAt = persistCommentAdded.addedAt where alertId == persistCommentAdded.alertId
@@ -925,6 +970,10 @@ context AlertContext as router is {
         tell command AlertContext.AlertRepository.PersistAlertSilenced(alertId = alertSilenced.alertId, silence = alertSilenced.silence, silencedAt = alertSilenced.silencedAt) to repository AlertContext.AlertRepository
         do "apply AlertSilenced to the ObservabilityAnalytics projection"
       }
+      on alertUnsilenced: event Alert.AlertUnsilenced is {
+        tell command AlertContext.AlertRepository.PersistAlertUnsilenced(alertId = alertUnsilenced.alertId, unsilencedAt = alertUnsilenced.unsilencedAt) to repository AlertContext.AlertRepository
+        do "apply AlertUnunsilenced to the ObservabilityAnalytics projection"
+      }
       on commentAdded: event Alert.CommentAdded is {
         tell command AlertContext.AlertRepository.PersistCommentAdded(alertId = commentAdded.alertId, author = commentAdded.author, comment = commentAdded.comment, addedAt = commentAdded.addedAt) to repository AlertContext.AlertRepository
         do "apply CommentAdded to the ObservabilityAnalytics projection"
@@ -955,7 +1004,7 @@ context AlertContext as router is {
   }
   // ---- Event publication for Alert ----
   type AlertEvent is one of {
-    AlertContext.Alert.AlertCreated or AlertContext.Alert.AlertAcknowledged or AlertContext.Alert.AlertResolved or AlertContext.Alert.AlertSilenced or AlertContext.Alert.AlertEscalated or AlertContext.Alert.CommentAdded or AlertContext.Alert.AlertExpired
+    AlertContext.Alert.AlertCreated or AlertContext.Alert.AlertAcknowledged or AlertContext.Alert.AlertResolved or AlertContext.Alert.AlertSilenced or AlertContext.Alert.AlertUnsilenced or AlertContext.Alert.AlertEscalated or AlertContext.Alert.CommentAdded or AlertContext.Alert.AlertExpired
   } with {
     briefly "Alert event alternation"
     described as {
@@ -993,6 +1042,9 @@ context AlertContext as router is {
       on alertSilenced: event Alert.AlertSilenced is {
         send alertSilenced to outlet AlertEventSplitToObservabilityAnalytics
       }
+      on alertUnsilenced: event Alert.AlertUnsilenced is {
+        send alertUnsilenced to outlet AlertEventSplitToObservabilityAnalytics
+      }
       on alertEscalated: event Alert.AlertEscalated is {
         send alertEscalated to outlet AlertEventSplitToObservabilityAnalytics
         send alertEscalated to outlet AlertEventSplitToToNotificationService
@@ -1000,9 +1052,13 @@ context AlertContext as router is {
         send alertEscalated to outlet AlertEventSplitToToDashboardService
       }
       on commentAdded: event Alert.CommentAdded is {
+        send commentAdded to outlet AlertEventSplitToToDashboardService
+        send commentAdded to outlet AlertEventSplitToToDistributedTracingService
+        send commentAdded to outlet AlertEventSplitToToLogAggregationService
         send commentAdded to outlet AlertEventSplitToObservabilityAnalytics
       }
       on alertExpired: event Alert.AlertExpired is {
+        send alertExpired to outlet AlertEventSplitToToMetricsCollectionService
         send alertExpired to outlet AlertEventSplitToObservabilityAnalytics
       }
       on other is {

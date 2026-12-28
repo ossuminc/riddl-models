@@ -147,28 +147,31 @@ context IdentityContext as router is {
       log newIdentity
     }
     on verifyIdentity: command Identity.VerifyIdentity is {
-      send verifyIdentity to outlet IdentityContext.IdentityCommandStreamOut
+      forward verifyIdentity to outlet IdentityContext.IdentityCommandStreamOut
     }
     on addCredential: command Identity.AddCredential is {
-      send addCredential to outlet IdentityContext.IdentityCommandStreamOut
+      forward addCredential to outlet IdentityContext.IdentityCommandStreamOut
     }
     on authenticate: command Identity.Authenticate is {
-      send authenticate to outlet IdentityContext.IdentityCommandStreamOut
+      forward authenticate to outlet IdentityContext.IdentityCommandStreamOut
+    }
+    on recordAuthenticationFailure: command Identity.RecordAuthenticationFailure is {
+      forward recordAuthenticationFailure to outlet IdentityContext.IdentityCommandStreamOut
     }
     on createSession: command Identity.CreateSession is {
-      send createSession to outlet IdentityContext.IdentityCommandStreamOut
+      forward createSession to outlet IdentityContext.IdentityCommandStreamOut
     }
     on revokeSession: command Identity.RevokeSession is {
-      send revokeSession to outlet IdentityContext.IdentityCommandStreamOut
+      forward revokeSession to outlet IdentityContext.IdentityCommandStreamOut
     }
     on deactivateIdentity: command Identity.DeactivateIdentity is {
-      send deactivateIdentity to outlet IdentityContext.IdentityCommandStreamOut
+      forward deactivateIdentity to outlet IdentityContext.IdentityCommandStreamOut
     }
     on suspendIdentity: command Identity.SuspendIdentity is {
-      send suspendIdentity to outlet IdentityContext.IdentityCommandStreamOut
+      forward suspendIdentity to outlet IdentityContext.IdentityCommandStreamOut
     }
     on reactivateIdentity: command Identity.ReactivateIdentity is {
-      send reactivateIdentity to outlet IdentityContext.IdentityCommandStreamOut
+      forward reactivateIdentity to outlet IdentityContext.IdentityCommandStreamOut
     }
     on identityQueryResult: result Identity.IdentityQueryResult is {
       send identityQueryResult to outlet IdentityContext.IdentityQueryResultStreamOut
@@ -210,7 +213,8 @@ context IdentityContext as router is {
       |The model's side of the AuditService conversation.
     }
   }
-  adaptor FromDirectoryService from context DirectoryService as flow is { 
+  adaptor FromDirectoryService from context DirectoryService as merge is { 
+    inlet IdentityAnswers is event Identity.IdentityDeactivated
     inlet FromDirectoryServiceIn is type DirectoryService.DirectoryServiceEvent
     outlet FromDirectoryServiceToIdentityContext is command Identity.DeactivateIdentity
     handler FromDirectoryServiceHandler is {
@@ -223,6 +227,9 @@ context IdentityContext as router is {
       }
       on userSynchronized: event DirectoryService.UserSynchronized is {
         do "the directory's copy is synced; an identity is created when the user first signs in"
+      }
+      on identityDeactivated: event Identity.IdentityDeactivated is {
+        log identityDeactivated
       }
       on other is {
         error "Unexpected message for adaptor FromDirectoryService"
@@ -239,7 +246,8 @@ context IdentityContext as router is {
       |The model's side of the DirectoryService conversation.
     }
   }
-  adaptor FromMFAProvider from context MFAProvider as flow is { 
+  adaptor FromMFAProvider from context MFAProvider as merge is { 
+    inlet IdentityAnswers is event Identity.SessionCreated
     inlet FromMFAProviderIn is type MFAProvider.MFAProviderEvent
     outlet FromMFAProviderToIdentityContext is command Identity.CreateSession
     handler FromMFAProviderHandler is {
@@ -252,6 +260,9 @@ context IdentityContext as router is {
       on mFAVerificationSucceeded: event MFAProvider.MFAVerificationSucceeded is {
         let item0: type Identity.CreateSession = prompt("translate the mFAVerificationSucceeded event into a CreateSession, a passed challenge is the final gate, so the session opens")
         send item0 to outlet IdentityContext.FromMFAProvider.FromMFAProviderToIdentityContext
+      }
+      on sessionCreated: event Identity.SessionCreated is {
+        log sessionCreated
       }
       on other is {
         error "Unexpected message for adaptor FromMFAProvider"
@@ -1107,7 +1118,11 @@ context IdentityContext as router is {
       |persistence.
     }
   }
-  streamlet IdentityEventSplit as flow is {
+  connector 'FromDirectoryService Identity Answers' is from outlet IdentityContext.IdentityEventSplit.IdentityEventSplitToFromDirectoryService to inlet IdentityContext.FromDirectoryService.IdentityAnswers
+  connector 'FromMFAProvider Identity Answers' is from outlet IdentityContext.IdentityEventSplit.IdentityEventSplitToFromMFAProvider to inlet IdentityContext.FromMFAProvider.IdentityAnswers
+  streamlet IdentityEventSplit as split is {
+    outlet IdentityEventSplitToFromDirectoryService is event Identity.IdentityDeactivated
+    outlet IdentityEventSplitToFromMFAProvider is event Identity.SessionCreated
     inlet IdentityEventSplitIn is type IdentityEvent
     outlet IdentityEventSplitToAuthenticationMetrics is type IdentityEvent
     handler IdentityEventSplitHandler is {
@@ -1127,12 +1142,14 @@ context IdentityContext as router is {
         send authenticationFailed to outlet IdentityEventSplitToAuthenticationMetrics
       }
       on sessionCreated: event Identity.SessionCreated is {
+        send sessionCreated to outlet IdentityEventSplitToFromMFAProvider
         send sessionCreated to outlet IdentityEventSplitToAuthenticationMetrics
       }
       on sessionRevoked: event Identity.SessionRevoked is {
         send sessionRevoked to outlet IdentityEventSplitToAuthenticationMetrics
       }
       on identityDeactivated: event Identity.IdentityDeactivated is {
+        send identityDeactivated to outlet IdentityEventSplitToFromDirectoryService
         send identityDeactivated to outlet IdentityEventSplitToAuthenticationMetrics
       }
       on identitySuspended: event Identity.IdentitySuspended is {

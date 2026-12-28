@@ -1,7 +1,7 @@
 // Identity entity definition
-entity Identity as router is {
+event-sourced entity Identity as router is {
   type IdentityCommand is one of {
-    Identity.VerifyIdentity or Identity.AddCredential or Identity.Authenticate or Identity.CreateSession or Identity.RevokeSession or Identity.DeactivateIdentity or Identity.SuspendIdentity or Identity.ReactivateIdentity
+    Identity.VerifyIdentity or Identity.AddCredential or Identity.Authenticate or Identity.RecordAuthenticationFailure or Identity.CreateSession or Identity.RevokeSession or Identity.DeactivateIdentity or Identity.SuspendIdentity or Identity.ReactivateIdentity
   } with {
     briefly "Identity command alternation"
     described as {
@@ -58,7 +58,7 @@ entity Identity as router is {
     }
   }
   // Commands
-  command VerifyIdentity is {
+  command VerifyIdentity yields event IdentityVerified is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -84,7 +84,7 @@ entity Identity as router is {
       |      and verification code, transitioning identity to active status.
     }
   }
-  command AddCredential is {
+  command AddCredential yields event CredentialAdded is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -109,6 +109,12 @@ entity Identity as router is {
         |Expiration time.
       }
     }
+    credentialId: CredentialId with {
+      briefly "Credential ID"
+      described as {
+        |The identifier the caller mints for the credential.
+      }
+    }
   } with {
     briefly "Add a new credential to an identity"
     described as {
@@ -116,7 +122,7 @@ entity Identity as router is {
       |      active identity, such as an API key or certificate.
     }
   }
-  command Authenticate is {
+  command Authenticate yields event AuthenticationSucceeded is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -147,6 +153,12 @@ entity Identity as router is {
         |User agent string.
       }
     }
+    sessionId: SessionId with {
+      briefly "Session"
+      described as {
+        |The session the caller opens for the verified identity.
+      }
+    }
   } with {
     briefly "Authenticate with credentials"
     described as {
@@ -154,7 +166,39 @@ entity Identity as router is {
       |      credentials and client information.
     }
   }
-  command CreateSession is {
+  command RecordAuthenticationFailure yields event AuthenticationFailed is {
+    identityId: IdentityId with {
+      briefly "Identity"
+      described as {
+        |Identity identifier.
+      }
+    }
+    credentialType: CredentialType with {
+      briefly "Type"
+      described as {
+        |Credential type.
+      }
+    }
+    ipAddress: String with {
+      briefly "IP"
+      described as {
+        |Client IP address.
+      }
+    }
+    failureReason: String with {
+      briefly "Reason"
+      described as {
+        |Why the identity provider rejected the credential.
+      }
+    }
+  } with {
+    briefly "RecordAuthenticationFailure with credentials"
+    described as {
+      |Attempts to recordAuthenticationFailure an identity using the provided
+      |      credentials and client information.
+    }
+  }
+  command CreateSession yields event SessionCreated is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -192,7 +236,7 @@ entity Identity as router is {
       |      with the specified expiration time.
     }
   }
-  command RevokeSession is {
+  command RevokeSession yields event SessionRevoked is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -218,7 +262,7 @@ entity Identity as router is {
       |      user to re-authenticate.
     }
   }
-  command DeactivateIdentity is {
+  command DeactivateIdentity yields event IdentityDeactivated is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -244,7 +288,7 @@ entity Identity as router is {
       |      sessions and preventing future authentication.
     }
   }
-  command SuspendIdentity is {
+  command SuspendIdentity yields event IdentitySuspended is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -276,7 +320,7 @@ entity Identity as router is {
       |      while allowing future reactivation.
     }
   }
-  command ReactivateIdentity is {
+  command ReactivateIdentity yields event IdentityReactivated is {
     identityId: IdentityId with {
       briefly "Identity"
       described as {
@@ -577,6 +621,9 @@ entity Identity as router is {
         |Suspended by identity.
       }
     }
+    suspensionReason: String with {
+      briefly "Suspension reason"
+    }
   } with {
     briefly "Identity was suspended"
     described as {
@@ -640,6 +687,12 @@ entity Identity as router is {
         |Creation timestamp.
       }
     }
+    credentialsAdded: CredentialAdded* with {
+      briefly "credentialsAdded"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Pending state data"
     described as {
@@ -699,6 +752,30 @@ entity Identity as router is {
       briefly "Verified"
       described as {
         |Verification timestamp.
+      }
+    }
+    credentialsAdded: CredentialAdded* with {
+      briefly "credentialsAdded"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    lastAuthenticatedAt: DateTime? with {
+      briefly "lastAuthenticatedAt"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    failedAttempts: AuthenticationFailed* with {
+      briefly "failedAttempts"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    sessionLog: SessionCreated* with {
+      briefly "sessionLog"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
       }
     }
   } with {
@@ -825,8 +902,16 @@ entity Identity as router is {
         reply identityQueryResult
       }
       on verifyIdentity: command VerifyIdentity is {
-        morph entity IdentityContext.Identity to state IdentityContext.Identity.ActiveState with record Identity.ActiveStateData(identityId = verifyIdentity.identityId, email = PendingStateData.email, displayName = PendingStateData.displayName, status = IdentityStatus.Active, credentials = PendingStateData.credentials, activeSessions = empty, grants = empty, createdAt = PendingStateData.createdAt, verifiedAt = system.now)
-        tell event IdentityVerified(identityId = verifyIdentity.identityId, verificationMethod = verifyIdentity.verificationMethod, verifiedAt = system.now) to entity IdentityContext.Identity
+        yield event IdentityVerified(identityId = verifyIdentity.identityId, verificationMethod = verifyIdentity.verificationMethod, verifiedAt = system.now)
+      }
+      on identityVerified: event IdentityVerified is {
+        morph entity IdentityContext.Identity to state IdentityContext.Identity.ActiveState with record Identity.ActiveStateData(identityId = identityVerified.identityId, email = PendingStateData.email, displayName = PendingStateData.displayName, status = IdentityStatus.Active, credentials = PendingStateData.credentials, activeSessions = empty, grants = empty, createdAt = PendingStateData.createdAt, verifiedAt = identityVerified.verifiedAt, credentialsAdded = empty, lastAuthenticatedAt = empty, failedAttempts = empty, sessionLog = empty)
+      }
+      on addCredential: command AddCredential is {
+        yield event CredentialAdded(identityId = addCredential.identityId, credentialType = addCredential.credentialType, credentialId = addCredential.credentialId, addedAt = system.now)
+      }
+      on credentialAdded: event CredentialAdded is {
+        append credentialAdded to field Identity.PendingState.credentialsAdded
       }
     } with {
       briefly "PendingState initialization"
@@ -844,12 +929,47 @@ entity Identity as router is {
   state ActiveState of record Identity.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on suspendIdentity: command SuspendIdentity is {
-        morph entity IdentityContext.Identity to state IdentityContext.Identity.SuspendedState with record Identity.SuspendedStateData(identityId = suspendIdentity.identityId, suspendedBy = suspendIdentity.suspendedBy, email = ActiveStateData.email, displayName = ActiveStateData.displayName, credentials = ActiveStateData.credentials, suspendedAt = system.now, suspensionReason = suspendIdentity.suspensionReason, status = ActiveStateData.status, createdAt = ActiveStateData.createdAt, verifiedAt = ActiveStateData.verifiedAt)
-        tell event IdentitySuspended(identityId = suspendIdentity.identityId, reason = suspendIdentity.reason, suspendedBy = suspendIdentity.suspendedBy, suspendedAt = system.now) to entity IdentityContext.Identity by identityId
+        yield event IdentitySuspended(identityId = suspendIdentity.identityId, reason = suspendIdentity.reason, suspendedBy = suspendIdentity.suspendedBy, suspendedAt = system.now, suspensionReason = suspendIdentity.suspensionReason)
       }
       on deactivateIdentity: command DeactivateIdentity is {
-        morph entity IdentityContext.Identity to state IdentityContext.Identity.DeactivatedState with record Identity.DeactivatedStateData(identityId = deactivateIdentity.identityId, deactivatedBy = deactivateIdentity.deactivatedBy, email = ActiveStateData.email, displayName = ActiveStateData.displayName, deactivatedAt = system.now, deactivationReason = deactivateIdentity.reason)
-        tell event IdentityDeactivated(identityId = deactivateIdentity.identityId, reason = deactivateIdentity.reason, deactivatedBy = deactivateIdentity.deactivatedBy, deactivatedAt = system.now) to entity IdentityContext.Identity by identityId
+        yield event IdentityDeactivated(identityId = deactivateIdentity.identityId, reason = deactivateIdentity.reason, deactivatedBy = deactivateIdentity.deactivatedBy, deactivatedAt = system.now)
+      }
+      on identitySuspended: event IdentitySuspended is {
+        morph entity IdentityContext.Identity to state IdentityContext.Identity.SuspendedState with record Identity.SuspendedStateData(identityId = identitySuspended.identityId, suspendedBy = identitySuspended.suspendedBy, email = ActiveStateData.email, displayName = ActiveStateData.displayName, credentials = ActiveStateData.credentials, suspendedAt = identitySuspended.suspendedAt, suspensionReason = identitySuspended.suspensionReason, status = IdentityStatus.Suspended, createdAt = ActiveStateData.createdAt, verifiedAt = ActiveStateData.verifiedAt)
+      }
+      on identityDeactivated: event IdentityDeactivated is {
+        morph entity IdentityContext.Identity to state IdentityContext.Identity.DeactivatedState with record Identity.DeactivatedStateData(identityId = identityDeactivated.identityId, deactivatedBy = identityDeactivated.deactivatedBy, email = ActiveStateData.email, displayName = ActiveStateData.displayName, deactivatedAt = identityDeactivated.deactivatedAt, deactivationReason = identityDeactivated.reason)
+      }
+      on revokeSession: command RevokeSession is {
+        yield event SessionRevoked(sessionId = revokeSession.sessionId, identityId = revokeSession.identityId, reason = revokeSession.reason, revokedAt = system.now)
+      }
+      on sessionRevoked: event SessionRevoked is {
+        remove from field Identity.ActiveState.activeSessions where sessionId == sessionRevoked.sessionId
+      }
+      on recordAuthenticationFailure: command RecordAuthenticationFailure is {
+        yield event AuthenticationFailed(identityId = recordAuthenticationFailure.identityId, credentialType = recordAuthenticationFailure.credentialType, failureReason = recordAuthenticationFailure.failureReason, attemptedAt = system.now, ipAddress = recordAuthenticationFailure.ipAddress)
+      }
+      on authenticationFailed: event AuthenticationFailed is {
+        append authenticationFailed to field Identity.ActiveState.failedAttempts
+      }
+      on authenticate: command Authenticate is {
+        require any of ActiveStateData.credentials as credential where credential.credentialType == authenticate.credentialType and credential.isActive
+        yield event AuthenticationSucceeded(identityId = authenticate.identityId, credentialType = authenticate.credentialType, ipAddress = authenticate.ipAddress, sessionId = authenticate.sessionId, authenticatedAt = system.now)
+      }
+      on authenticationSucceeded: event AuthenticationSucceeded is {
+        set field Identity.ActiveState.lastAuthenticatedAt to authenticationSucceeded.authenticatedAt
+      }
+      on addCredential: command AddCredential is {
+        yield event CredentialAdded(identityId = addCredential.identityId, credentialType = addCredential.credentialType, credentialId = addCredential.credentialId, addedAt = system.now)
+      }
+      on credentialAdded: event CredentialAdded is {
+        append credentialAdded to field Identity.ActiveState.credentialsAdded
+      }
+      on createSession: command CreateSession is {
+        yield event SessionCreated(sessionId = createSession.sessionId, identityId = createSession.identityId, expiresAt = createSession.expiresAt, createdAt = system.now)
+      }
+      on sessionCreated: event SessionCreated is {
+        append sessionCreated to field Identity.ActiveState.sessionLog
       }
     } with {
       briefly "While ActiveState"
@@ -866,12 +986,16 @@ entity Identity as router is {
   state SuspendedState of record Identity.SuspendedStateData is {
     initial handler SuspendedStateHandler is {
       on reactivateIdentity: command ReactivateIdentity is {
-        morph entity IdentityContext.Identity to state IdentityContext.Identity.ActiveState with record Identity.ActiveStateData(identityId = reactivateIdentity.identityId, email = SuspendedStateData.email, displayName = SuspendedStateData.displayName, status = SuspendedStateData.status, credentials = SuspendedStateData.credentials, activeSessions = empty, grants = empty, createdAt = SuspendedStateData.createdAt, verifiedAt = SuspendedStateData.verifiedAt)
-        tell event IdentityReactivated(identityId = reactivateIdentity.identityId, reactivatedBy = reactivateIdentity.reactivatedBy, reactivatedAt = system.now) to entity IdentityContext.Identity by identityId
+        yield event IdentityReactivated(identityId = reactivateIdentity.identityId, reactivatedBy = reactivateIdentity.reactivatedBy, reactivatedAt = system.now)
       }
       on deactivateIdentity: command DeactivateIdentity is {
-        morph entity IdentityContext.Identity to state IdentityContext.Identity.DeactivatedState with record Identity.DeactivatedStateData(identityId = deactivateIdentity.identityId, deactivatedBy = deactivateIdentity.deactivatedBy, email = SuspendedStateData.email, displayName = SuspendedStateData.displayName, deactivatedAt = system.now, deactivationReason = deactivateIdentity.reason)
-        tell event IdentityDeactivated(identityId = deactivateIdentity.identityId, reason = deactivateIdentity.reason, deactivatedBy = deactivateIdentity.deactivatedBy, deactivatedAt = system.now) to entity IdentityContext.Identity by identityId
+        yield event IdentityDeactivated(identityId = deactivateIdentity.identityId, reason = deactivateIdentity.reason, deactivatedBy = deactivateIdentity.deactivatedBy, deactivatedAt = system.now)
+      }
+      on identityDeactivated: event IdentityDeactivated is {
+        morph entity IdentityContext.Identity to state IdentityContext.Identity.DeactivatedState with record Identity.DeactivatedStateData(identityId = identityDeactivated.identityId, deactivatedBy = identityDeactivated.deactivatedBy, email = SuspendedStateData.email, displayName = SuspendedStateData.displayName, deactivatedAt = identityDeactivated.deactivatedAt, deactivationReason = identityDeactivated.reason)
+      }
+      on identityReactivated: event IdentityReactivated is {
+        morph entity IdentityContext.Identity to state IdentityContext.Identity.ActiveState with record Identity.ActiveStateData(identityId = identityReactivated.identityId, email = SuspendedStateData.email, displayName = SuspendedStateData.displayName, status = IdentityStatus.Active, credentials = SuspendedStateData.credentials, activeSessions = empty, grants = empty, createdAt = SuspendedStateData.createdAt, verifiedAt = SuspendedStateData.verifiedAt, credentialsAdded = empty, lastAuthenticatedAt = empty, failedAttempts = empty, sessionLog = empty)
       }
     } with {
       briefly "While SuspendedState"
@@ -894,54 +1018,8 @@ entity Identity as router is {
   // Handler
   handler IdentityHandler is {
     on init(email: type EmailAddress, displayName: String) is {
-      morph entity IdentityContext.Identity to state IdentityContext.Identity.PendingState with record Identity.PendingStateData(identityId = self.id, email = email, displayName = displayName, credentials = prompt("the credentials of this pending state data"), createdAt = prompt("the created at of this pending state data"))
-      tell event IdentityCreated(identityId = self.id, email = email, displayName = displayName, createdAt = prompt("the created at of this identity created")) to entity IdentityContext.Identity
-    }
-    on addCredential: command AddCredential is {
-      tell event CredentialAdded(identityId = addCredential.identityId, credentialType = addCredential.credentialType, credentialId = prompt("the credential id of this credential added"), addedAt = system.now) to entity IdentityContext.Identity
-    }
-    on authenticate: command Authenticate is {
-      when prompt("the presented credential verifies") then
-        tell event AuthenticationSucceeded(identityId = authenticate.identityId, credentialType = authenticate.credentialType, ipAddress = authenticate.ipAddress, sessionId = prompt("the session id of this authentication succeeded"), authenticatedAt = system.now) to entity IdentityContext.Identity
-      else
-        tell event AuthenticationFailed(identityId = authenticate.identityId, credentialType = authenticate.credentialType, failureReason = prompt("why the credential was rejected"), attemptedAt = system.now, ipAddress = authenticate.ipAddress) to entity IdentityContext.Identity
-      end
-    }
-    on createSession: command CreateSession is {
-      tell event SessionCreated(sessionId = createSession.sessionId, identityId = createSession.identityId, expiresAt = createSession.expiresAt, createdAt = system.now) to entity IdentityContext.Identity
-    }
-    on revokeSession: command RevokeSession is {
-      tell event SessionRevoked(sessionId = revokeSession.sessionId, identityId = revokeSession.identityId, reason = revokeSession.reason, revokedAt = system.now) to entity IdentityContext.Identity
-    }
-    on authenticationFailed: event AuthenticationFailed is {
-      do "apply AuthenticationFailed to the identity so it can be persisted and replayed"
-    }
-    on authenticationSucceeded: event AuthenticationSucceeded is {
-      do "apply AuthenticationSucceeded to the identity so it can be persisted and replayed"
-    }
-    on credentialAdded: event CredentialAdded is {
-      do "apply CredentialAdded to the identity so it can be persisted and replayed"
-    }
-    on identityCreated: event IdentityCreated is {
-      do "apply IdentityCreated to the identity so it can be persisted and replayed"
-    }
-    on identityDeactivated: event IdentityDeactivated is {
-      do "apply IdentityDeactivated to the identity so it can be persisted and replayed"
-    }
-    on identityReactivated: event IdentityReactivated is {
-      do "apply IdentityReactivated to the identity so it can be persisted and replayed"
-    }
-    on identitySuspended: event IdentitySuspended is {
-      do "apply IdentitySuspended to the identity so it can be persisted and replayed"
-    }
-    on identityVerified: event IdentityVerified is {
-      do "apply IdentityVerified to the identity so it can be persisted and replayed"
-    }
-    on sessionCreated: event SessionCreated is {
-      do "apply SessionCreated to the identity so it can be persisted and replayed"
-    }
-    on sessionRevoked: event SessionRevoked is {
-      do "apply SessionRevoked to the identity so it can be persisted and replayed"
+      morph entity IdentityContext.Identity to state IdentityContext.Identity.PendingState with record Identity.PendingStateData(identityId = self.id, email = email, displayName = displayName, credentials = prompt("the credentials of this pending state data"), createdAt = prompt("the created at of this pending state data"), credentialsAdded = empty)
+      send event IdentityCreated(identityId = self.id, email = email, displayName = displayName, createdAt = prompt("the created at of this identity created")) to outlet IdentityContext.Identity.IdentityEvents2
     }
   } with {
     briefly "Primary command handler for Identity"

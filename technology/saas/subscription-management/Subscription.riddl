@@ -1,5 +1,5 @@
 // Subscription Management - Subscription Entity
-entity Subscription as router is {
+event-sourced entity Subscription as router is {
   type SubscriptionCommand is one of {
     Subscription.ConvertTrial or Subscription.ChangePlan or Subscription.ApplyDiscount or Subscription.RecordPayment or Subscription.RecordPaymentFailure or Subscription.SuspendSubscription or Subscription.ReactivateSubscription or Subscription.CancelSubscription or Subscription.RenewSubscription
   } with {
@@ -24,7 +24,7 @@ entity Subscription as router is {
   inlet SubscriptionCommands is type SubscriptionCommand
   outlet SubscriptionEvents is type SubscriptionEvent
   // Commands
-  command ConvertTrial is {
+  command ConvertTrial yields event TrialConverted is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -43,7 +43,7 @@ entity Subscription as router is {
       |Converts trial to paid.
     }
   }
-  command ChangePlan is {
+  command ChangePlan yields event PlanChanged is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -68,7 +68,7 @@ entity Subscription as router is {
       |Changes subscription plan.
     }
   }
-  command ApplyDiscount is {
+  command ApplyDiscount yields event DiscountApplied is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -87,7 +87,7 @@ entity Subscription as router is {
       |Applies a discount.
     }
   }
-  command RecordPayment is {
+  command RecordPayment yields event PaymentReceived is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -106,7 +106,7 @@ entity Subscription as router is {
       |Records a payment.
     }
   }
-  command RecordPaymentFailure is {
+  command RecordPaymentFailure yields event PaymentFailed is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -131,7 +131,7 @@ entity Subscription as router is {
       |Records payment failure.
     }
   }
-  command SuspendSubscription is {
+  command SuspendSubscription yields event SubscriptionSuspended is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -150,7 +150,7 @@ entity Subscription as router is {
       |Suspends the subscription.
     }
   }
-  command ReactivateSubscription is {
+  command ReactivateSubscription yields event SubscriptionReactivated is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -163,7 +163,7 @@ entity Subscription as router is {
       |Reactivates suspended subscription.
     }
   }
-  command CancelSubscription is {
+  command CancelSubscription yields event SubscriptionCanceled is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -182,7 +182,7 @@ entity Subscription as router is {
       |Cancels the subscription.
     }
   }
-  command RenewSubscription is {
+  command RenewSubscription yields event SubscriptionRenewed is {
     subscriptionId: SubscriptionId with {
       briefly "Subscription ID"
       described as {
@@ -287,6 +287,12 @@ entity Subscription as router is {
       briefly "Converted"
       described as {
         |Conversion time.
+      }
+    }
+    paymentMethod: PaymentMethod with {
+      briefly "paymentMethod"
+      described as {
+        |What the command supplied for paymentMethod.
       }
     }
   } with {
@@ -557,10 +563,101 @@ entity Subscription as router is {
         |Start date.
       }
     }
+    paymentFailures: PaymentFailed* with {
+      briefly "paymentFailures"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    renewalDate: Date? with {
+      briefly "renewalDate"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "Active state"
     described as {
       |State for active subscription.
+    }
+  }
+  record SuspendedStateData is {
+    subscriptionId: SubscriptionId with {
+      briefly "Subscription"
+      described as {
+        |Subscription ID.
+      }
+    }
+    customer: CustomerInfo with {
+      briefly "Customer"
+      described as {
+        |Customer info.
+      }
+    }
+    plan: PlanInfo with {
+      briefly "Plan"
+      described as {
+        |Current plan.
+      }
+    }
+    paymentMethod: PaymentMethod? with {
+      briefly "Payment"
+      described as {
+        |Payment method on file; a trial may have none.
+      }
+    }
+    billing: BillingInfo with {
+      briefly "Billing"
+      described as {
+        |Billing info.
+      }
+    }
+    updatedDiscount: DiscountInfo? with {
+      briefly "Discount"
+      described as {
+        |Active discount.
+      }
+    }
+    invoices: InvoiceInfo* with {
+      briefly "Invoices"
+      described as {
+        |Invoice history.
+      }
+    }
+    status: SubscriptionStatus with {
+      briefly "Status"
+      described as {
+        |Subscription status.
+      }
+    }
+    startDate: Date with {
+      briefly "Start"
+      described as {
+        |Start date.
+      }
+    }
+    paymentFailures: PaymentFailed* with {
+      briefly "paymentFailures"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    suspensionReason: String(1,200)? with {
+      briefly "suspensionReason"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    renewalDate: Date? with {
+      briefly "renewalDate"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "SuspendedState data"
+    described as {
+      |The subscription while it is in SuspendedState.
     }
   }
   record CanceledStateData is {
@@ -619,8 +716,54 @@ entity Subscription as router is {
   state ActiveState of record Subscription.ActiveStateData is {
     initial handler ActiveStateHandler is {
       on cancelSubscription: command CancelSubscription is {
-        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.CanceledState with record Subscription.CanceledStateData(subscriptionId = cancelSubscription.subscriptionId, cancellation = cancelSubscription.cancellation, customer = ActiveStateData.customer)
-        tell event SubscriptionCanceled(subscriptionId = cancelSubscription.subscriptionId, cancellation = cancelSubscription.cancellation) to entity SubscriptionContext.Subscription
+        yield event SubscriptionCanceled(subscriptionId = cancelSubscription.subscriptionId, cancellation = cancelSubscription.cancellation)
+      }
+      on subscriptionCanceled: event SubscriptionCanceled is {
+        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.CanceledState with record Subscription.CanceledStateData(subscriptionId = subscriptionCanceled.subscriptionId, cancellation = subscriptionCanceled.cancellation, customer = ActiveStateData.customer)
+      }
+      on applyDiscount: command ApplyDiscount is {
+        yield event DiscountApplied(subscriptionId = applyDiscount.subscriptionId, discount = applyDiscount.discount, appliedAt = system.now)
+      }
+      on discountApplied: event DiscountApplied is {
+        set field Subscription.ActiveState.updatedDiscount to discountApplied.discount
+      }
+      on recordPayment: command RecordPayment is {
+        yield event PaymentReceived(subscriptionId = recordPayment.subscriptionId, invoice = recordPayment.invoice, receivedAt = system.now)
+      }
+      on paymentReceived: event PaymentReceived is {
+        append paymentReceived.invoice to field Subscription.ActiveState.invoices
+      }
+      on changePlan: command ChangePlan is {
+        yield event PlanChanged(subscriptionId = changePlan.subscriptionId, newPlan = changePlan.newPlan, effectiveDate = changePlan.effectiveDate, oldPlan = ActiveStateData.plan, changedAt = system.now)
+      }
+      on planChanged: event PlanChanged is {
+        set field Subscription.ActiveState.plan to planChanged.newPlan
+      }
+      on recordPaymentFailure: command RecordPaymentFailure is {
+        yield event PaymentFailed(subscriptionId = recordPaymentFailure.subscriptionId, invoiceId = recordPaymentFailure.invoiceId, reason = recordPaymentFailure.reason, failedAt = system.now)
+      }
+      on paymentFailed: event PaymentFailed is {
+        append paymentFailed to field Subscription.ActiveState.paymentFailures
+        set field Subscription.ActiveState.status to SubscriptionStatus.PastDue
+      }
+      on renewSubscription: command RenewSubscription is {
+        yield event SubscriptionRenewed(subscriptionId = renewSubscription.subscriptionId, renewalDate = renewSubscription.renewalDate, renewedAt = system.now)
+      }
+      on subscriptionRenewed: event SubscriptionRenewed is {
+        set field Subscription.ActiveState.renewalDate to subscriptionRenewed.renewalDate
+      }
+      on suspendSubscription: command SuspendSubscription is {
+        yield event SubscriptionSuspended(subscriptionId = suspendSubscription.subscriptionId, reason = suspendSubscription.reason, suspendedAt = system.now)
+      }
+      on subscriptionSuspended: event SubscriptionSuspended is {
+        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.SuspendedState with record Subscription.SuspendedStateData(subscriptionId = ActiveStateData.subscriptionId, customer = ActiveStateData.customer, plan = ActiveStateData.plan, paymentMethod = ActiveStateData.paymentMethod, billing = ActiveStateData.billing, updatedDiscount = ActiveStateData.updatedDiscount, invoices = ActiveStateData.invoices, status = ActiveStateData.status, startDate = ActiveStateData.startDate, paymentFailures = ActiveStateData.paymentFailures, suspensionReason = subscriptionSuspended.reason, renewalDate = ActiveStateData.renewalDate)
+      }
+      on convertTrial: command ConvertTrial is {
+        yield event TrialConverted(subscriptionId = convertTrial.subscriptionId, convertedAt = system.now, paymentMethod = convertTrial.paymentMethod)
+      }
+      on trialConverted: event TrialConverted is {
+        set field Subscription.ActiveState.paymentMethod to trialConverted.paymentMethod
+        set field Subscription.ActiveState.status to SubscriptionStatus.Active
       }
     } with {
       briefly "While ActiveState"
@@ -634,6 +777,32 @@ entity Subscription as router is {
       |The entity in Active state.
     }
   }
+  state SuspendedState of record Subscription.SuspendedStateData is {
+    initial handler SuspendedStateHandler is {
+      on reactivateSubscription: command ReactivateSubscription is {
+        yield event SubscriptionReactivated(subscriptionId = reactivateSubscription.subscriptionId, reactivatedAt = system.now)
+      }
+      on subscriptionReactivated: event SubscriptionReactivated is {
+        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.ActiveState with record Subscription.ActiveStateData(subscriptionId = SuspendedStateData.subscriptionId, customer = SuspendedStateData.customer, plan = SuspendedStateData.plan, paymentMethod = SuspendedStateData.paymentMethod, billing = SuspendedStateData.billing, updatedDiscount = SuspendedStateData.updatedDiscount, invoices = SuspendedStateData.invoices, status = SubscriptionStatus.Active, startDate = SuspendedStateData.startDate, paymentFailures = SuspendedStateData.paymentFailures, renewalDate = SuspendedStateData.renewalDate)
+      }
+      on cancelSubscription: command CancelSubscription is {
+        yield event SubscriptionCanceled(subscriptionId = cancelSubscription.subscriptionId, cancellation = cancelSubscription.cancellation)
+      }
+      on subscriptionCanceled: event SubscriptionCanceled is {
+        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.CanceledState with record Subscription.CanceledStateData(subscriptionId = subscriptionCanceled.subscriptionId, cancellation = subscriptionCanceled.cancellation, customer = SuspendedStateData.customer)
+      }
+    } with {
+      briefly "While SuspendedState"
+      described as {
+        |The commands and folds accepted while the subscription is in SuspendedState.
+      }
+    }
+  } with {
+    briefly "SuspendedState state"
+    described as {
+      |Entered from ActiveState by SubscriptionSuspended; it holds everything ActiveState held, so SubscriptionReactivated restores it.
+    }
+  }
   state CanceledState of record Subscription.CanceledStateData with {
     briefly "Canceled state"
     described as {
@@ -642,74 +811,17 @@ entity Subscription as router is {
   }
   // Handler
   handler SubscriptionHandler is {
-    on init(customer: type CustomerInfo, plan: type PlanInfo, paymentMethod: type PaymentMethod?, startDate: Date?, trialEndDate: Date?) is {
+    on init(customer: type CustomerInfo, plan: type PlanInfo, paymentMethod: type PaymentMethod?, startDate: Date?, trialEndDate: Date?, startedAt: TimeStamp) is {
       when trialEndDate != empty then
-        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.ActiveState with record Subscription.ActiveStateData(subscriptionId = self.id, customer = customer, plan = plan, paymentMethod = empty, billing = prompt("billing on trial terms: nothing charged before trialEndDate"), updatedDiscount = empty, invoices = empty, status = Trial, startDate = prompt("the date the trial begins"))
-        tell event TrialStarted(subscriptionId = self.id, customer = customer, plan = plan, trialEndDate = trialEndDate, startedAt = prompt("the started at of this trial started")) to entity SubscriptionContext.Subscription
+        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.ActiveState with record Subscription.ActiveStateData(subscriptionId = self.id, customer = customer, plan = plan, paymentMethod = empty, billing = prompt("billing on trial terms: nothing charged before trialEndDate"), updatedDiscount = empty, invoices = empty, status = SubscriptionStatus.Active, startDate = prompt("the date the trial begins"), paymentFailures = empty, renewalDate = empty)
+        send event TrialStarted(subscriptionId = self.id, customer = customer, plan = plan, trialEndDate = trialEndDate, startedAt = startedAt) to outlet SubscriptionContext.Subscription.SubscriptionEvents
       else
-        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.ActiveState with record Subscription.ActiveStateData(subscriptionId = self.id, customer = customer, plan = plan, paymentMethod = paymentMethod, startDate = startDate otherwise system.now, billing = prompt("the billing of this active state data"), updatedDiscount = empty, invoices = empty, status = Active)
-        tell event SubscriptionCreated(subscriptionId = self.id, customer = customer, plan = plan, startDate = startDate otherwise system.now, createdAt = prompt("the created at of this subscription created")) to entity SubscriptionContext.Subscription
+        morph entity SubscriptionContext.Subscription to state SubscriptionContext.Subscription.ActiveState with record Subscription.ActiveStateData(subscriptionId = self.id, customer = customer, plan = plan, paymentMethod = paymentMethod, startDate = startDate otherwise startedAt, billing = prompt("the billing of this active state data"), updatedDiscount = empty, invoices = empty, status = SubscriptionStatus.Active, paymentFailures = empty, renewalDate = empty)
+        send event SubscriptionCreated(subscriptionId = self.id, customer = customer, plan = plan, startDate = startDate otherwise startedAt, createdAt = startedAt) to outlet SubscriptionContext.Subscription.SubscriptionEvents
       end
-    }
-    on convertTrial: command ConvertTrial is {
-      tell event TrialConverted(subscriptionId = convertTrial.subscriptionId, convertedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on changePlan: command ChangePlan is {
-      tell event PlanChanged(subscriptionId = changePlan.subscriptionId, newPlan = changePlan.newPlan, effectiveDate = changePlan.effectiveDate, oldPlan = prompt("the old plan of this plan changed"), changedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on applyDiscount: command ApplyDiscount is {
-      tell event DiscountApplied(subscriptionId = applyDiscount.subscriptionId, discount = applyDiscount.discount, appliedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on recordPayment: command RecordPayment is {
-      tell event PaymentReceived(subscriptionId = recordPayment.subscriptionId, invoice = recordPayment.invoice, receivedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on recordPaymentFailure: command RecordPaymentFailure is {
-      tell event PaymentFailed(subscriptionId = recordPaymentFailure.subscriptionId, invoiceId = recordPaymentFailure.invoiceId, reason = recordPaymentFailure.reason, failedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on suspendSubscription: command SuspendSubscription is {
-      tell event SubscriptionSuspended(subscriptionId = suspendSubscription.subscriptionId, reason = suspendSubscription.reason, suspendedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on reactivateSubscription: command ReactivateSubscription is {
-      tell event SubscriptionReactivated(subscriptionId = reactivateSubscription.subscriptionId, reactivatedAt = system.now) to entity SubscriptionContext.Subscription
-    }
-    on renewSubscription: command RenewSubscription is {
-      tell event SubscriptionRenewed(subscriptionId = renewSubscription.subscriptionId, renewalDate = renewSubscription.renewalDate, renewedAt = system.now) to entity SubscriptionContext.Subscription
     }
     on getSubscription: query GetSubscription is {
       reply result SubscriptionResult(subscriptionId = getSubscription.subscriptionId)
-    }
-    on discountApplied: event DiscountApplied is {
-      do "apply DiscountApplied to the subscription so it can be persisted and replayed"
-    }
-    on paymentFailed: event PaymentFailed is {
-      do "apply PaymentFailed to the subscription so it can be persisted and replayed"
-    }
-    on paymentReceived: event PaymentReceived is {
-      do "apply PaymentReceived to the subscription so it can be persisted and replayed"
-    }
-    on planChanged: event PlanChanged is {
-      do "apply PlanChanged to the subscription so it can be persisted and replayed"
-    }
-    on subscriptionCanceled: event SubscriptionCanceled is {
-      do "apply SubscriptionCanceled to the subscription so it can be persisted and replayed"
-    }
-    on subscriptionCreated: event SubscriptionCreated is {
-      do "apply SubscriptionCreated to the subscription so it can be persisted and replayed"
-    }
-    on subscriptionReactivated: event SubscriptionReactivated is {
-      do "apply SubscriptionReactivated to the subscription so it can be persisted and replayed"
-    }
-    on subscriptionRenewed: event SubscriptionRenewed is {
-      do "apply SubscriptionRenewed to the subscription so it can be persisted and replayed"
-    }
-    on subscriptionSuspended: event SubscriptionSuspended is {
-      do "apply SubscriptionSuspended to the subscription so it can be persisted and replayed"
-    }
-    on trialConverted: event TrialConverted is {
-      do "apply TrialConverted to the subscription so it can be persisted and replayed"
-    }
-    on trialStarted: event TrialStarted is {
-      do "apply TrialStarted to the subscription so it can be persisted and replayed"
     }
   } with {
     briefly "Processes subscription commands"

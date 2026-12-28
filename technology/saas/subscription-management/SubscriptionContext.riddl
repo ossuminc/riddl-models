@@ -146,39 +146,39 @@ context SubscriptionContext as router is {
       forward getSubscription to outlet SubscriptionContext.SubscriptionQueriesOut
     }
     on createSubscription: command SubscriptionContext.CreateSubscription is {
-      let newSubscription = create entity SubscriptionContext.Subscription(customer = createSubscription.customer, plan = createSubscription.plan, paymentMethod = createSubscription.paymentMethod, startDate = createSubscription.startDate, trialEndDate = empty)
+      let newSubscription = create entity SubscriptionContext.Subscription(customer = createSubscription.customer, plan = createSubscription.plan, paymentMethod = createSubscription.paymentMethod, startDate = createSubscription.startDate, trialEndDate = empty, startedAt = system.now)
       log newSubscription
     }
     on startTrial: command SubscriptionContext.StartTrial is {
-      let newSubscription = create entity SubscriptionContext.Subscription(customer = startTrial.customer, plan = startTrial.plan, paymentMethod = empty, startDate = empty, trialEndDate = startTrial.trialEndDate)
+      let newSubscription = create entity SubscriptionContext.Subscription(customer = startTrial.customer, plan = startTrial.plan, paymentMethod = empty, startDate = empty, trialEndDate = startTrial.trialEndDate, startedAt = system.now)
       log newSubscription
     }
     on convertTrial: command Subscription.ConvertTrial is {
-      send convertTrial to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward convertTrial to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on changePlan: command Subscription.ChangePlan is {
-      send changePlan to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward changePlan to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on applyDiscount: command Subscription.ApplyDiscount is {
-      send applyDiscount to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward applyDiscount to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on recordPayment: command Subscription.RecordPayment is {
-      send recordPayment to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward recordPayment to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on recordPaymentFailure: command Subscription.RecordPaymentFailure is {
-      send recordPaymentFailure to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward recordPaymentFailure to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on suspendSubscription: command Subscription.SuspendSubscription is {
-      send suspendSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward suspendSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on reactivateSubscription: command Subscription.ReactivateSubscription is {
-      send reactivateSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward reactivateSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on cancelSubscription: command Subscription.CancelSubscription is {
-      send cancelSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward cancelSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on renewSubscription: command Subscription.RenewSubscription is {
-      send renewSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
+      forward renewSubscription to outlet SubscriptionContext.SubscriptionCommandStreamOut
     }
     on subscriptionResult: result Subscription.SubscriptionResult is {
       send subscriptionResult to outlet SubscriptionContext.SubscriptionResultStreamOut
@@ -279,7 +279,8 @@ context SubscriptionContext as router is {
       |The model's side of the NotificationService conversation.
     }
   }
-  adaptor FromPaymentGatewayService from context PaymentGatewayService as flow is { 
+  adaptor FromPaymentGatewayService from context PaymentGatewayService as merge is { 
+    inlet SubscriptionAnswers is type SubscriptionEvent
     inlet FromPaymentGatewayServiceIn is type PaymentGatewayService.PaymentGatewayServiceEvent
     outlet FromPaymentGatewayServiceToSubscriptionContext is type SubscriptionContext.FromPaymentGatewayServiceCommand
     handler FromPaymentGatewayServiceHandler is {
@@ -290,6 +291,12 @@ context SubscriptionContext as router is {
       on paymentCharged: event PaymentGatewayService.PaymentCharged is {
         let item0: type Subscription.RecordPayment = prompt("translate the paymentCharged event into a RecordPayment, money actually taken is what the subscription records as paid")
         send item0 to outlet SubscriptionContext.FromPaymentGatewayService.FromPaymentGatewayServiceToSubscriptionContext
+      }
+      on paymentFailed: event Subscription.PaymentFailed is {
+        log paymentFailed
+      }
+      on paymentReceived: event Subscription.PaymentReceived is {
+        log paymentReceived
       }
       on other is {
         error "Unexpected message for adaptor FromPaymentGatewayService"
@@ -398,6 +405,9 @@ context SubscriptionContext as router is {
         let askAnswer: type UsageMeteringService.UsageData = ask query UsageMeteringService.GetUsage(subscriptionId = subscriptionRenewed.subscriptionId, periodStart = prompt("the period start this asks about"), periodEnd = prompt("the period end this asks about")) of context UsageMeteringService
         do "a renewal needing the usage the period is billed on"
         send command Subscription.RecordPayment(subscriptionId = subscriptionRenewed.subscriptionId, invoice = prompt("the invoice for askAnswer.usageTotalAmount over askAnswer.usageItems")) to outlet SubscriptionContext.ToUsageMeteringService.ToUsageMeteringServiceToSubscriptionContext
+      }
+      on paymentReceived: event Subscription.PaymentReceived is {
+        log paymentReceived
       }
       on other is {
         error "Unexpected message for adaptor ToUsageMeteringService"
@@ -1104,7 +1114,9 @@ context SubscriptionContext as router is {
       |Union of all Subscription events for streaming.
     }
   }
+  connector 'FromPaymentGatewayService Subscription Answers' is from outlet SubscriptionContext.SubscriptionEventSplit.SubscriptionEventSplitToFromPaymentGatewayService to inlet SubscriptionContext.FromPaymentGatewayService.SubscriptionAnswers
   streamlet SubscriptionEventSplit as split is {
+    outlet SubscriptionEventSplitToFromPaymentGatewayService is type SubscriptionEvent
     outlet SubscriptionEventSplitToToUsageMeteringService is type SubscriptionEvent
     outlet SubscriptionEventSplitToToProvisioningService is type SubscriptionEvent
     outlet SubscriptionEventSplitToToPaymentGatewayService is type SubscriptionEvent
@@ -1133,9 +1145,12 @@ context SubscriptionContext as router is {
         send discountApplied to outlet SubscriptionEventSplitToSubscriptionAnalytics
       }
       on paymentReceived: event Subscription.PaymentReceived is {
+        send paymentReceived to outlet SubscriptionEventSplitToFromPaymentGatewayService
+        send paymentReceived to outlet SubscriptionEventSplitToToUsageMeteringService
         send paymentReceived to outlet SubscriptionEventSplitToSubscriptionAnalytics
       }
       on paymentFailed: event Subscription.PaymentFailed is {
+        send paymentFailed to outlet SubscriptionEventSplitToFromPaymentGatewayService
         send paymentFailed to outlet SubscriptionEventSplitToSubscriptionAnalytics
         send paymentFailed to outlet SubscriptionEventSplitToToNotificationService
       }

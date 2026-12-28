@@ -1,7 +1,7 @@
 // Observability - Alert Entity
-entity Alert as router is {
+event-sourced entity Alert as router is {
   type AlertCommand is one of {
-    Alert.AcknowledgeAlert or Alert.ResolveAlert or Alert.SilenceAlert or Alert.EscalateAlert or Alert.AddComment or Alert.ExpireAlert
+    Alert.AcknowledgeAlert or Alert.ResolveAlert or Alert.SilenceAlert or Alert.UnsilenceAlert or Alert.EscalateAlert or Alert.AddComment or Alert.ExpireAlert
   } with {
     briefly "Alert command alternation"
     described as {
@@ -58,7 +58,7 @@ entity Alert as router is {
     }
   }
   // Commands
-  command AcknowledgeAlert is {
+  command AcknowledgeAlert yields event AlertAcknowledged is {
     alertId: AlertId with {
       briefly "Alert ID"
       described as {
@@ -83,7 +83,7 @@ entity Alert as router is {
       |Acknowledges an alert.
     }
   }
-  command ResolveAlert is {
+  command ResolveAlert yields event AlertResolved is {
     alertId: AlertId with {
       briefly "Alert ID"
       described as {
@@ -108,7 +108,7 @@ entity Alert as router is {
       |Resolves an alert.
     }
   }
-  command SilenceAlert is {
+  command SilenceAlert yields event AlertSilenced is {
     alertId: AlertId with {
       briefly "Alert ID"
       described as {
@@ -127,7 +127,20 @@ entity Alert as router is {
       |Silences an alert.
     }
   }
-  command EscalateAlert is {
+  command UnsilenceAlert yields event AlertUnsilenced is {
+    alertId: AlertId with {
+      briefly "Alert ID"
+      described as {
+        |Alert identifier.
+      }
+    }
+  } with {
+    briefly "Unsilence alert"
+    described as {
+      |Ununsilences an alert.
+    }
+  }
+  command EscalateAlert yields event AlertEscalated is {
     alertId: AlertId with {
       briefly "Alert ID"
       described as {
@@ -152,7 +165,7 @@ entity Alert as router is {
       |Escalates alert severity.
     }
   }
-  command AddComment is {
+  command AddComment yields event CommentAdded is {
     alertId: AlertId with {
       briefly "Alert ID"
       described as {
@@ -177,7 +190,7 @@ entity Alert as router is {
       |Adds a comment to alert.
     }
   }
-  command ExpireAlert is {
+  command ExpireAlert yields event AlertExpired is {
     alertId: AlertId with {
       briefly "Alert ID"
       described as {
@@ -309,6 +322,25 @@ entity Alert as router is {
       |Emitted when alert is silenced.
     }
   }
+  event AlertUnsilenced is {
+    alertId: AlertId with {
+      briefly "Alert"
+      described as {
+        |Alert ID.
+      }
+    }
+    unsilencedAt: TimeStamp with {
+      briefly "Unsilenced"
+      described as {
+        |Unsilence time.
+      }
+    }
+  } with {
+    briefly "Alert ununsilenced"
+    described as {
+      |Emitted when alert is ununsilenced.
+    }
+  }
   event AlertEscalated is {
     alertId: AlertId with {
       briefly "Alert"
@@ -390,6 +422,9 @@ entity Alert as router is {
         |Expiration time.
       }
     }
+    resolvedAt: TimeStamp with {
+      briefly "Resolved at"
+    }
   } with {
     briefly "Alert expired"
     described as {
@@ -452,6 +487,67 @@ entity Alert as router is {
       |State for firing alert.
     }
   }
+  record SilencedStateData is {
+    alertId: AlertId with {
+      briefly "Alert"
+      described as {
+        |Alert ID.
+      }
+    }
+    rule: AlertRule with {
+      briefly "Rule"
+      described as {
+        |Alert rule.
+      }
+    }
+    value: Decimal(20,6) with {
+      briefly "Value"
+      described as {
+        |Triggering value.
+      }
+    }
+    status: AlertStatus with {
+      briefly "Status"
+      described as {
+        |Alert status.
+      }
+    }
+    escalationLevel: Natural with {
+      briefly "Escalation"
+      described as {
+        |Current escalation level.
+      }
+    }
+    updatedAcknowledgedBy: String(1,200)? with {
+      briefly "Ack by"
+      described as {
+        |Acknowledger.
+      }
+    }
+    comments: String(1,2000)* with {
+      briefly "Comments"
+      described as {
+        |Alert comments.
+      }
+    }
+    firedAt: TimeStamp with {
+      briefly "Fired"
+      described as {
+        |Fire time.
+      }
+    }
+    silence: SilenceRule? with {
+      briefly "silence"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+  } with {
+    briefly "SilencedState data"
+    described as {
+      |The alert while it is in SilencedState.
+    }
+  }
   record ResolvedStateData is {
     alertId: AlertId with {
       briefly "Alert"
@@ -506,12 +602,41 @@ entity Alert as router is {
         tell command EscalateAlert(alertId = self.id, escalationLevel = prompt("the next level up from the alert's current one"), reason = prompt("that the alert went unacknowledged for the escalation window")) to entity AlertContext.Alert
       }
       on resolveAlert: command ResolveAlert is {
-        morph entity AlertContext.Alert to state AlertContext.Alert.ResolvedState with record Alert.ResolvedStateData(alertId = resolveAlert.alertId, resolvedBy = resolveAlert.resolvedBy, resolution = resolveAlert.resolution, rule = FiringStateData.rule, firedAt = FiringStateData.firedAt, resolvedAt = system.now)
-        tell event AlertResolved(alertId = resolveAlert.alertId, resolvedBy = resolveAlert.resolvedBy, resolution = resolveAlert.resolution, resolvedAt = system.now) to entity AlertContext.Alert
+        yield event AlertResolved(alertId = resolveAlert.alertId, resolvedBy = resolveAlert.resolvedBy, resolution = resolveAlert.resolution, resolvedAt = system.now)
       }
       on expireAlert: command ExpireAlert is {
-        morph entity AlertContext.Alert to state AlertContext.Alert.ResolvedState with record Alert.ResolvedStateData(alertId = expireAlert.alertId, rule = FiringStateData.rule, resolvedBy = "system", resolution = "Expired without acknowledgement", firedAt = FiringStateData.firedAt, resolvedAt = system.now)
-        tell event AlertExpired(alertId = expireAlert.alertId, expiredAt = system.now) to entity AlertContext.Alert
+        yield event AlertExpired(alertId = expireAlert.alertId, expiredAt = system.now, resolvedAt = system.now)
+      }
+      on alertResolved: event AlertResolved is {
+        morph entity AlertContext.Alert to state AlertContext.Alert.ResolvedState with record Alert.ResolvedStateData(alertId = alertResolved.alertId, resolvedBy = alertResolved.resolvedBy, resolution = alertResolved.resolution, rule = FiringStateData.rule, firedAt = FiringStateData.firedAt, resolvedAt = alertResolved.resolvedAt)
+      }
+      on alertExpired: event AlertExpired is {
+        morph entity AlertContext.Alert to state AlertContext.Alert.ResolvedState with record Alert.ResolvedStateData(alertId = alertExpired.alertId, rule = FiringStateData.rule, resolvedBy = "system", resolution = "Expired without acknowledgement", firedAt = FiringStateData.firedAt, resolvedAt = alertExpired.resolvedAt)
+      }
+      on acknowledgeAlert: command AcknowledgeAlert is {
+        yield event AlertAcknowledged(alertId = acknowledgeAlert.alertId, acknowledgedBy = acknowledgeAlert.acknowledgedBy, updatedComment = acknowledgeAlert.updatedComment, acknowledgedAt = system.now)
+      }
+      on alertAcknowledged: event AlertAcknowledged is {
+        set field Alert.FiringState.updatedAcknowledgedBy to alertAcknowledged.acknowledgedBy
+      }
+      on addComment: command AddComment is {
+        yield event CommentAdded(alertId = addComment.alertId, author = addComment.author, comment = addComment.comment, addedAt = system.now)
+      }
+      on commentAdded: event CommentAdded is {
+        append commentAdded.comment to field Alert.FiringState.comments
+      }
+      on silenceAlert: command SilenceAlert is {
+        yield event AlertSilenced(alertId = silenceAlert.alertId, silence = silenceAlert.silence, silencedAt = system.now)
+      }
+      on alertSilenced: event AlertSilenced is {
+        morph entity AlertContext.Alert to state AlertContext.Alert.SilencedState with record Alert.SilencedStateData(alertId = FiringStateData.alertId, rule = FiringStateData.rule, value = FiringStateData.value, status = FiringStateData.status, escalationLevel = FiringStateData.escalationLevel, updatedAcknowledgedBy = FiringStateData.updatedAcknowledgedBy, comments = FiringStateData.comments, firedAt = FiringStateData.firedAt, silence = alertSilenced.silence)
+      }
+      on escalateAlert: command EscalateAlert is {
+        yield event AlertEscalated(alertId = escalateAlert.alertId, reason = escalateAlert.reason, previousLevel = FiringStateData.escalationLevel, newLevel = FiringStateData.escalationLevel + 1, escalatedAt = system.now)
+      }
+      on alertEscalated: event AlertEscalated is {
+        set field Alert.FiringState.escalationLevel to alertEscalated.newLevel
+        become entity AlertContext.Alert to handler FiringEscalatedHandler
       }
     } with {
       briefly "FiringState initialization"
@@ -540,6 +665,32 @@ entity Alert as router is {
       |The firing state of the Alert entity, carrying FiringStateData.
     }
   }
+  state SilencedState of record Alert.SilencedStateData is {
+    initial handler SilencedStateHandler is {
+      on unsilenceAlert: command UnsilenceAlert is {
+        yield event AlertUnsilenced(alertId = unsilenceAlert.alertId, unsilencedAt = system.now)
+      }
+      on alertUnsilenced: event AlertUnsilenced is {
+        morph entity AlertContext.Alert to state AlertContext.Alert.FiringState with record Alert.FiringStateData(alertId = SilencedStateData.alertId, rule = SilencedStateData.rule, value = SilencedStateData.value, status = SilencedStateData.status, escalationLevel = SilencedStateData.escalationLevel, updatedAcknowledgedBy = SilencedStateData.updatedAcknowledgedBy, comments = SilencedStateData.comments, firedAt = SilencedStateData.firedAt)
+      }
+      on resolveAlert: command ResolveAlert is {
+        yield event AlertResolved(alertId = resolveAlert.alertId, resolvedBy = resolveAlert.resolvedBy, resolution = resolveAlert.resolution, resolvedAt = system.now)
+      }
+      on alertResolved: event AlertResolved is {
+        morph entity AlertContext.Alert to state AlertContext.Alert.ResolvedState with record Alert.ResolvedStateData(alertId = alertResolved.alertId, resolvedBy = alertResolved.resolvedBy, resolution = alertResolved.resolution, rule = SilencedStateData.rule, firedAt = SilencedStateData.firedAt, resolvedAt = alertResolved.resolvedAt)
+      }
+    } with {
+      briefly "While SilencedState"
+      described as {
+        |The commands and folds accepted while the alert is in SilencedState.
+      }
+    }
+  } with {
+    briefly "SilencedState state"
+    described as {
+      |Entered from FiringState by AlertSilenced; it holds everything FiringState held, so AlertUnsilenced restores it.
+    }
+  }
   state ResolvedState of record Alert.ResolvedStateData with {
     briefly "Resolved state"
     described as {
@@ -548,43 +699,9 @@ entity Alert as router is {
   }
   // Handler
   handler AlertHandler is {
-    on init(rule: type AlertRule, value: Decimal(20,6)) is {
-      morph entity AlertContext.Alert to state AlertContext.Alert.FiringState with record Alert.FiringStateData(alertId = self.id, rule = rule, value = value, status = prompt("the status of this firing state data"), escalationLevel = prompt("the escalation level of this firing state data"), updatedAcknowledgedBy = empty, comments = empty, firedAt = prompt("the fired at of this firing state data"))
-      tell event AlertCreated(alertId = self.id, rule = rule, value = value, firedAt = prompt("the fired at of this alert created")) to entity AlertContext.Alert
-    }
-    on acknowledgeAlert: command AcknowledgeAlert is {
-      tell event AlertAcknowledged(alertId = acknowledgeAlert.alertId, acknowledgedBy = acknowledgeAlert.acknowledgedBy, updatedComment = acknowledgeAlert.updatedComment, acknowledgedAt = system.now) to entity AlertContext.Alert
-    }
-    on silenceAlert: command SilenceAlert is {
-      tell event AlertSilenced(alertId = silenceAlert.alertId, silence = silenceAlert.silence, silencedAt = system.now) to entity AlertContext.Alert
-    }
-    on escalateAlert: command EscalateAlert is {
-      tell event AlertEscalated(alertId = escalateAlert.alertId, reason = escalateAlert.reason, previousLevel = prompt("the previous level of this alert escalated"), newLevel = prompt("the new level of this alert escalated"), escalatedAt = system.now) to entity AlertContext.Alert
-    }
-    on addComment: command AddComment is {
-      tell event CommentAdded(alertId = addComment.alertId, author = addComment.author, comment = addComment.comment, addedAt = system.now) to entity AlertContext.Alert
-    }
-    on alertAcknowledged: event AlertAcknowledged is {
-      do "apply AlertAcknowledged to the alert so it can be persisted and replayed"
-    }
-    on alertCreated: event AlertCreated is {
-      do "apply AlertCreated to the alert so it can be persisted and replayed"
-    }
-    on alertEscalated: event AlertEscalated is {
-      do "apply AlertEscalated to the alert so it can be persisted and replayed"
-      become entity AlertContext.Alert to handler FiringEscalatedHandler
-    }
-    on alertExpired: event AlertExpired is {
-      do "apply AlertExpired to the alert so it can be persisted and replayed"
-    }
-    on alertResolved: event AlertResolved is {
-      do "apply AlertResolved to the alert so it can be persisted and replayed"
-    }
-    on alertSilenced: event AlertSilenced is {
-      do "apply AlertSilenced to the alert so it can be persisted and replayed"
-    }
-    on commentAdded: event CommentAdded is {
-      do "apply CommentAdded to the alert so it can be persisted and replayed"
+    on init(rule: type AlertRule, value: Decimal(20,6), firedAt: TimeStamp) is {
+      morph entity AlertContext.Alert to state AlertContext.Alert.FiringState with record Alert.FiringStateData(alertId = self.id, rule = rule, value = value, status = AlertStatus.Firing, escalationLevel = prompt("the escalation level of this firing state data"), updatedAcknowledgedBy = empty, comments = empty, firedAt = firedAt)
+      send event AlertCreated(alertId = self.id, rule = rule, value = value, firedAt = firedAt) to outlet AlertContext.Alert.AlertEvents2
     }
   } with {
     briefly "Processes alert commands"

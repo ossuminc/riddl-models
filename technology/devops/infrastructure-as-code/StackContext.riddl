@@ -120,35 +120,38 @@ context StackContext as router is {
       forward getStack to outlet StackContext.StackQueriesOut
     }
     on recordModule: command Stack.RecordModule is {
-      send recordModule to outlet StackContext.StackCommandStreamOut
+      forward recordModule to outlet StackContext.StackCommandStreamOut
     }
     on createStack: command StackContext.CreateStack is {
-      let newStack = create entity StackContext.Stack(workspace = createStack.workspace, config = createStack.config)
+      let newStack = create entity StackContext.Stack(workspace = createStack.workspace, config = createStack.config, createdAt = system.now)
       log newStack
     }
     on planStack: command Stack.PlanStack is {
-      send planStack to outlet StackContext.StackCommandStreamOut
+      forward planStack to outlet StackContext.StackCommandStreamOut
     }
     on applyStack: command Stack.ApplyStack is {
-      send applyStack to outlet StackContext.StackCommandStreamOut
+      forward applyStack to outlet StackContext.StackCommandStreamOut
+    }
+    on completeApply: command Stack.CompleteApply is {
+      forward completeApply to outlet StackContext.StackCommandStreamOut
     }
     on detectDrift: command Stack.DetectDrift is {
-      send detectDrift to outlet StackContext.StackCommandStreamOut
+      forward detectDrift to outlet StackContext.StackCommandStreamOut
     }
     on reconcileDrift: command Stack.ReconcileDrift is {
-      send reconcileDrift to outlet StackContext.StackCommandStreamOut
+      forward reconcileDrift to outlet StackContext.StackCommandStreamOut
     }
     on updateVariables: command Stack.UpdateVariables is {
-      send updateVariables to outlet StackContext.StackCommandStreamOut
+      forward updateVariables to outlet StackContext.StackCommandStreamOut
     }
     on destroyStack: command Stack.DestroyStack is {
-      send destroyStack to outlet StackContext.StackCommandStreamOut
+      forward destroyStack to outlet StackContext.StackCommandStreamOut
     }
     on lockStack: command Stack.LockStack is {
-      send lockStack to outlet StackContext.StackCommandStreamOut
+      forward lockStack to outlet StackContext.StackCommandStreamOut
     }
     on unlockStack: command Stack.UnlockStack is {
-      send unlockStack to outlet StackContext.StackCommandStreamOut
+      forward unlockStack to outlet StackContext.StackCommandStreamOut
     }
     on stackResult: result Stack.StackResult is {
       send stackResult to outlet StackContext.StackResultStreamOut
@@ -206,7 +209,7 @@ context StackContext as router is {
         let askAnswer: type CloudProviderService.ResourceCurrentState = ask query CloudProviderService.GetResourceState(cloudPhysicalId = prompt("the cloud physical id this asks about")) of context CloudProviderService
         do "drift being the claim that reality and the plan differ, which only the provider can settle"
         when prompt("askAnswer.properties differ from the plan") then
-          send command Stack.ReconcileDrift(stackId = driftDetected.stackId, runId = prompt("a new run")) to outlet StackContext.ToCloudProviderService.ToCloudProviderServiceToStackContext
+          send command Stack.ReconcileDrift(stackId = driftDetected.stackId, runId = prompt("a new run"), reconciledResources = prompt("how many drifted resources the cloud provider reconciled")) to outlet StackContext.ToCloudProviderService.ToCloudProviderServiceToStackContext
         end
       }
       on stackApplyStarted: event Stack.StackApplyStarted is {
@@ -253,6 +256,12 @@ context StackContext as router is {
         when prompt("the plan pins an older version than askAnswer.latestVersion") then
           send command Stack.UpdateVariables(stackId = planGenerated.stackId, updatedVariables = prompt("the module pinned to askAnswer.latestVersion")) to outlet StackContext.ToModuleRegistryService.ToModuleRegistryServiceToStackContext
         end
+      }
+      on moduleRecorded: event Stack.ModuleRecorded is {
+        log moduleRecorded
+      }
+      on variablesUpdated: event Stack.VariablesUpdated is {
+        log variablesUpdated
       }
       on other is {
         error "Unexpected message for adaptor ToModuleRegistryService"
@@ -403,7 +412,7 @@ context StackContext as router is {
         let askAnswer: type StateBackendService.StateData = ask query StateBackendService.LoadState(stackId = stackApplyStarted.stackId) of context StateBackendService
         do "an apply needing the state it is diffing against"
         when prompt("askAnswer.stateVersion is newer than the plan's") then
-          send command Stack.PlanStack(stackId = stackApplyStarted.stackId, runId = stackApplyStarted.runId) to outlet StackContext.ToStateBackendService.ToStateBackendServiceToStackContext
+          send command Stack.PlanStack(stackId = stackApplyStarted.stackId, runId = stackApplyStarted.runId, plan = prompt("the plan the state backend produced")) to outlet StackContext.ToStateBackendService.ToStateBackendServiceToStackContext
         end
       }
       on stackLocked: event Stack.StackLocked is {
@@ -417,6 +426,9 @@ context StackContext as router is {
       on stackApplyCompleted: event Stack.StackApplyCompleted is {
         let item0: type StateBackendService.SaveState = prompt("translate the stackApplyCompleted event into a SaveState, a finished apply being what changes the state to save")
         send item0 to outlet StackContext.ToStateBackendService.ToStateBackendServiceOut
+      }
+      on planGenerated: event Stack.PlanGenerated is {
+        log planGenerated
       }
       on other is {
         error "Unexpected message for adaptor ToStateBackendService"
@@ -1093,6 +1105,7 @@ context StackContext as router is {
         send stackCreated to outlet StackEventSplitToToModuleRegistryService
       }
       on planGenerated: event Stack.PlanGenerated is {
+        send planGenerated to outlet StackEventSplitToToStateBackendService
         send planGenerated to outlet StackEventSplitToInfrastructureAnalytics
         send planGenerated to outlet StackEventSplitToToPolicyEngineService
         send planGenerated to outlet StackEventSplitToToModuleRegistryService
@@ -1116,6 +1129,7 @@ context StackContext as router is {
         send driftReconciled to outlet StackEventSplitToToCloudProviderService
       }
       on variablesUpdated: event Stack.VariablesUpdated is {
+        send variablesUpdated to outlet StackEventSplitToToModuleRegistryService
         send variablesUpdated to outlet StackEventSplitToInfrastructureAnalytics
         send variablesUpdated to outlet StackEventSplitToToSecretManagerService
       }
@@ -1132,6 +1146,7 @@ context StackContext as router is {
         send stackUnlocked to outlet StackEventSplitToToStateBackendService
       }
       on moduleRecorded: event Stack.ModuleRecorded is {
+        send moduleRecorded to outlet StackEventSplitToToModuleRegistryService
         send moduleRecorded to outlet StackEventSplitToInfrastructureAnalytics
         send moduleRecorded to outlet StackEventSplitToToStateBackendService
       }
