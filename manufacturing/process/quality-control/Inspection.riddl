@@ -1,5 +1,5 @@
 // Quality Control - Inspection Entity
-entity Inspection as router is {
+event-sourced entity Inspection as router is {
   type InspectionCommand is one of {
     Inspection.CollectSample or Inspection.RecordTestResult or Inspection.EvaluateResults or Inspection.ApproveInspection or Inspection.RejectInspection or Inspection.InitiateNCR
   } with {
@@ -24,7 +24,7 @@ entity Inspection as router is {
   inlet InspectionCommands is type InspectionCommand
   outlet InspectionEvents2 is type InspectionEvent
   // Commands
-  command CollectSample is {
+  command CollectSample yields event SampleCollected is {
     inspectionId: InspectionId with {
       briefly "Inspection ID"
       described as {
@@ -43,7 +43,7 @@ entity Inspection as router is {
       |Records collection of a sample for testing.
     }
   }
-  command RecordTestResult is {
+  command RecordTestResult yields event TestResultRecorded is {
     inspectionId: InspectionId with {
       briefly "Inspection ID"
       described as {
@@ -62,7 +62,7 @@ entity Inspection as router is {
       |Records result of a quality test.
     }
   }
-  command EvaluateResults is {
+  command EvaluateResults yields event ResultsEvaluated is {
     inspectionId: InspectionId with {
       briefly "Inspection ID"
       described as {
@@ -87,7 +87,7 @@ entity Inspection as router is {
       |Evaluates test results against specifications.
     }
   }
-  command ApproveInspection is {
+  command ApproveInspection yields event InspectionApproved is {
     inspectionId: InspectionId with {
       briefly "Inspection ID"
       described as {
@@ -124,7 +124,7 @@ entity Inspection as router is {
       |Approves inspection and releases lot.
     }
   }
-  command RejectInspection is {
+  command RejectInspection yields event InspectionRejected is {
     inspectionId: InspectionId with {
       briefly "Inspection ID"
       described as {
@@ -155,7 +155,7 @@ entity Inspection as router is {
       |Rejects inspection due to quality failures.
     }
   }
-  command InitiateNCR is {
+  command InitiateNCR yields event NCRInitiated is {
     inspectionId: InspectionId with {
       briefly "Inspection ID"
       described as {
@@ -330,6 +330,12 @@ entity Inspection as router is {
         |Approval time.
       }
     }
+    completedAt: TimeStamp with {
+      briefly "Completed at"
+    }
+    summary: InspectionSummary with {
+      briefly "Summary"
+    }
   } with {
     briefly "Inspection approved"
     described as {
@@ -366,6 +372,12 @@ entity Inspection as router is {
       described as {
         |Rejection time.
       }
+    }
+    completedAt: TimeStamp with {
+      briefly "Completed at"
+    }
+    summary: InspectionSummary with {
+      briefly "Summary"
     }
   } with {
     briefly "Inspection rejected"
@@ -491,6 +503,18 @@ entity Inspection as router is {
         |When testing began.
       }
     }
+    nonConformances: NonConformance* with {
+      briefly "nonConformances"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
+    summary: InspectionSummary? with {
+      briefly "summary"
+      described as {
+        |Recorded by the fold of the event that sets it; empty until then.
+      }
+    }
   } with {
     briefly "In-progress state data"
     described as {
@@ -568,8 +592,10 @@ entity Inspection as router is {
   state PendingState of record Inspection.PendingStateData is {
     initial handler PendingStateHandler is {
       on collectSample: command CollectSample is {
-        morph entity QualityContext.Inspection to state QualityContext.Inspection.InProgressState with record Inspection.InProgressStateData(inspectionId = collectSample.inspectionId, lot = PendingStateData.lot, plan = PendingStateData.plan, samples = appending collectSample.sample to empty SampleLog, currentTestResults = empty, requestedBy = PendingStateData.requestedBy, createdAt = PendingStateData.createdAt, startedAt = empty)
-        tell event SampleCollected(inspectionId = collectSample.inspectionId, sample = collectSample.sample, collectedAt = system.now) to entity QualityContext.Inspection
+        yield event SampleCollected(inspectionId = collectSample.inspectionId, sample = collectSample.sample, collectedAt = system.now)
+      }
+      on sampleCollected: event SampleCollected is {
+        morph entity QualityContext.Inspection to state QualityContext.Inspection.InProgressState with record Inspection.InProgressStateData(inspectionId = sampleCollected.inspectionId, lot = PendingStateData.lot, plan = PendingStateData.plan, samples = appending sampleCollected.sample to empty SampleLog, currentTestResults = empty, requestedBy = PendingStateData.requestedBy, createdAt = PendingStateData.createdAt, startedAt = empty, nonConformances = empty, summary = empty)
       }
     } with {
       briefly "While PendingState"
@@ -589,23 +615,45 @@ entity Inspection as router is {
         when InProgressStateData.currentTestResults == empty then
           error "an inspection cannot be approved before a test result is recorded"
         else
-          morph entity QualityContext.Inspection to state QualityContext.Inspection.CompletedState with record Inspection.CompletedStateData(inspectionId = approveInspection.inspectionId, lot = InProgressStateData.lot, plan = InProgressStateData.plan, samples = InProgressStateData.samples, testResults = InProgressStateData.currentTestResults, summary = approveInspection.summary, finalResult = InspectionResult.Pass, nonConformances = empty, completedBy = approveInspection.approvedBy, completedAt = system.now)
-          tell event InspectionApproved(inspectionId = approveInspection.inspectionId, releaseQuantity = approveInspection.releaseQuantity, approvedBy = approveInspection.approvedBy, lot = prompt("the lot of this inspection approved"), approvedAt = system.now) to entity QualityContext.Inspection
+          yield event InspectionApproved(inspectionId = approveInspection.inspectionId, releaseQuantity = approveInspection.releaseQuantity, approvedBy = approveInspection.approvedBy, lot = InProgressStateData.lot, approvedAt = system.now, summary = approveInspection.summary, completedAt = system.now)
         end
       }
       on rejectInspection: command RejectInspection is {
         when InProgressStateData.currentTestResults == empty then
           error "an inspection cannot be rejected before a test result is recorded"
         else
-          morph entity QualityContext.Inspection to state QualityContext.Inspection.CompletedState with record Inspection.CompletedStateData(inspectionId = rejectInspection.inspectionId, lot = InProgressStateData.lot, plan = InProgressStateData.plan, samples = InProgressStateData.samples, testResults = InProgressStateData.currentTestResults, summary = rejectInspection.summary, finalResult = InspectionResult.Fail, nonConformances = empty, completedBy = rejectInspection.rejectedBy, completedAt = system.now)
-          tell event InspectionRejected(inspectionId = rejectInspection.inspectionId, reason = rejectInspection.reason, rejectedBy = rejectInspection.rejectedBy, lot = prompt("the lot of this inspection rejected"), rejectedAt = system.now) to entity QualityContext.Inspection
+          yield event InspectionRejected(inspectionId = rejectInspection.inspectionId, reason = rejectInspection.reason, rejectedBy = rejectInspection.rejectedBy, lot = InProgressStateData.lot, rejectedAt = system.now, summary = rejectInspection.summary, completedAt = system.now)
         end
       }
       on testResultRecorded: event TestResultRecorded is {
         append testResultRecorded.result to field Inspection.InProgressState.currentTestResults
       }
       on recordTestResult: command RecordTestResult is {
-        tell event TestResultRecorded(inspectionId = recordTestResult.inspectionId, result = recordTestResult.result, recordedAt = system.now) to entity QualityContext.Inspection
+        yield event TestResultRecorded(inspectionId = recordTestResult.inspectionId, result = recordTestResult.result, recordedAt = system.now)
+      }
+      on inspectionApproved: event InspectionApproved is {
+        when InProgressStateData.currentTestResults != empty then
+          morph entity QualityContext.Inspection to state QualityContext.Inspection.CompletedState with record Inspection.CompletedStateData(inspectionId = inspectionApproved.inspectionId, lot = InProgressStateData.lot, plan = InProgressStateData.plan, samples = InProgressStateData.samples, testResults = InProgressStateData.currentTestResults, summary = inspectionApproved.summary, finalResult = InspectionResult.Pass, nonConformances = InProgressStateData.nonConformances, completedBy = inspectionApproved.approvedBy, completedAt = inspectionApproved.completedAt)
+        end
+      }
+      on inspectionRejected: event InspectionRejected is {
+        when InProgressStateData.currentTestResults != empty then
+          morph entity QualityContext.Inspection to state QualityContext.Inspection.CompletedState with record Inspection.CompletedStateData(inspectionId = inspectionRejected.inspectionId, lot = InProgressStateData.lot, plan = InProgressStateData.plan, samples = InProgressStateData.samples, testResults = InProgressStateData.currentTestResults, summary = inspectionRejected.summary, finalResult = InspectionResult.Fail, nonConformances = InProgressStateData.nonConformances, completedBy = inspectionRejected.rejectedBy, completedAt = inspectionRejected.completedAt)
+        end
+      }
+      on initiateNCR: command InitiateNCR is {
+        yield event NCRInitiated(inspectionId = initiateNCR.inspectionId, nonConformance = initiateNCR.nonConformance, initiatedBy = initiateNCR.initiatedBy, initiatedAt = system.now)
+        // Note: In production, NCRInitiated event would be published
+        // to an event bus for CAPAService subscription
+      }
+      on nCRInitiated: event NCRInitiated is {
+        append nCRInitiated.nonConformance to field Inspection.InProgressState.nonConformances
+      }
+      on evaluateResults: command EvaluateResults is {
+        yield event ResultsEvaluated(inspectionId = evaluateResults.inspectionId, evaluatedBy = evaluateResults.evaluatedBy, summary = record InspectionSummary(totalTests = count of InProgressStateData.currentTestResults, passedTests = sum of InProgressStateData.currentTestResults as result by when result.withinSpec then 1 else 0 end, failedTests = count of InProgressStateData.currentTestResults - sum of InProgressStateData.currentTestResults as result by when result.withinSpec then 1 else 0 end, criticalFailures = count of InProgressStateData.nonConformances, overallResult = when count of InProgressStateData.currentTestResults - sum of InProgressStateData.currentTestResults as result by when result.withinSpec then 1 else 0 end == 0 then InspectionResult.Pass else InspectionResult.Fail end), evaluatedAt = system.now)
+      }
+      on resultsEvaluated: event ResultsEvaluated is {
+        set field Inspection.InProgressState.summary to resultsEvaluated.summary
       }
     } with {
       briefly "While InProgressState"
@@ -653,38 +701,12 @@ entity Inspection as router is {
   }
   // Handler
   handler InspectionHandler is {
-    on init(lot: type LotInfo, plan: type InspectionPlan, requestedBy: String(1,200)) is {
-      morph entity QualityContext.Inspection to state QualityContext.Inspection.PendingState with record Inspection.PendingStateData(inspectionId = self.id, lot = lot, plan = plan, requestedBy = requestedBy, createdAt = prompt("the created at of this pending state data"))
-      tell event InspectionCreated(inspectionId = self.id, lot = lot, plan = plan, requestedBy = requestedBy, createdAt = prompt("the created at of this inspection created")) to entity QualityContext.Inspection
+    on init(lot: type LotInfo, plan: type InspectionPlan, requestedBy: String(1,200), createdAt: TimeStamp) is {
+      morph entity QualityContext.Inspection to state QualityContext.Inspection.PendingState with record Inspection.PendingStateData(inspectionId = self.id, lot = lot, plan = plan, requestedBy = requestedBy, createdAt = createdAt)
+      send event InspectionCreated(inspectionId = self.id, lot = lot, plan = plan, requestedBy = requestedBy, createdAt = createdAt) to outlet QualityContext.Inspection.InspectionEvents2
     }
     on getInspection: query GetInspection is {
       reply result InspectionQueryResult(inspectionId = getInspection.inspectionId)
-    }
-    on evaluateResults: command EvaluateResults is {
-      tell event ResultsEvaluated(inspectionId = evaluateResults.inspectionId, evaluatedBy = evaluateResults.evaluatedBy, summary = prompt("the summary of this results evaluated"), evaluatedAt = system.now) to entity QualityContext.Inspection
-    }
-    on initiateNCR: command InitiateNCR is {
-      tell event NCRInitiated(inspectionId = initiateNCR.inspectionId, nonConformance = initiateNCR.nonConformance, initiatedBy = initiateNCR.initiatedBy, initiatedAt = system.now) to entity QualityContext.Inspection
-      // Note: In production, NCRInitiated event would be published
-      // to an event bus for CAPAService subscription
-    }
-    on inspectionApproved: event InspectionApproved is {
-      do "apply InspectionApproved to the inspection so it can be persisted and replayed"
-    }
-    on inspectionCreated: event InspectionCreated is {
-      do "apply InspectionCreated to the inspection so it can be persisted and replayed"
-    }
-    on inspectionRejected: event InspectionRejected is {
-      do "apply InspectionRejected to the inspection so it can be persisted and replayed"
-    }
-    on nCRInitiated: event NCRInitiated is {
-      do "apply NCRInitiated to the inspection so it can be persisted and replayed"
-    }
-    on resultsEvaluated: event ResultsEvaluated is {
-      do "apply ResultsEvaluated to the inspection so it can be persisted and replayed"
-    }
-    on sampleCollected: event SampleCollected is {
-      do "apply SampleCollected to the inspection so it can be persisted and replayed"
     }
   } with {
     briefly "Processes inspection commands"

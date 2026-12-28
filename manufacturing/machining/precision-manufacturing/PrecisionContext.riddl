@@ -143,29 +143,29 @@ context PrecisionContext as router is {
       forward getPrecisionPart to outlet PrecisionContext.PrecisionPartQueriesOut
     }
     on createInspectionPlan: command PrecisionContext.CreateInspectionPlan is {
-      let newPrecisionPart = create entity PrecisionContext.PrecisionPart(inspectionPlan = createInspectionPlan.inspectionPlan)
+      let newPrecisionPart = create entity PrecisionContext.PrecisionPart(inspectionPlan = createInspectionPlan.inspectionPlan, createdAt = system.now)
       log newPrecisionPart
     }
     on recordMeasurement: command PrecisionPart.RecordMeasurement is {
-      send recordMeasurement to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward recordMeasurement to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on evaluateTolerance: command PrecisionPart.EvaluateTolerance is {
-      send evaluateTolerance to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward evaluateTolerance to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on initiateRework: command PrecisionPart.InitiateRework is {
-      send initiateRework to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward initiateRework to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on scrapPart: command PrecisionPart.ScrapPart is {
-      send scrapPart to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward scrapPart to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on certifyPart: command PrecisionPart.CertifyPart is {
-      send certifyPart to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward certifyPart to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on recordCMMResult: command PrecisionPart.RecordCMMResult is {
-      send recordCMMResult to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward recordCMMResult to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on updateInspectionPlan: command PrecisionPart.UpdateInspectionPlan is {
-      send updateInspectionPlan to outlet PrecisionContext.PrecisionPartCommandStreamOut
+      forward updateInspectionPlan to outlet PrecisionContext.PrecisionPartCommandStreamOut
     }
     on precisionPartResult: result PrecisionPart.PrecisionPartResult is {
       send precisionPartResult to outlet PrecisionContext.PrecisionPartResultStreamOut
@@ -183,7 +183,8 @@ context PrecisionContext as router is {
   }
   connector 'PrecisionPartCommand Stream Intake' is from outlet PrecisionContext.PrecisionPartCommandStreamOut to inlet PrecisionContext.PrecisionPart.PrecisionPartCommands
   connector 'PrecisionPartResult Stream Egress' is from outlet PrecisionContext.PrecisionPart.PrecisionPartReplies to inlet PrecisionContext.PrecisionPartResultStreamIn
-  adaptor FromCMMIntegration from context CMMIntegration as flow is { 
+  adaptor FromCMMIntegration from context CMMIntegration as merge is { 
+    inlet PrecisionPartAnswers is event PrecisionPart.CMMResultRecorded
     inlet FromCMMIntegrationIn is type CMMIntegration.CMMIntegrationEvent
     outlet FromCMMIntegrationToPrecisionContext is command PrecisionPart.RecordCMMResult
     handler FromCMMIntegrationHandler is {
@@ -195,6 +196,9 @@ context PrecisionContext as router is {
       }
       on cMMProgramStarted: event CMMIntegration.CMMProgramStarted is {
         do "the CMM is measuring; the plan that asked for it was recorded here"
+      }
+      on cMMResultRecorded: event PrecisionPart.CMMResultRecorded is {
+        log cMMResultRecorded
       }
       on other is {
         error "Unexpected message for adaptor FromCMMIntegration"
@@ -303,6 +307,9 @@ context PrecisionContext as router is {
         let item0: type CertificationService.RevokeCertification = prompt("translate the partScrapped event into a RevokeCertification, scrapping being what invalidates one")
         send item0 to outlet PrecisionContext.ToCertificationService.ToCertificationServiceOut
       }
+      on inspectionPlanUpdated: event PrecisionPart.InspectionPlanUpdated is {
+        log inspectionPlanUpdated
+      }
       on other is {
         error "Unexpected message for adaptor ToCertificationService"
       }
@@ -364,10 +371,16 @@ context PrecisionContext as router is {
         let askAnswer: type GageCalibrationService.GageCalibrationStatus = ask query GageCalibrationService.GetGageCalibration(gageId = measurementRecorded.measurement.gageId) of context GageCalibrationService
         do "each measurement being only as good as the gauge that took it"
         when prompt("askAnswer.nextCalibrationDue has passed") then
-          send command PrecisionPart.EvaluateTolerance(partId = measurementRecorded.partId, featureId = prompt("the feature measured"), evaluatedBy = prompt("the gage calibration service")) to outlet PrecisionContext.ToGageCalibrationService.ToGageCalibrationServiceToPrecisionContext
+          send command PrecisionPart.EvaluateTolerance(partId = measurementRecorded.partId, featureId = measurementRecorded.measurement.featureId, evaluatedBy = prompt("the gage calibration service"), evaluationStatus = MeasurementStatus.Pending, deviation = measurementRecorded.measurement.deviation) to outlet PrecisionContext.ToGageCalibrationService.ToGageCalibrationServiceToPrecisionContext
         end
         let item0: type GageCalibrationService.RecordCalibration = prompt("translate the measurementRecorded event into a RecordCalibration, each measurement being what a gauge's drift is judged from")
         send item0 to outlet PrecisionContext.ToGageCalibrationService.ToGageCalibrationServiceOut
+      }
+      on inspectionPlanUpdated: event PrecisionPart.InspectionPlanUpdated is {
+        log inspectionPlanUpdated
+      }
+      on toleranceEvaluated: event PrecisionPart.ToleranceEvaluated is {
+        log toleranceEvaluated
       }
       on other is {
         error "Unexpected message for adaptor ToGageCalibrationService"
@@ -1272,7 +1285,9 @@ context PrecisionContext as router is {
       |persistence.
     }
   }
+  connector 'FromCMMIntegration PrecisionPart Answers' is from outlet PrecisionContext.PrecisionPartEventSplit.PrecisionPartEventSplitToFromCMMIntegration to inlet PrecisionContext.FromCMMIntegration.PrecisionPartAnswers
   streamlet PrecisionPartEventSplit as split is {
+    outlet PrecisionPartEventSplitToFromCMMIntegration is event PrecisionPart.CMMResultRecorded
     outlet PrecisionPartEventSplitToToGageCalibrationService is type PrecisionPartEvent
     outlet PrecisionPartEventSplitToToCertificationService is type PrecisionPartEvent
     outlet PrecisionPartEventSplitToToCMMIntegration is type PrecisionPartEvent
@@ -1293,6 +1308,7 @@ context PrecisionContext as router is {
         send measurementRecorded to outlet PrecisionPartEventSplitToToGageCalibrationService
       }
       on toleranceEvaluated: event PrecisionPart.ToleranceEvaluated is {
+        send toleranceEvaluated to outlet PrecisionPartEventSplitToToGageCalibrationService
         send toleranceEvaluated to outlet PrecisionPartEventSplitToSPCAnalytics
         send toleranceEvaluated to outlet PrecisionPartEventSplitToGageTracking
         send toleranceEvaluated to outlet PrecisionPartEventSplitToToCertificationService
@@ -1312,11 +1328,14 @@ context PrecisionContext as router is {
         send partCertified to outlet PrecisionPartEventSplitToToCertificationService
       }
       on cMMResultRecorded: event PrecisionPart.CMMResultRecorded is {
+        send cMMResultRecorded to outlet PrecisionPartEventSplitToFromCMMIntegration
         send cMMResultRecorded to outlet PrecisionPartEventSplitToSPCAnalytics
         send cMMResultRecorded to outlet PrecisionPartEventSplitToGageTracking
         send cMMResultRecorded to outlet PrecisionPartEventSplitToToCMMIntegration
       }
       on inspectionPlanUpdated: event PrecisionPart.InspectionPlanUpdated is {
+        send inspectionPlanUpdated to outlet PrecisionPartEventSplitToToCertificationService
+        send inspectionPlanUpdated to outlet PrecisionPartEventSplitToToGageCalibrationService
         send inspectionPlanUpdated to outlet PrecisionPartEventSplitToSPCAnalytics
         send inspectionPlanUpdated to outlet PrecisionPartEventSplitToGageTracking
         send inspectionPlanUpdated to outlet PrecisionPartEventSplitToToCMMIntegration
