@@ -153,8 +153,14 @@ context passes `system.now`; init itself re-runs on replay), morphs, and
 
 **Conversion in progress (Reid: "convert the remaining", 2026-12-20;
 derived values "compute now", 2026-12-22).** Committed: pilot (3),
-`d4999fe0e` commerce (6), `24bff1482` construction (4). 113 to go, one
-commit per sector, every model at 0 of every severity before it lands.
+`d4999fe0e` commerce (6), `24bff1482` construction (4), `6022a21bc`
+education (6), `b1dda557a` engineering (7), `a81bf2a75` entertainment (8),
+`8aa38d171` finance (7). 85 to go (`target/f42-rest2.txt`), one commit
+per sector, every model at 0 of every severity before it lands. Sectors
+left: healthcare 10, manufacturing 10, marketing 10, natural-resources 10,
+logistics 9, telecommunications 8, investment 7, technology 7,
+professional-services 6, utilities 5, hospitality 1, insurance 1,
+transportation 1.
 
 Per batch (all scripts run with `python3 -P`):
 1. the automated half is already in the tree for all 113 (dirty on
@@ -164,7 +170,9 @@ Per batch (all scripts run with `python3 -P`):
    `RIDDLC=~/.cache/riddlc/2.9.0/bin/riddlc scripts/yield-prompts/census.py
    --apply --own <models>`
 2. `scripts/folds/model-warnings.py <models> > w.jsonl`, then
-   `f42-sheet.py w.jsonl M E` prints states, prose folds and findings
+   `scripts/folds/f42-look.sh w.jsonl M E` prints the sheet (states,
+   prose folds, findings), every automatic set/append/remove in the
+   states, and the entity-level clauses
 3. write rows in `scripts/folds/f42-decisions.tsv` (format in
    `f42-folds.py`'s header: placement states, statements, `+Rec.f: T?`,
    `>f: T = c.x`, `Y:Ev.f` for a yield prompt) and rerun `f42-folds.py M
@@ -182,10 +190,25 @@ the events (`progressUpdates: TaskProgressUpdated*`), not an element
 rebuild; a value type that must be constructed (`Money`) becomes a
 `record`; a command declares one `yields`, so a second outcome is a
 command the clause tells to its own entity; paused states take only what
-the domain says they take. Four models no longer parse after the
-mechanical half (Credential, Competency, Engagement, Ticket) and need
-reading first. Keep snapshots OUT of the repo tree: the build and the
-sweep scan everything with a `.conf`.
+the domain says they take. Batches 3-6 added:
+- a new id comes from the command (the caller mints it; riddlc has no
+  id-minting value), and so does an outcome of work done outside the
+  entity (a score, a test result, a connection latency)
+- a hold, suspension or cancellation with no state of its own sets the
+  status enumerator and keeps the reason (adding a state is modelling,
+  not conversion)
+- a reminder's `when prompt(...)` guard is computed from state
+- riddlc cannot read a field of a `one of` result, and a `foreach`
+  leaves a path with no yield; carry the value on the command and
+  `require` that it matches state (Training `RegisterTrainee`)
+- narrowing matches the exact path: guard `playoff.currentRound`, not
+  `playoff`
+The automatic statements were wrong in nearly every batch: a set of
+the OLD value (`fromQuality`, `oldStatus`, `oldPricing`), a remove
+by a key every element shares (all sessions removed on one cancelled
+registration), a version's createdAt over the entity's. Read every one.
+Keep snapshots OUT of the repo tree: the build and the sweep scan
+everything with a `.conf`.
 
 **Same family: 6 do-nothing `on other` clauses** (grep, 2026-11-11), in
 medication-dispensing `DispensingContext.riddl:936`, supply-chain

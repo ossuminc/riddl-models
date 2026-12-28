@@ -11,9 +11,10 @@ Development journal for active work on the riddl-models repository.
 
 **In flight: #42, converting the 126 lifecycle entities** (Reid chose
 the pilot, then "convert the rest", 2026-12-19/20; and "compute derived
-values now", 2026-12-22). Done and committed: the pilot (3), batch 1
-commerce (6), batch 2 construction (4). **113 entities in 113 models
-remain, and the tree is DIRTY on purpose**: those models hold the
+values now", 2026-12-22). Done and committed: the pilot (3) and six
+sector batches, commerce through finance (41 entities in all, listed in
+BACKLOG #42). **85 entities in 85 models remain, and the tree is DIRTY
+on purpose**: those models hold the
 regenerable automated half (mech + f42-folds + census), uncommitted
 because each still needs hand decisions. Backup:
 `target/f42-rest.patch`. The method, the lists (`target/f42-todo-rest.txt`,
@@ -63,7 +64,13 @@ F2/F5/F6, #30, #9, #34, #23, #29, re-measure #1. Run
 
 ### task/
 
-Empty. Every 2026-11-21..23 task is in `task/done/` with Results.
+One pending, untriaged: `task/2026-12-14-reactive-bbq-inventory-row-status.md`
+(synapify, Low): reactive-bbq's stored inventory row keeps `OutOfStock`
+after stock arrives. Not verified yet.
+
+Two riddl gaps met during #42, not yet filed as riddl tasks: a value-form
+`when` does not narrow in its else branch, and a value cannot read a field
+of a `one of xs as x where p` result (`(one of …).f` does not parse).
 
 ### Pointers
 
